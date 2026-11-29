@@ -182,10 +182,7 @@ export class ResultPublicationService {
       exam,
       publication,
       new Set(students.map((student) => student.studentId)),
-      result.papers
-        .map((paper) => paper.examDate)
-        .toSorted()
-        .at(-1)!,
+      result.papers.map((paper) => paper.examDate),
       principal.personId,
     );
     return publication;
