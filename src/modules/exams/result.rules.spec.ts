@@ -129,6 +129,30 @@ describe('totalsOf', () => {
     });
   });
 
+  it('fails a student who was Absent even on a paper that passes at 0 marks', () => {
+    const open: ResultPaper = { ...maths, passingMarks: 0 };
+    expect(
+      totalsOf(
+        [open, science],
+        [
+          { examPaperId: 'maths', isAbsent: true, obtainedMarks: null },
+          { examPaperId: 'science', isAbsent: false, obtainedMarks: 50 },
+        ],
+        bands,
+      ).isPassed,
+    ).toBe(false);
+    expect(
+      totalsOf(
+        [open, science],
+        [
+          { examPaperId: 'maths', isAbsent: false, obtainedMarks: 0 },
+          { examPaperId: 'science', isAbsent: false, obtainedMarks: 50 },
+        ],
+        bands,
+      ).isPassed,
+    ).toBe(true);
+  });
+
   it('counts only the papers the student has a mark on, and ignores a mark of another paper', () => {
     const totals = totalsOf(
       papers,
