@@ -1,6 +1,6 @@
 import { sql, type Kysely } from 'kysely';
 import { classes, clearScope, scopeTo, seededYearId } from './academic-seed.js';
-import { seededStaffId } from './people-seed.js';
+import { seededStaffId, seededStudents } from './people-seed.js';
 import { institutions } from './two-worlds.js';
 
 const seedId = (n: number): string => `00000000-0000-7000-8000-${n.toString().padStart(12, '0')}`;
@@ -152,9 +152,17 @@ export function seededPaperId(institutionKey: string): string {
   return seedId(10201 + index);
 }
 
+/** The seeded Draft marks sheet of a seeded paper, so a test can find its row. */
+export function seededSheetId(institutionKey: string): string {
+  const index = papers.findIndex((p) => p.institution === institutionKey);
+  if (index < 0) throw new Error(`No seeded paper in ${institutionKey}`);
+  return seedId(10301 + index);
+}
+
 /**
- * Every two-worlds Institution grades on the same scale and holds the same exams, and two hold a paper, so a test can
- * show one Society's rows are hidden from another. Safe to run twice.
+ * Every two-worlds Institution grades on the same scale and holds the same exams, and two hold a paper with a Draft
+ * marks sheet that marks the students seated in its section 70, so a test can show one Society's rows are hidden from
+ * another. Safe to run twice.
  */
 export async function writeExamsSeed(db: Kysely<unknown>): Promise<void> {
   if (db.isTransaction) return writeIn(db);
@@ -187,6 +195,23 @@ async function writeIn(tx: Kysely<unknown>): Promise<void> {
         ${examsOfTheYear[0]!.startDate}, '09:00', '11:00', 'Room 1', 100, 35, ${teacher}::uuid, ${teacher}::uuid
       on conflict (id) do nothing
     `.execute(tx);
+    const sectionId = classes[paper.classIndex]!.sections[paper.sectionIndex]!.id;
+    await sql`
+      insert into marks_sheets (id, society_id, institution_id, academic_year_id, exam_paper_id,
+        entered_by_staff_member_id)
+      values (${seededSheetId(paper.institution)}, ${societyId}, ${institution.id},
+        ${seededYearId(paper.institution)}, ${seededPaperId(paper.institution)}, ${teacher}::uuid)
+      on conflict (id) do nothing
+    `.execute(tx);
+    for (const pupil of seededStudents.filter((student) => student.sectionId === sectionId)) {
+      await sql`
+        insert into marks_sheet_lines (marks_sheet_id, student_enrolment_id, society_id, institution_id,
+          obtained_marks)
+        values (${seededSheetId(paper.institution)}, ${seedId(4101 + pupil.index)}, ${societyId},
+          ${institution.id}, 70)
+        on conflict (marks_sheet_id, student_enrolment_id) do nothing
+      `.execute(tx);
+    }
   }
   await clearScope(tx);
 }

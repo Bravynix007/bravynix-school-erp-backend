@@ -6,6 +6,15 @@ export interface ExamReceiver {
   studentId: string;
 }
 
+/** A student on the roll of a section on a day, as a marks sheet lists them. */
+export interface ExamStudent {
+  studentEnrolmentId: string;
+  studentId: string;
+  rollNumber: string;
+  firstName: string;
+  lastName: string | null;
+}
+
 /**
  * What Exams asks of People about the staff of a paper. The staff records belong to People, which provides this
  * (SDD 9.3 rules 1 and 7). Every call runs in the caller's transaction, under row-level security. Each call names the
@@ -32,6 +41,9 @@ export abstract class ExamPeople {
     institutionId: string,
     field: string,
   ): Promise<void>;
+
+  /** The students placed in the section on the date (DDD 13.2), by roll number: the roll of a paper's marks sheet. */
+  abstract placedOn(tx: Tx, sectionId: string, date: string): Promise<ExamStudent[]>;
 
   /** The people with a login who guard the students placed in the section on the date, each with the child. */
   abstract guardianReceivers(tx: Tx, sectionId: string, date: string): Promise<ExamReceiver[]>;

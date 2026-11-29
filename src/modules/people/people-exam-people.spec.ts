@@ -111,6 +111,32 @@ describe('PeopleExamPeople notices', () => {
     expect(guardianUsersByEnrolment).toHaveBeenCalledWith(tx, ['enrolment-1', 'enrolment-2']);
   });
 
+  it('lists the students on the roll of the section that day, without their photographs', async () => {
+    const placedOn = vi.fn<StudentRepository['placedOn']>().mockResolvedValue([
+      {
+        ...placed,
+        photoFileId: 'file-1',
+        lastName: 'Rao',
+        studentEnrolmentId: 'enrolment-1',
+        studentId: 'child-1',
+      },
+    ]);
+    const service = new PeopleExamPeople(
+      {} as StaffRepository,
+      { placedOn } as unknown as StudentRepository,
+    );
+    await expect(service.placedOn(tx, 'section-1', '2026-08-10')).resolves.toEqual([
+      {
+        studentEnrolmentId: 'enrolment-1',
+        studentId: 'child-1',
+        rollNumber: '1',
+        firstName: 'Asha',
+        lastName: 'Rao',
+      },
+    ]);
+    expect(placedOn).toHaveBeenCalledWith(tx, 'section-1', '2026-08-10');
+  });
+
   it('answers the people behind the staff members', async () => {
     const userIdsOf = vi.fn<StaffRepository['userIdsOf']>().mockResolvedValue(['user-1']);
     const service = new PeopleExamPeople(
