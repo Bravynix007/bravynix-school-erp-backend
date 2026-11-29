@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Put } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
@@ -6,17 +6,22 @@ import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
-import { SaveMarksSheetDto } from './marks-sheet.dto.js';
-import type { MarksSheetResource } from './marks-sheet.resource.js';
+import { VersionDto } from '../../common/validation/version.dto.js';
+import { MarksSheetListService } from './marks-sheet-list.service.js';
+import { ListMarksSheetsQueryDto, SaveMarksSheetDto } from './marks-sheet.dto.js';
+import type { MarksSheetResource, MarksSheetSummary } from './marks-sheet.resource.js';
 import { MarksSheetService } from './marks-sheet.service.js';
 
 const MARKERS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin, RoleCode.TeacherStaff];
 
-/** EXM-11 and EXM-12 (API design 10.14): the marks of a paper (PRD 7.11 step 5). */
+/** EXM-11, EXM-12, EXM-13 and EXM-17 (API design 10.14 and 10.15): the marks of a paper (PRD 7.11 steps 5 and 6). */
 @ApiTags('Exams')
 @Controller()
 export class MarksSheetController {
-  constructor(private readonly sheets: MarksSheetService) {}
+  constructor(
+    private readonly sheets: MarksSheetService,
+    private readonly list: MarksSheetListService,
+  ) {}
 
   @Policy({
     roles: MARKERS,
@@ -46,5 +51,34 @@ export class MarksSheetController {
   ): Promise<ApiResult<MarksSheetResource> | MarksSheetResource> {
     const saved = await this.sheets.save(principal, paperId, body);
     return saved.created ? ApiResult.created(saved.sheet) : saved.sheet;
+  }
+
+  @Policy({
+    roles: MARKERS,
+    scope: 'institution',
+    operationId: 'EXM-13',
+    rule: 'Submits a Draft marks sheet for checking once every student on the paper’s roll has marks or is Absent (422 MARKS_INCOMPLETE with how many are missing, MARKS_ABOVE_MAX when the paper’s maximum was lowered under a mark); versioned (409 VERSION_CONFLICT), 409 INVALID_STATE for a sheet that is not Draft; a teacher only on the paper they teach (403 NOT_ASSIGNED); audited, and the Institution’s admins are told',
+  })
+  @Post('marks-sheets/:sheetId/submit')
+  submit(
+    @CurrentPrincipal() principal: Principal,
+    @Param('sheetId', UuidParamPipe) sheetId: string,
+    @Body() body: VersionDto,
+  ): Promise<MarksSheetResource> {
+    return this.sheets.submit(principal, sheetId, body);
+  }
+
+  @Policy({
+    roles: [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin],
+    scope: 'institution',
+    operationId: 'EXM-17',
+    rule: 'The marks sheets of an Institution’s academic year in one state (Submitted, “to verify”, when none is named; Draft or Locked), optionally of one exam, the longest-waiting first; the year named or its current year (422 CURRENT_YEAR_REQUIRED when it has none)',
+  })
+  @Get('marks-sheets')
+  listSheets(
+    @CurrentPrincipal() principal: Principal,
+    @Query() query: ListMarksSheetsQueryDto,
+  ): Promise<ApiResult<MarksSheetSummary[]>> {
+    return this.list.list(principal, query);
   }
 }

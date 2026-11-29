@@ -12,7 +12,9 @@ import { ExamService } from './exam.service.js';
 import { GradeBandController } from './grade-band.controller.js';
 import { GradeBandRepository } from './grade-band.repository.js';
 import { GradeBandService } from './grade-band.service.js';
+import { MarksSheetListService } from './marks-sheet-list.service.js';
 import { MarksSheetController } from './marks-sheet.controller.js';
+import { MarksSheetNotifier } from './marks-sheet.notifier.js';
 import { MarksSheetRepository } from './marks-sheet.repository.js';
 import { MarksSheetService } from './marks-sheet.service.js';
 
@@ -30,7 +32,9 @@ import { MarksSheetService } from './marks-sheet.service.js';
     DatesheetNotifier,
     DatesheetService,
     MarksSheetRepository,
+    MarksSheetNotifier,
     MarksSheetService,
+    MarksSheetListService,
   ],
 })
 export class ExamsModule {}

@@ -9,9 +9,73 @@ export type MarksSheetChanges = Updateable<MarksSheetsTable>;
 export type MarksLineRow = Selectable<MarksSheetLinesTable>;
 export type NewMarksLine = Insertable<MarksSheetLinesTable>;
 
+/** A sheet in a list: with its paper's place and its exam, and how many students it marks and how many were Absent. */
+export interface MarksSheetListRow extends MarksSheetRow {
+  exam_id: string;
+  exam_name: string;
+  subject_id: string;
+  section_id: string;
+  exam_date: string;
+  max_marks: number;
+  passing_marks: number;
+  line_count: string;
+  absent_count: string;
+}
+
 /** Queries on `marks_sheets` and `marks_sheet_lines`; every one runs in the caller's transaction, under row-level security. */
 @Injectable()
 export class MarksSheetRepository {
+  find(tx: Tx, id: string, lock = false): Promise<MarksSheetRow | undefined> {
+    const query = tx.selectFrom('marks_sheets').selectAll().where('id', '=', id);
+    return (lock ? query.forUpdate() : query).executeTakeFirst();
+  }
+
+  /**
+   * The sheets of an Institution's year in one state, of the active papers of the year's active exams (one exam's when
+   * named), the oldest submitted first and then by exam day, so "to verify" lists the longest waiting first.
+   */
+  list(
+    tx: Tx,
+    filter: { academicYearId: string; sheetStatus: number; examId?: string },
+  ): Promise<MarksSheetListRow[]> {
+    return tx
+      .selectFrom('marks_sheets as s')
+      .innerJoin('exam_papers as p', 'p.id', 's.exam_paper_id')
+      .innerJoin('exams as e', 'e.id', 'p.exam_id')
+      .selectAll('s')
+      .select([
+        'e.id as exam_id',
+        'e.name as exam_name',
+        'p.subject_id',
+        'p.section_id',
+        'p.exam_date',
+        'p.max_marks',
+        'p.passing_marks',
+      ])
+      .select((eb) => [
+        eb
+          .selectFrom('marks_sheet_lines as l')
+          .select(eb.fn.countAll<string>().as('n'))
+          .whereRef('l.marks_sheet_id', '=', 's.id')
+          .as('line_count'),
+        eb
+          .selectFrom('marks_sheet_lines as l')
+          .select(eb.fn.countAll<string>().as('n'))
+          .whereRef('l.marks_sheet_id', '=', 's.id')
+          .where('l.is_absent', '=', true)
+          .as('absent_count'),
+      ])
+      .where('s.academic_year_id', '=', filter.academicYearId)
+      .where('s.sheet_status', '=', filter.sheetStatus)
+      .where('p.status', '=', 1)
+      .where('e.status', '=', 1)
+      .$if(filter.examId !== undefined, (query) => query.where('e.id', '=', filter.examId!))
+      .orderBy('s.submitted_at')
+      .orderBy('p.exam_date')
+      .orderBy('s.id')
+      .execute() as Promise<MarksSheetListRow[]>;
+  }
+
   /** The paper's live sheet (Draft, Submitted or Locked; a Cancelled one frees the paper), `forUpdate` when it is to change. */
   findLive(tx: Tx, paperId: string, lock = false): Promise<MarksSheetRow | undefined> {
     const query = tx

@@ -1,7 +1,8 @@
 import type { AuthorRef } from '../../common/http/author-stamps.js';
 import type { ExamPaperRow } from './exam-paper.repository.js';
 import type { MarksLineRow, MarksSheetRow } from './marks-sheet.repository.js';
-import { marksSheetResource } from './marks-sheet.resource.js';
+import type { MarksSheetListRow } from './marks-sheet.repository.js';
+import { marksSheetResource, marksSheetSummary } from './marks-sheet.resource.js';
 
 const at = new Date('2026-08-10T06:00:00.000Z');
 const paper = {
@@ -112,5 +113,37 @@ describe('marksSheetResource', () => {
     expect(shown.submittedBy).toMatchObject({ displayName: 'Asha Rao' });
     expect(shown.lockedBy).toMatchObject({ displayName: 'Dev Nair' });
     expect(shown.lockedAt).toBe('2026-08-10T06:00:00.000Z');
+  });
+});
+
+describe('marksSheetSummary', () => {
+  it('shows a Draft nobody entered with empty names, as the counts the database sends them', () => {
+    const row = {
+      ...sheet({ entered_by_staff_member_id: null }),
+      institution_id: 'inst-1',
+      exam_paper_id: 'paper-1',
+      exam_id: 'exam-1',
+      exam_name: 'Unit Test 1',
+      subject_id: 'subject-1',
+      section_id: 'section-1',
+      exam_date: '2026-08-10',
+      max_marks: 100,
+      passing_marks: 35,
+      line_count: '0',
+      absent_count: '0',
+    } as MarksSheetListRow;
+    const shown = marksSheetSummary(
+      row,
+      { subjects: new Map(), staff: new Map(), sections: new Map() },
+      people,
+    );
+    expect(shown).toMatchObject({
+      enteredBy: null,
+      submittedAt: null,
+      submittedBy: null,
+      studentCount: 0,
+      absentCount: 0,
+      paper: { subject: { id: 'subject-1', name: '' }, sectionName: null, className: null },
+    });
   });
 });

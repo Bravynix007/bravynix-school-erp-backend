@@ -7,7 +7,7 @@ import {
 import { decimalOf } from './grade-band.rules.js';
 import type { ExamStudent } from './exam-people.js';
 import type { ExamPaperRow } from './exam-paper.repository.js';
-import type { MarksLineRow, MarksSheetRow } from './marks-sheet.repository.js';
+import type { MarksLineRow, MarksSheetListRow, MarksSheetRow } from './marks-sheet.repository.js';
 
 /** One student's mark on a sheet (API design 10.14). */
 export interface MarksLineResource extends AuthorStamps {
@@ -102,5 +102,74 @@ export function marksSheetResource(
       remarks: line.remarks,
       ...authorStamps(line, people),
     })),
+  };
+}
+
+/** What a list of sheets says about each: the paper it marks, where it stands and how many students it holds (EXM-17). */
+export interface MarksSheetSummary {
+  id: string;
+  version: number;
+  institutionId: string;
+  /** 1 Draft, 2 Submitted, 3 Locked. */
+  sheetStatus: number;
+  exam: { id: string; name: string };
+  paper: {
+    id: string;
+    subject: { id: string; name: string };
+    sectionId: string;
+    sectionName: string | null;
+    className: string | null;
+    examDate: string;
+    maxMarks: number;
+    passingMarks: number;
+  };
+  enteredBy: { id: string; displayName: string } | null;
+  submittedAt: string | null;
+  submittedBy: AuthorRef | null;
+  /** Students with a line, marks or Absent, and how many of those were Absent. */
+  studentCount: number;
+  absentCount: number;
+}
+
+/** The names a list of sheets is shown with. */
+export interface SheetNames {
+  subjects: ReadonlyMap<string, string>;
+  staff: ReadonlyMap<string, string>;
+  sections: ReadonlyMap<string, { displayName: string; className: string }>;
+}
+
+export function marksSheetSummary(
+  row: MarksSheetListRow,
+  names: SheetNames,
+  people: ReadonlyMap<string, AuthorRef>,
+): MarksSheetSummary {
+  const section = names.sections.get(row.section_id);
+  return {
+    id: row.id,
+    version: row.version,
+    institutionId: row.institution_id,
+    sheetStatus: row.sheet_status,
+    exam: { id: row.exam_id, name: row.exam_name },
+    paper: {
+      id: row.exam_paper_id,
+      subject: { id: row.subject_id, name: names.subjects.get(row.subject_id) ?? '' },
+      sectionId: row.section_id,
+      sectionName: section?.displayName ?? null,
+      className: section?.className ?? null,
+      examDate: row.exam_date,
+      maxMarks: row.max_marks,
+      passingMarks: row.passing_marks,
+    },
+    enteredBy:
+      row.entered_by_staff_member_id === null
+        ? null
+        : {
+            id: row.entered_by_staff_member_id,
+            displayName: names.staff.get(row.entered_by_staff_member_id) ?? '',
+          },
+    submittedAt: row.submitted_at?.toISOString() ?? null,
+    submittedBy: stampOf(row.submitted_at, row.submitted_by, people),
+    studentCount: Number(row.line_count),
+    absentCount: Number(row.absent_count),
   };
 }

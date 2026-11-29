@@ -5,6 +5,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNumber,
   IsObject,
@@ -74,4 +75,44 @@ export class SaveMarksSheetDto {
   @ValidateNested({ each: true })
   @Type(() => MarksLineDto)
   lines!: MarksLineDto[];
+}
+
+/** The states a list of sheets may be asked for: Cancelled sheets are not listed (a cancelled sheet frees its paper). */
+export const LISTED_SHEET_STATUSES = [1, 2, 3] as const;
+
+/**
+ * EXM-17 query (API design 10.15): an Institution, one of its academic years (the current year when left out), the state
+ * (2 Submitted, "to verify", when left out) and optionally one exam. A query value is a string, so `status` takes the number
+ * transform.
+ */
+export class ListMarksSheetsQueryDto {
+  @ApiProperty({ format: 'uuid' })
+  @LowerCaseUuid()
+  @IsUUID()
+  institutionId!: string;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'An academic year of `institutionId`; the current year when left out',
+  })
+  @IsOptional()
+  @LowerCaseUuid()
+  @IsUUID()
+  academicYearId?: string;
+
+  @ApiPropertyOptional({
+    enum: LISTED_SHEET_STATUSES,
+    description: '1 Draft, 2 Submitted (to verify; the default), 3 Locked',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @IsIn(LISTED_SHEET_STATUSES)
+  status?: (typeof LISTED_SHEET_STATUSES)[number];
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Only the papers of this exam' })
+  @IsOptional()
+  @LowerCaseUuid()
+  @IsUUID()
+  examId?: string;
 }
