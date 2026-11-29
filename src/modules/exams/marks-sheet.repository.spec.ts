@@ -73,3 +73,37 @@ describe('MarksSheetRepository', () => {
     expect(update.queries[0]!.sql).toContain('where "id" = $');
   });
 });
+
+describe('MarksSheetRepository.find and list', () => {
+  it('finds a sheet by its ID, locking only when it will change', async () => {
+    const plain = sqlRecorder();
+    await repository.find(plain.tx, 'sheet-1');
+    expect(plain.queries[0]!.sql).toContain('"id" = $1');
+    expect(plain.queries[0]!.sql).not.toContain('for update');
+    const locked = sqlRecorder();
+    await repository.find(locked.tx, 'sheet-1', true);
+    expect(locked.queries[0]!.sql).toMatch(/for update$/);
+  });
+
+  it('lists a year’s sheets in a state of active papers of active exams, longest-waiting first', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.list(tx, { academicYearId: 'year-1', sheetStatus: 2 });
+    const { sql, parameters } = queries[0]!;
+    expect(sql).toContain('"s"."academic_year_id" = $2');
+    expect(sql).toContain('"s"."sheet_status" = $3');
+    expect(sql).toContain('"p"."status" = $4');
+    expect(sql).toContain('"e"."status" = $5');
+    expect(sql).not.toContain('"e"."id" = $6');
+    expect(parameters).toEqual([true, 'year-1', 2, 1, 1]);
+    expect(sql).toMatch(/order by "s"."submitted_at", "p"."exam_date", "s"."id"$/);
+    expect(sql).toContain('"line_count"');
+    expect(sql).toContain('"absent_count"');
+  });
+
+  it('narrows to one exam when it is named', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.list(tx, { academicYearId: 'year-1', sheetStatus: 1, examId: 'exam-1' });
+    expect(queries[0]!.sql).toContain('"e"."id" = $6');
+    expect(queries[0]!.parameters).toEqual([true, 'year-1', 1, 1, 1, 'exam-1']);
+  });
+});

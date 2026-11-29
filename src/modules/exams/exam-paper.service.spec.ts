@@ -1,5 +1,6 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
+import type { Clock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
 import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
 import type { PersonDirectory } from '../../platform/identity/index.js';
@@ -20,6 +21,7 @@ import type { ExamPaperRepository, ExamPaperRow } from './exam-paper.repository.
 import { ExamPaperService } from './exam-paper.service.js';
 import type { ExamPeople } from './exam-people.js';
 import type { ExamRepository, ExamRow } from './exam.repository.js';
+import type { MarksSheetRepository, MarksSheetRow } from './marks-sheet.repository.js';
 
 const principal = (roleCode: number) =>
   ({ personId: 'person-1', roleCode, societyId: 'society-1' }) as Principal;
@@ -114,7 +116,18 @@ const body: CreateExamPaperDto = {
   endTime: '11:00',
 };
 
-function build(options: { exam?: ExamRow | null; paper?: ExamPaperRow | null } = {}) {
+const liveSheet = (sheetStatus: number) =>
+  ({
+    id: 'sheet-1',
+    society_id: 'society-1',
+    institution_id: 'inst-1',
+    exam_paper_id: 'paper-1',
+    sheet_status: sheetStatus,
+  }) as MarksSheetRow;
+
+function build(
+  options: { exam?: ExamRow | null; paper?: ExamPaperRow | null; sheet?: MarksSheetRow } = {},
+) {
   const found = options.exam === undefined ? exam() : options.exam;
   const current = options.paper === undefined ? paper() : options.paper;
   const tx = {} as Tx;
@@ -159,6 +172,14 @@ function build(options: { exam?: ExamRow | null; paper?: ExamPaperRow | null } =
   const requireInvigilator = vi.fn<ExamPeople['requireInvigilator']>().mockResolvedValue();
   const yearToRead = vi.fn<AcademicYearDirectory['yearToRead']>().mockResolvedValue('year-1');
   const changed = vi.fn<DatesheetNotifier['changed']>().mockResolvedValue();
+  const findLive = vi
+    .fn<MarksSheetRepository['findLive']>()
+    .mockResolvedValue(options.sheet ?? undefined);
+  const updateSheet = vi
+    .fn<MarksSheetRepository['update']>()
+    .mockImplementation((_tx, _id, changes) =>
+      Promise.resolve({ ...options.sheet, ...changes } as MarksSheetRow),
+    );
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const service = new ExamPaperService(
     { transaction } as unknown as DatabaseService,
@@ -172,6 +193,8 @@ function build(options: { exam?: ExamRow | null; paper?: ExamPaperRow | null } =
     { requireSubjectTeacher, requireInvigilator } as unknown as ExamPeople,
     { yearToRead } as unknown as AcademicYearDirectory,
     { changed } as unknown as DatesheetNotifier,
+    { findLive, update: updateSheet } as unknown as MarksSheetRepository,
+    { now: () => new Date('2026-08-12T05:00:00.000Z') } as unknown as Clock,
     {
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
     } as unknown as PersonDirectory,
@@ -194,6 +217,8 @@ function build(options: { exam?: ExamRow | null; paper?: ExamPaperRow | null } =
     requireInvigilator,
     yearToRead,
     changed,
+    findLive,
+    updateSheet,
     record,
   };
 }
@@ -440,6 +465,22 @@ describe('ExamPaperService.update', () => {
     expect(t.update).not.toHaveBeenCalled();
   });
 
+  it('freezes the maximum and the day of a paper that has a marks sheet, and nothing else', async () => {
+    for (const sheetStatus of [1, 2, 3]) {
+      const t = build({ sheet: liveSheet(sheetStatus) });
+      expect(
+        await refusal(t.service.update(admin, 'paper-1', { version: 1, maxMarks: 80 })),
+      ).toEqual({ status: 409, code: 'PAPER_HAS_MARKS', fields: [] });
+      expect(
+        await refusal(t.service.update(admin, 'paper-1', { version: 1, examDate: '2026-08-11' })),
+      ).toMatchObject({ status: 409, code: 'PAPER_HAS_MARKS' });
+      expect(t.update).not.toHaveBeenCalled();
+    }
+    const t = build({ sheet: liveSheet(2) });
+    await t.service.update(admin, 'paper-1', { version: 1, roomName: 'Hall', passingMarks: 30 });
+    expect(t.update).toHaveBeenCalledOnce();
+  });
+
   it('is 404 for a paper that is gone or out of reach, and when it is removed under the lock', async () => {
     expect(
       await refusal(build({ paper: null }).service.update(admin, 'paper-1', { version: 1 })),
@@ -478,6 +519,36 @@ describe('ExamPaperService.deactivate', () => {
       [],
       'person-1',
     );
+  });
+
+  it('cancels the Draft marks sheet with the paper, keeping its lines and auditing it', async () => {
+    const t = build({ sheet: liveSheet(1) });
+    await t.service.deactivate(admin, 'paper-1');
+    expect(t.updateSheet).toHaveBeenCalledWith(
+      expect.anything(),
+      'sheet-1',
+      expect.objectContaining({
+        sheet_status: 0,
+        cancelled_by: 'person-1',
+        cancel_reason: 'The paper was removed',
+      }),
+    );
+    expect(t.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'marks_sheet.cancelled', entityId: 'sheet-1' }),
+    );
+  });
+
+  it('refuses to remove a paper whose marks are Submitted or Locked, and removes nothing', async () => {
+    for (const sheetStatus of [2, 3]) {
+      const t = build({ sheet: liveSheet(sheetStatus) });
+      expect(await refusal(t.service.deactivate(admin, 'paper-1'))).toMatchObject({
+        status: 409,
+        code: 'PAPER_HAS_MARKS',
+      });
+      expect(t.updateSheet).not.toHaveBeenCalled();
+      expect(t.update).not.toHaveBeenCalled();
+    }
   });
 
   it('is 404 for a removed paper', async () => {

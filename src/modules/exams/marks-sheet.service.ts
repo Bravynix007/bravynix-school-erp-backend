@@ -4,6 +4,8 @@ import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { authorIdsOf } from '../../common/http/author-stamps.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
+import { Clock } from '../../common/time/clock.js';
+import type { VersionDto } from '../../common/validation/version.dto.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import {
@@ -13,10 +15,12 @@ import {
   type Tx,
 } from '../../platform/database/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
+import { ScopeService, type InstitutionContext } from '../../platform/tenancy/index.js';
 import { StaffDirectory } from '../academic-setup/index.js';
 import { ExamPeople, type ExamStudent } from './exam-people.js';
 import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.js';
 import { ExamPaperService } from './exam-paper.service.js';
+import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { decimalOf } from './grade-band.rules.js';
 import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
 import {
@@ -25,8 +29,10 @@ import {
   type MarksSheetRow,
   type NewMarksLine,
 } from './marks-sheet.repository.js';
+import { MarksSheetNotifier } from './marks-sheet.notifier.js';
 import { marksSheetResource, type MarksSheetResource } from './marks-sheet.resource.js';
 import {
+  requireComplete,
   requireLineShape,
   requireOnRoll,
   requireWithinMax,
@@ -75,6 +81,10 @@ export class MarksSheetService {
     private readonly sheets: MarksSheetRepository,
     private readonly paperService: ExamPaperService,
     private readonly examPeople: ExamPeople,
+    private readonly exams: ExamRepository,
+    private readonly scope: ScopeService,
+    private readonly notifier: MarksSheetNotifier,
+    private readonly clock: Clock,
     private readonly staff: StaffDirectory,
     private readonly people: PersonDirectory,
     private readonly audit: AuditService,
@@ -121,11 +131,65 @@ export class MarksSheetService {
       requireOnRoll(wanted, new Set(roster.map((student) => student.studentEnrolmentId)));
       requireWithinMax(wanted, paper.max_marks);
       const { sheet, created } = current
-        ? { sheet: await this.change(tx, principal, current, wanted), created: false }
+        ? { sheet: await this.change(tx, principal, paper, current, wanted), created: false }
         : { sheet: await this.create(tx, principal, paper, wanted), created: true };
       return { found: await this.shown(tx, paper, sheet, roster), created };
     });
     return { sheet: await this.resource(saved.found), created: saved.created };
+  }
+
+  /**
+   * EXM-13: Draft to Submitted, once every student on the paper's roll has marks or is Absent (422 `MARKS_INCOMPLETE`,
+   * with how many are missing). 409 `VERSION_CONFLICT` for a stale version, `INVALID_STATE` for a sheet that is not
+   * Draft; 403 `NOT_ASSIGNED` for a teacher who is not the paper's. Audited `marks_sheet.submitted`, and the Society's
+   * Owners and the Institution's Admins are told in the same transaction.
+   */
+  async submit(
+    principal: Principal,
+    sheetId: string,
+    body: VersionDto,
+  ): Promise<MarksSheetResource> {
+    const context = await this.contextOfSheet(principal, sheetId);
+    const found = await this.database.transaction(context.tenant, async (tx) => {
+      const unlocked = await this.sheets.find(tx, sheetId);
+      if (!unlocked) throw AppException.notFound();
+      // The paper first, as a save takes it, so that the two never wait on each other.
+      const paper = await this.activePaper(tx, unlocked.exam_paper_id, true);
+      await this.requireMarker(tx, principal, paper);
+      const current = await this.sheets.find(tx, sheetId, true);
+      if (!current) throw AppException.notFound();
+      requireVersion(current, body.version);
+      if (current.sheet_status !== SheetStatus.Draft) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      const roster = await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date);
+      const lines = (await this.sheets.linesOf(tx, current.id)).map(lineOf);
+      requireComplete(
+        roster.map((student) => student.studentEnrolmentId),
+        lines,
+      );
+      requireWithinMax(lines, paper.max_marks);
+      const updated = await this.sheets.update(tx, current.id, {
+        sheet_status: SheetStatus.Submitted,
+        submitted_at: this.clock.now(),
+        submitted_by: principal.personId,
+        ...updateStamp(principal.personId),
+      });
+      await this.record(tx, 'marks_sheet.submitted', updated, {
+        before: { exam_paper_id: current.exam_paper_id, sheet_status: current.sheet_status },
+        after: { exam_paper_id: updated.exam_paper_id, sheet_status: updated.sheet_status },
+      });
+      await this.notifier.tell(
+        tx,
+        'submitted',
+        updated,
+        paper,
+        await this.examOf(tx, paper),
+        principal.personId,
+      );
+      return this.shown(tx, paper, updated, roster);
+    });
+    return this.resource(found);
   }
 
   /** Whether a save may go ahead: the version it names is the sheet's, and a Locked sheet is final. */
@@ -171,6 +235,7 @@ export class MarksSheetService {
   private async change(
     tx: Tx,
     principal: Principal,
+    paper: ExamPaperRow,
     current: MarksSheetRow,
     wanted: readonly SheetLine[],
   ): Promise<MarksSheetRow> {
@@ -197,6 +262,16 @@ export class MarksSheetService {
       before: this.auditView(current, stored),
       after: this.auditView(sheet, wanted),
     });
+    if (current.sheet_status === SheetStatus.Submitted) {
+      await this.notifier.tell(
+        tx,
+        'changed',
+        sheet,
+        paper,
+        await this.examOf(tx, paper),
+        principal.personId,
+      );
+    }
     return sheet;
   }
 
@@ -241,6 +316,21 @@ export class MarksSheetService {
       found.staff,
       people,
     );
+  }
+
+  /** The exam of a paper, which a live sheet's paper always has. */
+  private async examOf(tx: Tx, paper: ExamPaperRow): Promise<ExamRow> {
+    const exam = await this.exams.find(tx, paper.exam_id);
+    if (!exam) throw AppException.notFound();
+    return exam;
+  }
+
+  /** The Institution of a sheet named by its ID alone, which the caller must reach (404 otherwise). */
+  private async contextOfSheet(principal: Principal, sheetId: string): Promise<InstitutionContext> {
+    const { tenant } = await this.scope.forPrincipal(principal);
+    const found = await this.database.transaction(tenant, (tx) => this.sheets.find(tx, sheetId));
+    if (!found) throw AppException.notFound();
+    return this.scope.requireInstitution(principal, found.institution_id);
   }
 
   /** The paper, active (404 otherwise), `forUpdate` when it is to be held. */

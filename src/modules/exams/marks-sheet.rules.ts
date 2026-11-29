@@ -84,3 +84,17 @@ export function sameLines(stored: readonly SheetLine[], wanted: readonly SheetLi
     })
   );
 }
+
+/**
+ * Every student on the paper's roll has a line, marks or Absent (422 `MARKS_INCOMPLETE`, with `missing`, how many have
+ * none). A line of a student who has since left the roll is not asked about.
+ */
+export function requireComplete(onRoll: readonly string[], lines: readonly SheetLine[]): void {
+  const marked = new Set(lines.map((line) => line.studentEnrolmentId));
+  const missing = onRoll.filter((student) => !marked.has(student)).length;
+  if (missing > 0) {
+    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.MARKS_INCOMPLETE, {
+      details: { missing },
+    });
+  }
+}

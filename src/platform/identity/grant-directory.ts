@@ -36,18 +36,25 @@ export class GrantDirectory {
   }
 
   /**
-   * The people with an active Institution Admin grant in a Society, each once: those of one Institution, or of every
-   * Institution of the Society when `institutionId` is null. Who a notice to the Society's staff reaches.
+   * The people with an active Society Owner grant in a Society and an active Admin grant of one Institution (of every
+   * Institution of the Society when `institutionId` is null), ids only, each once: whom a notice to the Society's
+   * administrators reaches.
    */
-  async adminUserIds(societyId: string, institutionId: string | null): Promise<string[]> {
+  async adminIdsOf(societyId: string, institutionId: string | null): Promise<string[]> {
     const rows = await this.database.db
       .selectFrom('role_assignments')
       .select('user_id')
       .distinct()
-      .where('role_code', '=', 3)
       .where('society_id', '=', societyId)
       .where('revoked_at', 'is', null)
-      .$if(institutionId !== null, (query) => query.where('institution_id', '=', institutionId))
+      .where((eb) =>
+        institutionId === null
+          ? eb('role_code', 'in', [2, 3])
+          : eb.or([
+              eb('role_code', '=', 2),
+              eb.and([eb('role_code', '=', 3), eb('institution_id', '=', institutionId)]),
+            ]),
+      )
       .execute();
     return rows.map((row) => row.user_id);
   }

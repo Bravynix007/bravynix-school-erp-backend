@@ -1,5 +1,6 @@
 import { AppException } from '../../common/http/app-exception.js';
 import {
+  requireComplete,
   requireLineShape,
   requireOnRoll,
   requireWithinMax,
@@ -137,5 +138,34 @@ describe('sameLine and sameLines', () => {
     expect(sameLines([a, b], [a])).toBe(false);
     expect(sameLines([a], [line({ obtainedMarks: 39 })])).toBe(false);
     expect(sameLines([a], [b])).toBe(false);
+  });
+});
+
+describe('requireComplete', () => {
+  it('passes when every student on the roll has a line, marks or Absent, whatever else the sheet holds', () => {
+    expect(() =>
+      requireComplete(
+        ['e1', 'e2'],
+        [
+          line({ studentEnrolmentId: 'e1' }),
+          line({ studentEnrolmentId: 'e2', isAbsent: true, obtainedMarks: null }),
+          line({ studentEnrolmentId: 'left' }),
+        ],
+      ),
+    ).not.toThrow();
+    expect(() => requireComplete([], [])).not.toThrow();
+  });
+
+  it('is 422 MARKS_INCOMPLETE with how many students have no line', () => {
+    const error = (() => {
+      try {
+        requireComplete(['e1', 'e2', 'e3'], [line({ studentEnrolmentId: 'e1' })]);
+      } catch (thrown) {
+        return thrown as AppException;
+      }
+      throw new Error('expected a refusal');
+    })();
+    expect(error).toMatchObject({ status: 422, code: 'MARKS_INCOMPLETE' });
+    expect(error.options.details).toEqual({ missing: 2 });
   });
 });

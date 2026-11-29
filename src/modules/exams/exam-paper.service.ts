@@ -7,6 +7,7 @@ import { authorIdsOf } from '../../common/http/author-stamps.js';
 import { changedColumns } from '../../common/http/changed-columns.js';
 import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
+import { Clock } from '../../common/time/clock.js';
 import { newId } from '../../common/ids/ids.js';
 import { clockOf, requireTimes } from '../../common/validation/clock-time.js';
 import { fieldError } from '../../common/validation/field-error.js';
@@ -56,6 +57,8 @@ import {
 } from './exam-paper.rules.js';
 import { DatesheetNotifier } from './datesheet.notifier.js';
 import { ExamPeople } from './exam-people.js';
+import { MarksSheetRepository } from './marks-sheet.repository.js';
+import { SheetStatus } from './marks-sheet.rules.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
 
 /** What the audit log keeps of a paper. */
@@ -95,6 +98,8 @@ export class ExamPaperService {
     private readonly examPeople: ExamPeople,
     private readonly years: AcademicYearDirectory,
     private readonly notifier: DatesheetNotifier,
+    private readonly sheets: MarksSheetRepository,
+    private readonly clock: Clock,
     private readonly people: PersonDirectory,
     private readonly audit: AuditService,
   ) {}
@@ -209,6 +214,12 @@ export class ExamPaperService {
         if (Object.keys(changes).length === 0) {
           return { row: current, names: await this.namesOf(tx, [current], false) };
         }
+        if (
+          (changes.max_marks !== undefined || changes.exam_date !== undefined) &&
+          (await this.sheets.findLive(tx, id, true))
+        ) {
+          throw AppException.conflict(ErrorCode.PAPER_HAS_MARKS);
+        }
         if (changes.exam_date !== undefined) {
           requireExamDate(changes.exam_date, {
             startDate: exam.start_date,
@@ -258,11 +269,15 @@ export class ExamPaperService {
     return this.one(row, names);
   }
 
-  /** EXM-08: removes the paper: `status` 0, and its section, time and room are free again. Nothing is deleted. */
+  /**
+   * EXM-08: removes the paper: `status` 0, and its section, time and room are free again. Nothing is deleted. A Draft
+   * marks sheet goes with it (Cancelled, its lines kept); a sheet that is Submitted or Locked is 409 `PAPER_HAS_MARKS`.
+   */
   async deactivate(principal: Principal, id: string): Promise<{ id: string; status: 0 }> {
     const context = await this.contextOfPaper(principal, id);
     await this.database.transaction(context.tenant, async (tx) => {
       const { paper: current, exam } = await this.lockedActive(tx, id);
+      await this.cancelDraftOf(tx, principal, current);
       const updated = await this.papers.update(tx, id, {
         status: 0,
         ...updateStamp(principal.personId),
@@ -276,6 +291,35 @@ export class ExamPaperService {
       }
     });
     return { id, status: 0 };
+  }
+
+  /** A paper being removed takes its Draft sheet with it; marks that were submitted are not thrown away with it. */
+  private async cancelDraftOf(tx: Tx, principal: Principal, paper: ExamPaperRow): Promise<void> {
+    const live = await this.sheets.findLive(tx, paper.id, true);
+    if (!live) return;
+    if (live.sheet_status !== SheetStatus.Draft) {
+      throw AppException.conflict(ErrorCode.PAPER_HAS_MARKS);
+    }
+    const cancelled = await this.sheets.update(tx, live.id, {
+      sheet_status: SheetStatus.Cancelled,
+      cancelled_at: this.clock.now(),
+      cancelled_by: principal.personId,
+      cancel_reason: 'The paper was removed',
+      ...updateStamp(principal.personId),
+    });
+    await this.audit.record(tx, {
+      action: 'marks_sheet.cancelled',
+      institutionId: cancelled.institution_id,
+      societyId: cancelled.society_id,
+      entityType: 'marks_sheet',
+      entityId: cancelled.id,
+      before: { exam_paper_id: live.exam_paper_id, sheet_status: live.sheet_status },
+      after: {
+        exam_paper_id: cancelled.exam_paper_id,
+        sheet_status: cancelled.sheet_status,
+        cancel_reason: cancelled.cancel_reason,
+      },
+    });
   }
 
   /**

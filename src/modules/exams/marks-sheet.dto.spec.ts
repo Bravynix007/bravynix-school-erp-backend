@@ -1,5 +1,6 @@
+import { createValidationPipe } from '../../common/validation/validation.js';
 import { body, problems } from '../../../test/support/dto-validation.js';
-import { SaveMarksSheetDto } from './marks-sheet.dto.js';
+import { ListMarksSheetsQueryDto, SaveMarksSheetDto } from './marks-sheet.dto.js';
 
 const uuid = '0192f3b0-0000-7000-8000-000000000001';
 const line = { studentEnrolmentId: uuid, isAbsent: false, obtainedMarks: 87.5 };
@@ -56,5 +57,28 @@ describe('SaveMarksSheetDto', () => {
       [],
     );
     expect(await problems(body(SaveMarksSheetDto, { version: 0, lines: [line] }))).not.toEqual([]);
+  });
+});
+
+const query = (value: unknown) =>
+  createValidationPipe().transform(value, { type: 'query', metatype: ListMarksSheetsQueryDto });
+
+describe('ListMarksSheetsQueryDto', () => {
+  it('wants an Institution, and takes a year, an exam and a state of 1 to 3 as a query string', async () => {
+    expect(await problems(query({ institutionId: uuid }))).toEqual([]);
+    expect(
+      await problems(
+        query({ institutionId: uuid, academicYearId: uuid, examId: uuid, status: '3' }),
+      ),
+    ).toEqual([]);
+    expect(await problems(query({}))).not.toEqual([]);
+  });
+
+  it('refuses a state that is Cancelled, unknown or not a number, and a bad ID', async () => {
+    for (const status of ['0', '4', 'x', '1.5']) {
+      expect(await problems(query({ institutionId: uuid, status }))).not.toEqual([]);
+    }
+    expect(await problems(query({ institutionId: 'nope' }))).not.toEqual([]);
+    expect(await problems(query({ institutionId: uuid, examId: 'nope' }))).not.toEqual([]);
   });
 });

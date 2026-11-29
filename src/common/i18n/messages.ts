@@ -121,6 +121,8 @@ const en: Catalogue = {
   // Marks sheets (API design 10.14, 10.15)
   SHEET_NOT_EDITABLE: 'This marks sheet is locked or cancelled and can no longer be changed',
   MARKS_ABOVE_MAX: 'These marks are above the most the paper is marked out of',
+  MARKS_INCOMPLETE: 'Please enter marks for all students',
+  PAPER_HAS_MARKS: 'Marks are already entered for this paper; cancel its marks sheet first',
   // Attendance (API design 10.10, 10.11)
   ATTENDANCE_ALREADY_SUBMITTED: 'Attendance for this section and date has already been submitted',
   SESSION_VOIDED: 'This attendance session was voided and can no longer be changed',

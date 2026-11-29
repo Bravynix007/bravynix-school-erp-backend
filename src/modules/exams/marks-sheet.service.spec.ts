@@ -3,17 +3,20 @@ import { AppException } from '../../common/http/app-exception.js';
 import type { AuditService } from '../../platform/audit/index.js';
 import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
 import type { PersonDirectory } from '../../platform/identity/index.js';
-import type { InstitutionContext } from '../../platform/tenancy/index.js';
+import type { InstitutionContext, ScopeService } from '../../platform/tenancy/index.js';
 import type { StaffDirectory } from '../academic-setup/index.js';
 import type { ExamPaperRepository, ExamPaperRow } from './exam-paper.repository.js';
 import type { ExamPaperService } from './exam-paper.service.js';
 import type { ExamPeople, ExamStudent } from './exam-people.js';
+import type { Clock } from '../../common/time/clock.js';
+import type { ExamRepository, ExamRow } from './exam.repository.js';
 import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
 import type {
   MarksLineRow,
   MarksSheetRepository,
   MarksSheetRow,
 } from './marks-sheet.repository.js';
+import type { MarksSheetNotifier } from './marks-sheet.notifier.js';
 import { MarksSheetService } from './marks-sheet.service.js';
 
 const principal = (roleCode: number) =>
@@ -115,6 +118,7 @@ function build(
   const found = options.paper === undefined ? paper() : options.paper;
   const live = options.live === undefined ? null : options.live;
   const findPaper = vi.fn<ExamPaperRepository['find']>().mockResolvedValue(found ?? undefined);
+  const findSheet = vi.fn<MarksSheetRepository['find']>().mockResolvedValue(live ?? undefined);
   const findLive = vi.fn<MarksSheetRepository['findLive']>().mockResolvedValue(live ?? undefined);
   const linesOf = vi.fn<MarksSheetRepository['linesOf']>().mockResolvedValue(options.lines ?? []);
   const insert = vi
@@ -143,11 +147,22 @@ function build(
   const staffNames = vi
     .fn<StaffDirectory['names']>()
     .mockResolvedValue(new Map([['staff-1', 'Asha Rao']]));
+  const findExam = vi
+    .fn<ExamRepository['find']>()
+    .mockResolvedValue({ id: 'exam-1', name: 'Unit Test 1' } as ExamRow);
+  const forPrincipal = vi
+    .fn<ScopeService['forPrincipal']>()
+    .mockResolvedValue({ tenant, societyId: 'society-1' } as Awaited<
+      ReturnType<ScopeService['forPrincipal']>
+    >);
+  const requireInstitution = vi.fn<ScopeService['requireInstitution']>().mockResolvedValue(context);
+  const tell = vi.fn<MarksSheetNotifier['tell']>().mockResolvedValue();
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const service = new MarksSheetService(
     { transaction } as unknown as DatabaseService,
     { find: findPaper } as unknown as ExamPaperRepository,
     {
+      find: findSheet,
       findLive,
       linesOf,
       insert,
@@ -157,6 +172,10 @@ function build(
     } as unknown as MarksSheetRepository,
     { contextOfPaper } as unknown as ExamPaperService,
     { placedOn } as unknown as ExamPeople,
+    { find: findExam } as unknown as ExamRepository,
+    { forPrincipal, requireInstitution } as unknown as ScopeService,
+    { tell } as unknown as MarksSheetNotifier,
+    { now: () => new Date('2026-08-12T05:00:00.000Z') } as unknown as Clock,
     { ownRecord, names: staffNames } as unknown as StaffDirectory,
     {
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
@@ -167,6 +186,9 @@ function build(
     service,
     findPaper,
     findLive,
+    findSheet,
+    requireInstitution,
+    tell,
     insert,
     update,
     removeLines,
@@ -395,6 +417,26 @@ describe('MarksSheetService.save, a later save', () => {
     const saved = await t.service.save(admin, 'paper-1', save([mark('e1', 41)], 2));
     expect(saved.created).toBe(false);
     expect(t.update).toHaveBeenCalled();
+    expect(t.tell).toHaveBeenCalledWith(
+      expect.anything(),
+      'changed',
+      expect.objectContaining({ id: 'sheet-1' }),
+      expect.objectContaining({ id: 'paper-1' }),
+      expect.objectContaining({ name: 'Unit Test 1' }),
+      'person-1',
+    );
+  });
+
+  it('tells no one of a change to a Draft, nor of a save that changes nothing in a Submitted sheet', async () => {
+    const draft = liveSheet();
+    await draft.service.save(admin, 'paper-1', save([mark('e1', 41)], 2));
+    expect(draft.tell).not.toHaveBeenCalled();
+    const same = build({
+      live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-1' }),
+      lines: [stored('e1', '40.00')],
+    });
+    await same.service.save(admin, 'paper-1', save([mark('e1', 40)], 2));
+    expect(same.tell).not.toHaveBeenCalled();
   });
 
   it('never changes a Locked sheet', async () => {
@@ -406,5 +448,103 @@ describe('MarksSheetService.save, a later save', () => {
       await refusal(t.service.save(admin, 'paper-1', save([mark('e1', 41)], 2))),
     ).toMatchObject({ status: 409, code: 'SHEET_NOT_EDITABLE' });
     expect(t.update).not.toHaveBeenCalled();
+  });
+});
+
+const complete = (overrides: Parameters<typeof build>[0] = {}) =>
+  build({
+    roster: ['e1', 'e2', 'e3'],
+    live: sheet(),
+    lines: [stored('e1', '40.00'), stored('e2', null), stored('e3', '100.00')],
+    ...overrides,
+  });
+
+describe('MarksSheetService.submit', () => {
+  it('submits a complete Draft, audits it and tells the admins in the same transaction', async () => {
+    const t = complete();
+    const shown = await t.service.submit(teacher, 'sheet-1', { version: 2 });
+    expect(t.requireInstitution).toHaveBeenCalledWith(teacher, 'inst-1');
+    expect(t.findPaper).toHaveBeenCalledWith(expect.anything(), 'paper-1', true);
+    expect(t.findSheet).toHaveBeenLastCalledWith(expect.anything(), 'sheet-1', true);
+    expect(t.update).toHaveBeenCalledWith(
+      expect.anything(),
+      'sheet-1',
+      expect.objectContaining({
+        sheet_status: 2,
+        submitted_at: new Date('2026-08-12T05:00:00.000Z'),
+        submitted_by: 'person-1',
+        updated_by: 'person-1',
+      }),
+    );
+    expect(t.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'marks_sheet.submitted',
+        before: expect.objectContaining({ sheet_status: 1 }),
+        after: expect.objectContaining({ sheet_status: 1 }),
+      }),
+    );
+    expect(t.tell).toHaveBeenCalledWith(
+      expect.anything(),
+      'submitted',
+      expect.objectContaining({ id: 'sheet-1' }),
+      expect.objectContaining({ id: 'paper-1' }),
+      expect.objectContaining({ name: 'Unit Test 1' }),
+      'person-1',
+    );
+    expect(shown.sheet).toMatchObject({ id: 'sheet-1' });
+  });
+
+  it('is 422 MARKS_INCOMPLETE with how many students have no line, and writes and tells no one', async () => {
+    const t = complete({ roster: ['e1', 'e2', 'e3', 'e4', 'e5'] });
+    const error = await t.service
+      .submit(admin, 'sheet-1', { version: 2 })
+      .catch((e: unknown) => e as AppException);
+    expect(error).toMatchObject({ status: 422, code: 'MARKS_INCOMPLETE' });
+    expect((error as AppException).options.details).toEqual({ missing: 2 });
+    expect(t.update).not.toHaveBeenCalled();
+    expect(t.tell).not.toHaveBeenCalled();
+  });
+
+  it('is 422 MARKS_ABOVE_MAX when the paper’s maximum was lowered under the lines', async () => {
+    const t = complete({ paper: paper({ max_marks: 90 }) });
+    expect(await refusal(t.service.submit(admin, 'sheet-1', { version: 2 }))).toMatchObject({
+      status: 422,
+      code: 'MARKS_ABOVE_MAX',
+    });
+  });
+
+  it('is 409 for a stale version and for a sheet that is not Draft', async () => {
+    expect(
+      await refusal(complete().service.submit(admin, 'sheet-1', { version: 1 })),
+    ).toMatchObject({ status: 409, code: 'VERSION_CONFLICT' });
+    for (const sheetStatus of [0, 2, 3]) {
+      const t = complete({ live: sheet({ sheet_status: sheetStatus }) });
+      expect(await refusal(t.service.submit(admin, 'sheet-1', { version: 2 }))).toMatchObject({
+        status: 409,
+        code: 'INVALID_STATE',
+      });
+      expect(t.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('refuses a teacher who is not the paper’s, and is 404 for a missing sheet or a removed paper', async () => {
+    expect(
+      await refusal(
+        complete({ own: { staffMemberId: 'staff-2', homeInstitutionId: 'inst-1' } }).service.submit(
+          teacher,
+          'sheet-1',
+          { version: 2 },
+        ),
+      ),
+    ).toMatchObject({ status: 403, code: 'NOT_ASSIGNED' });
+    expect(
+      await refusal(complete({ live: null }).service.submit(admin, 'sheet-1', { version: 2 })),
+    ).toMatchObject({ status: 404 });
+    expect(
+      await refusal(
+        complete({ paper: paper({ status: 0 }) }).service.submit(admin, 'sheet-1', { version: 2 }),
+      ),
+    ).toMatchObject({ status: 404 });
   });
 });
