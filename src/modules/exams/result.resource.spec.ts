@@ -10,6 +10,7 @@ const paper = {
   maxMarks: 100,
   passingMarks: 35,
   sheetStatus: 2,
+  lockedBy: null,
 };
 const student = {
   studentEnrolmentId: 'enrolment-1',
@@ -88,13 +89,14 @@ describe('sectionResultResource', () => {
 describe('resultPreviewResource', () => {
   it('counts the students, those who passed and the class average, and names the papers still open', () => {
     expect(
-      resultPreviewResource('exam-1', 'section-1', result, blockersOf(result.papers, 0)),
+      resultPreviewResource('exam-1', 'section-1', result, blockersOf(result.papers, 0), undefined),
     ).toEqual({
       examId: 'exam-1',
       sectionId: 'section-1',
       totalStudents: 2,
       passedStudents: 1,
       classAveragePercentage: 40,
+      publication: null,
       blockers: [
         {
           code: 'SHEETS_NOT_LOCKED',
@@ -114,14 +116,55 @@ describe('resultPreviewResource', () => {
   it('has an empty average and no blocker for a section with no student and nothing in the way', () => {
     const locked = { ...result, papers: [{ ...paper, sheetStatus: 3 }], students: [] };
     expect(
-      resultPreviewResource('exam-1', 'section-1', locked, blockersOf(locked.papers, 1)),
+      resultPreviewResource('exam-1', 'section-1', locked, blockersOf(locked.papers, 1), undefined),
     ).toEqual({
       examId: 'exam-1',
       sectionId: 'section-1',
       totalStudents: 0,
       passedStudents: 0,
       classAveragePercentage: null,
+      publication: null,
       blockers: [],
+    });
+  });
+
+  it('shows a live publication, first among the blockers', () => {
+    const locked = { ...result, papers: [{ ...paper, sheetStatus: 3 }] };
+    const shown = resultPreviewResource(
+      'exam-1',
+      'section-1',
+      locked,
+      blockersOf(locked.papers, 1),
+      { id: 'publication-1', publishedAt: new Date('2026-09-01T05:00:00.000Z') },
+    );
+    expect(shown.publication).toEqual({
+      id: 'publication-1',
+      publishedAt: '2026-09-01T05:00:00.000Z',
+    });
+    expect(shown.blockers).toEqual([{ code: 'ALREADY_PUBLISHED' }]);
+  });
+
+  it('counts only the students with a mark, as publishing would', () => {
+    const unmarked = {
+      ...student,
+      studentEnrolmentId: 'enrolment-3',
+      marks: [],
+      totalObtained: 0,
+      totalMax: 0,
+      percentage: null,
+      isPassed: null,
+    };
+    const shown = resultPreviewResource(
+      'exam-1',
+      'section-1',
+      { ...result, students: [student, unmarked] },
+      [],
+      undefined,
+    );
+    expect(shown).toMatchObject({
+      totalStudents: 1,
+      passedStudents: 1,
+      classAveragePercentage: 80,
     });
   });
 });

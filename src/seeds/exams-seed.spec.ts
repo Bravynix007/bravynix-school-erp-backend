@@ -1,5 +1,12 @@
 import { academicYears } from './academic-seed.js';
-import { examsOfTheYear, gradeScale, papers, seededPaperId, seededSheetId } from './exams-seed.js';
+import {
+  examsOfTheYear,
+  gradeScale,
+  papers,
+  seededPaperId,
+  seededPublicationId,
+  seededSheetId,
+} from './exams-seed.js';
 
 describe('the exams seed', () => {
   it('holds every exam inside the seeded year, the end not before the start', () => {
@@ -34,5 +41,20 @@ describe('the exams seed', () => {
     expect(new Set(sheets).size).toBe(papers.length);
     expect(sheets).not.toContain(seededPaperId(papers[0]!.institution));
     expect(() => seededSheetId('Z9')).toThrow('No seeded paper in Z9');
+  });
+
+  it('gives each seeded section its own published result, and refuses an Institution with no paper', () => {
+    const published = papers.map((p) => seededPublicationId(p.institution));
+    expect(new Set(published).size).toBe(papers.length);
+    expect(() => seededPublicationId('Z9')).toThrow('No seeded paper in Z9');
+  });
+
+  it('seats the Term 1 paper on a day Term 1 runs, and grades the seeded marks on the scale', () => {
+    const term = examsOfTheYear.find((exam) => exam.name === 'Term 1')!;
+    expect(term.startDate <= term.endDate).toBe(true);
+    expect(gradeScale.find((band) => band.name === 'B2')).toMatchObject({
+      minPercentage: 61,
+      maxPercentage: 70.99,
+    });
   });
 });

@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import type { Tx } from '../../platform/database/index.js';
-import { SubjectDirectory } from '../academic-setup/index.js';
+import { AppException } from '../../common/http/app-exception.js';
+import { SectionDirectory, SubjectDirectory } from '../academic-setup/index.js';
 import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.js';
+import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { ExamPeople, type ExamStudent } from './exam-people.js';
 import { GradeBandRepository } from './grade-band.repository.js';
 import { decimalOf } from './grade-band.rules.js';
@@ -19,11 +21,20 @@ import {
 export interface SectionPaper extends ResultPaper {
   subjectName: string;
   examDate: string;
+  /** The person who locked the paper's sheet, "Verified By"; `null` until it is Locked. */
+  lockedBy: string | null;
 }
 
 /** A student of the section's roll, with the marks on each paper they have one and what they come to. */
 export interface SectionStudent extends ExamStudent, StudentTotals {
   marks: ResultMark[];
+}
+
+/** A paper's live sheet: where it stands, who locked it, and its lines by student. */
+interface PaperMarks {
+  status: number;
+  lockedBy: string | null;
+  byEnrolment: Map<string, ResultMark>;
 }
 
 /** One section's results as they stand: its papers, its students and the grade bands the Institution has. */
@@ -41,12 +52,39 @@ export interface SectionResult {
 @Injectable()
 export class SectionResults {
   constructor(
+    private readonly exams: ExamRepository,
+    private readonly sections: SectionDirectory,
     private readonly papers: ExamPaperRepository,
     private readonly sheets: MarksSheetRepository,
     private readonly bands: GradeBandRepository,
     private readonly subjects: SubjectDirectory,
     private readonly examPeople: ExamPeople,
   ) {}
+
+  /**
+   * The active exam of the Institution and a section of it, which a result is about (404 for any other); `lock` holds
+   * the exam, as a paper is added under it.
+   */
+  async examOf(
+    tx: Tx,
+    examId: string,
+    sectionId: string,
+    institutionId: string,
+    lock = false,
+  ): Promise<ExamRow> {
+    const exam = await this.exams.find(tx, examId, lock);
+    const place = await this.sections.placeOf(tx, sectionId);
+    if (
+      !exam ||
+      exam.status === 0 ||
+      exam.institution_id !== institutionId ||
+      !place ||
+      place.institutionId !== institutionId
+    ) {
+      throw AppException.notFound();
+    }
+    return exam;
+  }
 
   async of(
     tx: Tx,
@@ -71,6 +109,7 @@ export class SectionResults {
       maxMarks: row.max_marks,
       passingMarks: row.passing_marks,
       sheetStatus: marksOf.get(row.id)?.status ?? null,
+      lockedBy: marksOf.get(row.id)?.lockedBy ?? null,
     }));
     const roll = await this.rollOf(tx, sectionId, rows);
     return {
@@ -86,17 +125,15 @@ export class SectionResults {
   }
 
   /** The live sheet of each paper, with its lines by student; a paper with no live sheet has no entry. */
-  private async marksOf(
-    tx: Tx,
-    papers: readonly ExamPaperRow[],
-  ): Promise<Map<string, { status: number; byEnrolment: Map<string, ResultMark> }>> {
-    const found = new Map<string, { status: number; byEnrolment: Map<string, ResultMark> }>();
+  private async marksOf(tx: Tx, papers: readonly ExamPaperRow[]): Promise<Map<string, PaperMarks>> {
+    const found = new Map<string, PaperMarks>();
     for (const paper of papers) {
       const sheet = await this.sheets.findLive(tx, paper.id);
       if (!sheet) continue;
       const lines = await this.sheets.linesOf(tx, sheet.id);
       found.set(paper.id, {
         status: sheet.sheet_status,
+        lockedBy: sheet.locked_by,
         byEnrolment: new Map(
           lines.map((line) => [
             line.student_enrolment_id,

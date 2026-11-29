@@ -1,7 +1,8 @@
 import type { Tx } from '../../platform/database/index.js';
-import type { SubjectDirectory } from '../academic-setup/index.js';
+import type { SectionDirectory, SubjectDirectory } from '../academic-setup/index.js';
 import type { ExamPaperRepository, ExamPaperRow } from './exam-paper.repository.js';
 import type { ExamPeople, ExamStudent } from './exam-people.js';
+import type { ExamRepository, ExamRow } from './exam.repository.js';
 import type { GradeBandRepository, GradeBandRow } from './grade-band.repository.js';
 import type {
   MarksLineRow,
@@ -58,6 +59,8 @@ function build(options: {
     Promise.resolve(options.sheets[sheetId.replace('sheet-', '')]![1]),
   );
   const results = new SectionResults(
+    {} as unknown as ExamRepository,
+    {} as unknown as SectionDirectory,
     {
       ofExam: vi.fn<ExamPaperRepository['ofExam']>().mockResolvedValue(papers),
     } as unknown as ExamPaperRepository,
@@ -141,6 +144,54 @@ describe('SectionResults.of', () => {
       gradeName: null,
       isPassed: null,
       marks: [],
+    });
+  });
+});
+
+const exam = { id: 'exam-1', status: 1, institution_id: 'inst-1' } as ExamRow;
+const buildFor = (found: ExamRow | undefined, sectionInstitution: string | undefined) => {
+  const find = vi.fn<ExamRepository['find']>().mockResolvedValue(found);
+  const results = new SectionResults(
+    { find } as unknown as ExamRepository,
+    {
+      placeOf: vi
+        .fn<SectionDirectory['placeOf']>()
+        .mockResolvedValue(
+          sectionInstitution === undefined
+            ? undefined
+            : ({ institutionId: sectionInstitution } as Awaited<
+                ReturnType<SectionDirectory['placeOf']>
+              >),
+        ),
+    } as unknown as SectionDirectory,
+    {} as unknown as ExamPaperRepository,
+    {} as unknown as MarksSheetRepository,
+    {} as unknown as GradeBandRepository,
+    {} as unknown as SubjectDirectory,
+    {} as unknown as ExamPeople,
+  );
+  return { results, find };
+};
+
+describe('SectionResults.examOf', () => {
+  it('gives the exam, held when asked', async () => {
+    const t = buildFor(exam, 'inst-1');
+    expect(await t.results.examOf(tx, 'exam-1', 'section-1', 'inst-1')).toBe(exam);
+    await t.results.examOf(tx, 'exam-1', 'section-1', 'inst-1', true);
+    expect(t.find).toHaveBeenNthCalledWith(1, tx, 'exam-1', false);
+    expect(t.find).toHaveBeenNthCalledWith(2, tx, 'exam-1', true);
+  });
+
+  it.each([
+    ['an exam that is not there', undefined, 'inst-1'],
+    ['a removed exam', { ...exam, status: 0 } as ExamRow, 'inst-1'],
+    ['an exam of another Institution', { ...exam, institution_id: 'inst-2' } as ExamRow, 'inst-1'],
+    ['a section that is not there', exam, undefined],
+    ['a section of another Institution', exam, 'inst-2'],
+  ])('is 404 for %s', async (_name, found, sectionInstitution) => {
+    const t = buildFor(found, sectionInstitution);
+    await expect(t.results.examOf(tx, 'exam-1', 'section-1', 'inst-1')).rejects.toMatchObject({
+      status: 404,
     });
   });
 });

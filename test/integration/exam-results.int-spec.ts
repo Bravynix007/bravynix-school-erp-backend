@@ -1,10 +1,13 @@
-import { Kysely, PostgresDialect } from 'kysely';
+import { sql, Kysely, PostgresDialect } from 'kysely';
+import { DatabaseService } from '../../src/platform/database/index.js';
+import { JobRunner } from '../../src/platform/jobs/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
 import { personaByKey } from '../../src/seeds/two-worlds.js';
 import { apiCaller } from '../support/api.js';
 import { superAdminToken } from '../support/admin-token.js';
+import { readAuditRows } from '../support/audit-rows.js';
 import { FixtureModule } from '../support/fixture.module.js';
 import { clearLoginState } from '../support/login-state.js';
 import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtures.js';
@@ -41,7 +44,20 @@ interface Result {
     marks: { examPaperId: string; isAbsent: boolean; obtainedMarks: number | null }[];
   }[];
 }
+interface Publication {
+  id: string;
+  examId: string;
+  sectionId: string;
+  publicationStatus: number;
+  publishedAt: string;
+  totalStudents: number;
+  passedStudents: number;
+  classAveragePercentage: number | null;
+  withdrawnAt: string | null;
+  withdrawReason: string | null;
+}
 interface Preview {
+  publication: { id: string; publishedAt: string } | null;
   examId: string;
   sectionId: string;
   totalStudents: number;
@@ -60,12 +76,15 @@ const mark = (studentEnrolmentId: string, obtainedMarks: number | null, remarks?
   ...(remarks === undefined ? {} : { remarks }),
 });
 
-describe('Results: EXM-19 and EXM-20 (API design 10.16)', () => {
+describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let fixtures: PlatformFixtures;
   let api: ReturnType<typeof apiCaller>;
   let kit: SchoolKit;
+  let database: DatabaseService;
+  let runner: JobRunner;
+  let societyId: string;
   let owner: SignedInPerson;
   let firstAdmin: SignedInPerson;
   let secondAdmin: SignedInPerson;
@@ -149,6 +168,90 @@ describe('Results: EXM-19 and EXM-20 (API design 10.16)', () => {
       'band',
     );
 
+  /** A raw write as the app role, for what the tables themselves must refuse. */
+  const asApp = <T>(
+    work: (tx: Parameters<Parameters<DatabaseService['transaction']>[1]>[0]) => Promise<T>,
+  ) =>
+    database.transaction(
+      { societyId, institutionIds: [first], roleCode: 2, personId: owner.person },
+      work,
+    );
+  const stamp = () => sql`now(), ${owner.person}::uuid, 'Wrong marks'`;
+  const rawPublication = (columns: ReturnType<typeof sql>, values: ReturnType<typeof sql>) =>
+    asApp((tx) =>
+      sql`insert into result_publications (society_id, institution_id, academic_year_id, exam_id, section_id,
+            published_by, ${columns})
+          values (${societyId}, ${first},
+            (select academic_year_id from exams where id = ${examId}), ${examId}, ${sectionA},
+            ${owner.person}, ${values})`.execute(tx),
+    );
+
+  /** What the app role reads of the frozen results of a publication, by roll number. */
+  const frozen = (publicationId: string) =>
+    database.transaction(
+      { societyId, institutionIds: [first], roleCode: 2, personId: owner.person },
+      async (tx) =>
+        (
+          await sql<{
+            first_name: string;
+            total_obtained: string;
+            total_max: number;
+            percentage: string;
+            grade_name: string | null;
+            is_passed: boolean;
+            subject_results: {
+              subject: string;
+              max: number;
+              pass: number;
+              obtained: number | null;
+              absent: boolean;
+              verified_by: string;
+            }[];
+          }>`select s.first_name, r.total_obtained, r.total_max, r.percentage, r.grade_name, r.is_passed,
+                r.subject_results
+              from published_results r
+              join student_enrolments e on e.id = r.student_enrolment_id
+              join students s on s.id = e.student_id
+              where r.result_publication_id = ${publicationId}
+              order by s.first_name`.execute(tx)
+        ).rows,
+    );
+  const publicationRows = () =>
+    database.transaction(
+      { societyId, institutionIds: [first], roleCode: 2, personId: owner.person },
+      async (tx) =>
+        (
+          await sql<{ id: string; publication_status: number }>`
+            select id, publication_status from result_publications where exam_id = ${examId}
+            order by created_at, id`.execute(tx)
+        ).rows,
+    );
+  const publish = (body: object, token = owner.token, exam = examId) =>
+    api('post', `/v1/exams/${exam}/publications`, token, body);
+  const published = async (token = owner.token) =>
+    succeeded(await publish({ sectionId: sectionA }, token), 201, 'publication').body
+      .data as unknown as Publication;
+  const withdraw = (id: string, body: object, token = owner.token) =>
+    api('post', `/v1/result-publications/${id}/withdraw`, token, body);
+  const drain = async () => {
+    while (await runner.runNext()) {
+      // the worker drains the queue
+    }
+  };
+  const inboxOf = async (token: string) =>
+    (await api('get', '/v1/notifications?tab=1&limit=50', token)).body.data as unknown as {
+      title: string;
+      body: string;
+      category: number;
+      target: { type: number; id: string };
+    }[];
+  /** Everything an admin does before publishing: marks, locks and one grade band. */
+  const readyToPublish = async () => {
+    await markEverything();
+    await lockBoth();
+    return band('A', 80, 100);
+  };
+
   beforeAll(async () => {
     await runMigrations(migrationUrl, 'latest');
     ownerDb = new Kysely({
@@ -159,6 +262,8 @@ describe('Results: EXM-19 and EXM-20 (API design 10.16)', () => {
     fixtures = new PlatformFixtures(t, ownerDb);
     api = apiCaller(t);
     kit = new SchoolKit(t, api);
+    database = t.app.get(DatabaseService);
+    runner = t.app.get(JobRunner);
   });
 
   afterAll(async () => {
@@ -178,6 +283,7 @@ describe('Results: EXM-19 and EXM-20 (API design 10.16)', () => {
     const predefinedSections = await kit.masters(admin, 'predefined-sections');
     const sectionCode = (code: string) => predefinedSections.find((s) => s.code === code)!.id;
     const society = await kit.society(admin);
+    societyId = society;
     owner = await fixtures.owner(society);
     first = await kit.institution(owner.token, categoryId);
     const second = await kit.institution(owner.token, categoryId);
@@ -477,6 +583,337 @@ describe('Results: EXM-19 and EXM-20 (API design 10.16)', () => {
       expect((await preview(`?sectionId=${sectionA}`, secondAdmin.token)).status).toBe(404);
       expect((await preview(`?sectionId=${sectionA}`, owner.token, missing)).status).toBe(404);
       expect((await preview('')).status).toBe(400);
+    });
+  });
+
+  describe('EXM-21 publish', () => {
+    it('refuses while a paper’s marks are not Locked, naming the papers, and writes nothing', async () => {
+      await markEverything();
+      await band('A', 80, 100);
+      const draft = (await sheetOf(mathsPaper))!;
+      succeeded(
+        await api('post', `/v1/marks-sheets/${draft.id}/submit`, owner.token, {
+          version: draft.version,
+        }),
+        200,
+        'submit',
+      );
+      const submitted = (await sheetOf(mathsPaper))!;
+      succeeded(
+        await api('post', `/v1/marks-sheets/${submitted.id}/lock`, owner.token, {
+          version: submitted.version,
+        }),
+        200,
+        'lock',
+      );
+      const res = await publish({ sectionId: sectionA });
+      expect([res.status, res.body.code]).toEqual([422, 'SHEETS_NOT_LOCKED']);
+      expect(res.body.data).toEqual({
+        papers: [{ examPaperId: sciencePaper, subject: 'Science', sheetStatus: 1 }],
+      });
+      expect(await publicationRows()).toEqual([]);
+    });
+
+    it('refuses an Institution without a grade band, and a section without a paper', async () => {
+      await markEverything();
+      await lockBoth();
+      const noBands = await publish({ sectionId: sectionA });
+      expect([noBands.status, noBands.body.code]).toEqual([422, 'NO_GRADE_BANDS']);
+      const noPapers = await publish({ sectionId: sectionB });
+      expect([noPapers.status, noPapers.body.code]).toEqual([422, 'NO_PAPERS']);
+      expect(await publicationRows()).toEqual([]);
+    });
+
+    it('freezes each student’s result with the grade and who verified each paper, and tells the section’s guardians', async () => {
+      await readyToPublish();
+      const found = await published();
+      expect(found).toMatchObject({
+        examId,
+        sectionId: sectionA,
+        publicationStatus: 1,
+        totalStudents: 3,
+        passedStudents: 1,
+        classAveragePercentage: 47.89,
+        withdrawnAt: null,
+      });
+      const rows = await frozen(found.id);
+      expect(rows.map((row) => row.first_name)).toEqual(['Asha', 'Bala', 'Meera']);
+      expect(rows[0]).toMatchObject({
+        total_obtained: '135.50',
+        total_max: 150,
+        percentage: '90.33',
+        grade_name: 'A',
+        is_passed: true,
+      });
+      expect(rows[0]!.subject_results).toEqual([
+        {
+          subject: 'Mathematics',
+          max: 100,
+          pass: 35,
+          obtained: 90.5,
+          absent: false,
+          verified_by: expect.any(String),
+        },
+        {
+          subject: 'Science',
+          max: 50,
+          pass: 20,
+          obtained: 45,
+          absent: false,
+          verified_by: expect.any(String),
+        },
+      ]);
+      expect(rows[0]!.subject_results[0]!.verified_by).not.toBe('');
+      expect(rows[1]).toMatchObject({ percentage: '20.00', grade_name: null, is_passed: false });
+      expect(rows[1]!.subject_results[0]).toMatchObject({ obtained: null, absent: true });
+      expect(JSON.stringify(rows)).not.toContain('Well done');
+
+      const audit = await readAuditRows<{ action: string; new_values: { total_students: number } }>(
+        ownerDb,
+        sql`entity_id = ${found.id}`,
+      );
+      expect(audit.map((row) => [row.action, row.new_values.total_students])).toEqual([
+        ['result_publication.published', 3],
+      ]);
+
+      await drain();
+      const notices = (await inboxOf(parentToken)).filter(
+        (notice) => notice.title === 'Exam result published',
+      );
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({
+        category: 4,
+        body: 'Term 1: the result is out.',
+        target: expect.objectContaining({ type: 5, id: found.id }),
+      });
+    });
+
+    it('keeps the frozen result when the grade bands change afterwards, while the live view follows them', async () => {
+      const created = (await readyToPublish()).body.data as unknown as {
+        id: string;
+        version: number;
+      };
+      const found = await published();
+      succeeded(
+        await api('patch', `/v1/grade-bands/${created.id}`, owner.token, {
+          version: created.version,
+          name: 'Top',
+        }),
+        200,
+        'band renamed',
+      );
+      expect((await frozen(found.id))[0]).toMatchObject({ grade_name: 'A' });
+      expect((await live()).students.find((s) => s.firstName === 'Asha')).toMatchObject({
+        gradeName: 'Top',
+      });
+    });
+
+    it('is 409 ALREADY_PUBLISHED for a second publication of the section, and one of two at once wins', async () => {
+      await readyToPublish();
+      const [one, two] = await Promise.all([
+        publish({ sectionId: sectionA }),
+        publish({ sectionId: sectionA }, firstAdmin.token),
+      ]);
+      expect([one.status, two.status].toSorted()).toEqual([201, 409]);
+      expect([one, two].find((res) => res.status === 409)!.body.code).toBe('ALREADY_PUBLISHED');
+      expect(await publicationRows()).toHaveLength(1);
+      const again = await publish({ sectionId: sectionA });
+      expect([again.status, again.body.code]).toEqual([409, 'ALREADY_PUBLISHED']);
+    });
+
+    it('shows the publication in the preview, first among the blockers', async () => {
+      await readyToPublish();
+      const found = await published();
+      const previewed = await shown();
+      expect(previewed.publication).toEqual({ id: found.id, publishedAt: found.publishedAt });
+      expect(previewed.blockers).toEqual([{ code: 'ALREADY_PUBLISHED' }]);
+    });
+
+    it('is for an Owner or an Admin of the Institution only, and 404 beyond their reach', async () => {
+      await readyToPublish();
+      expect((await publish({ sectionId: sectionA }, annaToken)).status).toBe(403);
+      expect((await publish({ sectionId: sectionA }, parentToken)).status).toBe(403);
+      expect((await publish({ sectionId: sectionA }, secondAdmin.token)).status).toBe(404);
+      expect((await publish({ sectionId: sectionA }, owner.token, missing)).status).toBe(404);
+      expect((await publish({ sectionId: missing })).status).toBe(404);
+      const none = await publish({});
+      expect([none.status, none.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect(await publicationRows()).toEqual([]);
+    });
+  });
+
+  describe('EXM-22 withdraw', () => {
+    it('withdraws with a reason, audited, and lets the section be published again as a new publication', async () => {
+      await readyToPublish();
+      const initial = await published();
+      const res = await withdraw(initial.id, { reason: 'A mark was wrong' });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        id: initial.id,
+        publicationStatus: 0,
+        withdrawReason: 'A mark was wrong',
+      });
+      expect((res.body.data as unknown as Publication).withdrawnAt).not.toBeNull();
+      const audit = await readAuditRows<{
+        action: string;
+        old_values: { publication_status: number } | null;
+        new_values: { publication_status: number; withdraw_reason: string | null };
+      }>(ownerDb, sql`entity_id = ${initial.id} and action = 'result_publication.withdrawn'`);
+      expect(audit).toHaveLength(1);
+      expect(audit[0]!.old_values).toMatchObject({ publication_status: 1 });
+      expect(audit[0]!.new_values).toMatchObject({
+        publication_status: 0,
+        withdraw_reason: 'A mark was wrong',
+      });
+
+      expect((await shown()).publication).toBeNull();
+      const second = await published();
+      expect(second.id).not.toBe(initial.id);
+      expect((await publicationRows()).map((row) => row.publication_status)).toEqual([0, 1]);
+      // The withdrawn publication keeps its frozen results as history.
+      expect(await frozen(initial.id)).toHaveLength(3);
+      expect(await frozen(second.id)).toHaveLength(3);
+    });
+
+    it('is 409 INVALID_STATE for a result already withdrawn', async () => {
+      await readyToPublish();
+      const found = await published();
+      succeeded(await withdraw(found.id, { reason: 'Wrong marks' }), 200, 'withdraw');
+      const again = await withdraw(found.id, { reason: 'Again' });
+      expect([again.status, again.body.code]).toEqual([409, 'INVALID_STATE']);
+    });
+
+    it('needs a reason of 1 to 500 characters', async () => {
+      await readyToPublish();
+      const found = await published();
+      for (const reason of [undefined, '', '   ', 'x'.repeat(501), 7]) {
+        const res = await withdraw(found.id, reason === undefined ? {} : { reason });
+        expect([res.status, res.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      }
+      expect((await publicationRows())[0]!.publication_status).toBe(1);
+      expect((await withdraw(found.id, { reason: 'x'.repeat(500) })).status).toBe(200);
+    });
+
+    it('is for an Owner or an Admin of the Institution only, and 404 beyond their reach', async () => {
+      await readyToPublish();
+      const found = await published();
+      expect((await withdraw(found.id, { reason: 'Wrong' }, annaToken)).status).toBe(403);
+      expect((await withdraw(found.id, { reason: 'Wrong' }, parentToken)).status).toBe(403);
+      expect((await withdraw(found.id, { reason: 'Wrong' }, secondAdmin.token)).status).toBe(404);
+      expect((await withdraw(missing, { reason: 'Wrong' })).status).toBe(404);
+      expect((await withdraw(found.id, { reason: 'Wrong' }, firstAdmin.token)).status).toBe(200);
+    });
+  });
+
+  describe('the tables', () => {
+    it.each([
+      [
+        'more passed students than students',
+        sql`total_students, passed_students`,
+        () => sql`1, 2`,
+        /ck_result_publications_counts/,
+      ],
+      [
+        'a negative count',
+        sql`total_students, passed_students`,
+        () => sql`-1, 0`,
+        /ck_result_publications_counts/,
+      ],
+      [
+        'an average above 100',
+        sql`total_students, passed_students, class_average_percentage`,
+        () => sql`1, 1, 100.01`,
+        /ck_result_publications_average/,
+      ],
+      [
+        'a status that is not one',
+        sql`total_students, passed_students, publication_status`,
+        () => sql`1, 1, 2`,
+        /ck_result_publications_status/,
+      ],
+      [
+        'a Withdrawn result with no stamp',
+        sql`total_students, passed_students, publication_status`,
+        () => sql`1, 1, 0`,
+        /ck_result_publications_withdrawn/,
+      ],
+      [
+        'a Published result with a stamp',
+        sql`total_students, passed_students, withdrawn_at, withdrawn_by, withdraw_reason`,
+        () => sql`1, 1, ${stamp()}`,
+        /ck_result_publications_withdrawn/,
+      ],
+      [
+        'a Withdrawn result with a blank reason',
+        sql`total_students, passed_students, publication_status, withdrawn_at, withdrawn_by, withdraw_reason`,
+        () => sql`1, 1, 0, now(), ${owner.person}::uuid, '  '`,
+        /ck_result_publications_reason/,
+      ],
+    ])('refuses %s', async (_label, columns, values, constraint) => {
+      await expect(rawPublication(columns, values())).rejects.toThrow(constraint);
+    });
+
+    it('holds one live publication of a section, and any number of withdrawn ones', async () => {
+      await rawPublication(sql`total_students, passed_students`, sql`1, 1`);
+      await expect(rawPublication(sql`total_students, passed_students`, sql`1, 1`)).rejects.toThrow(
+        /uq_result_publications_live/,
+      );
+      for (let n = 0; n < 2; n++) {
+        await rawPublication(
+          sql`total_students, passed_students, publication_status, withdrawn_at, withdrawn_by, withdraw_reason`,
+          sql`1, 1, 0, ${stamp()}`,
+        );
+      }
+      expect((await publicationRows()).map((row) => row.publication_status)).toEqual([1, 0, 0]);
+    });
+
+    it('refuses a section of another Institution', async () => {
+      await expect(
+        asApp((tx) =>
+          sql`insert into result_publications (society_id, institution_id, academic_year_id, exam_id, section_id,
+                published_by, total_students, passed_students)
+              values (${societyId}, ${first},
+                (select academic_year_id from exams where id = ${examId}), ${examId}, ${missing},
+                ${owner.person}, 1, 1)`.execute(tx),
+        ),
+      ).rejects.toThrow(/fk_result_publications_section/);
+    });
+
+    it('never deletes a publication or a frozen result, and never changes a frozen result', async () => {
+      await readyToPublish();
+      const found = await published();
+      await expect(
+        asApp((tx) => sql`delete from result_publications where id = ${found.id}`.execute(tx)),
+      ).rejects.toThrow(/permission denied/);
+      await expect(
+        asApp((tx) =>
+          sql`delete from published_results where result_publication_id = ${found.id}`.execute(tx),
+        ),
+      ).rejects.toThrow(/permission denied/);
+      const changed = await asApp((tx) =>
+        sql`update published_results set grade_name = 'Z' where result_publication_id = ${found.id}`.execute(
+          tx,
+        ),
+      );
+      expect(changed.numAffectedRows).toBe(0n);
+      expect((await frozen(found.id))[0]).toMatchObject({ grade_name: 'A' });
+    });
+
+    it('hides a publication and its results from another Institution’s admins', async () => {
+      await readyToPublish();
+      const found = await published();
+      const seen = await database.transaction(
+        { societyId, institutionIds: [], roleCode: 3, personId: secondAdmin.person },
+        async (tx) =>
+          (
+            await sql<{ n: string }>`
+              select (select count(*) from result_publications where id = ${found.id})
+                + (select count(*) from published_results where result_publication_id = ${found.id}) as n`.execute(
+              tx,
+            )
+          ).rows[0]!.n,
+      );
+      expect(Number(seen)).toBe(0);
     });
   });
 });

@@ -230,6 +230,8 @@ describe('tenant isolation', () => {
         'jobs',
         'marks_sheet_lines',
         'marks_sheets',
+        'published_results',
+        'result_publications',
         'sections',
         'societies',
         'staff_educations',
