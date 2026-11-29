@@ -111,6 +111,12 @@ function build(current: TimeSlotRow | null = slot()) {
   const requireCurrentId = vi
     .fn<AcademicYearDirectory['requireCurrentId']>()
     .mockResolvedValue('year-1');
+  const yearToRead = vi
+    .fn<AcademicYearDirectory['yearToRead']>()
+    .mockImplementation((_tx, _institutionId, yearId) => Promise.resolve(yearId ?? 'year-1'));
+  const yearToWrite = vi
+    .fn<AcademicYearDirectory['yearToWrite']>()
+    .mockImplementation((_tx, _institutionId, yearId) => Promise.resolve(yearId ?? 'year-1'));
   const openYear = vi
     .fn<AcademicYearDirectory['openYear']>()
     .mockResolvedValue({ open: true, startDate: '2026-06-01', endDate: '2027-03-31' });
@@ -123,7 +129,13 @@ function build(current: TimeSlotRow | null = slot()) {
     { active, find, insert, update } as unknown as TimeSlotRepository,
     { usesSlot } as unknown as TimetableEntryRepository,
     { forPrincipal, requireInstitution } as unknown as ScopeService,
-    { requireCurrentId, openYear, requireActive } as unknown as AcademicYearDirectory,
+    {
+      requireCurrentId,
+      yearToRead,
+      yearToWrite,
+      openYear,
+      requireActive,
+    } as unknown as AcademicYearDirectory,
     { of: childContextOf } as unknown as ChildContexts,
     {
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
@@ -140,6 +152,8 @@ function build(current: TimeSlotRow | null = slot()) {
     forPrincipal,
     requireInstitution,
     requireCurrentId,
+    yearToRead,
+    yearToWrite,
     openYear,
     requireActive,
     childContextOf,
@@ -154,7 +168,7 @@ describe('TimeSlotService.list', () => {
     const result = await t.service.list(teacher, { institutionId: 'inst-1' });
     expect(t.requireInstitution).toHaveBeenCalledWith(teacher, 'inst-1');
     expect(t.transaction).toHaveBeenCalledWith(narrowed, expect.any(Function));
-    expect(t.requireCurrentId).toHaveBeenCalledWith(expect.anything(), 'inst-1');
+    expect(t.yearToRead).toHaveBeenCalledWith(expect.anything(), 'inst-1', undefined);
     expect(t.active).toHaveBeenCalledWith(expect.anything(), 'year-1');
     expect(result.data).toHaveLength(1);
     expect(result.data[0]).toMatchObject({ startTime: '09:50', endTime: '10:30' });
@@ -163,10 +177,9 @@ describe('TimeSlotService.list', () => {
   it('reads the year named, which must be one of the Institution', async () => {
     const t = build();
     await t.service.list(admin, { institutionId: 'inst-1', academicYearId: 'year-7' });
-    expect(t.openYear).toHaveBeenCalledWith(expect.anything(), 'year-7', 'inst-1');
-    expect(t.requireCurrentId).not.toHaveBeenCalled();
+    expect(t.yearToRead).toHaveBeenCalledWith(expect.anything(), 'inst-1', 'year-7');
     expect(t.active).toHaveBeenCalledWith(expect.anything(), 'year-7');
-    t.openYear.mockResolvedValue(undefined);
+    t.yearToRead.mockRejectedValueOnce(AppException.notFound());
     expect(
       await refusal(t.service.list(admin, { institutionId: 'inst-1', academicYearId: 'y' })),
     ).toMatchObject({ status: 404 });
@@ -189,7 +202,7 @@ describe('TimeSlotService.list', () => {
     await t.service.list(parent, { studentId: 'child-1' });
     expect(t.childContextOf).toHaveBeenCalledWith(parent, 'child-1');
     expect(t.transaction).toHaveBeenCalledWith(childContext.tenant, expect.any(Function));
-    expect(t.requireCurrentId).toHaveBeenCalledWith(expect.anything(), 'inst-1');
+    expect(t.yearToRead).toHaveBeenCalledWith(expect.anything(), 'inst-1', undefined);
     expect(await refusal(t.service.list(parent, {}))).toMatchObject({ fields: ['studentId'] });
     expect(
       await refusal(
@@ -243,13 +256,12 @@ describe('TimeSlotService.create', () => {
   it('adds to the year named when it is an active year of the Institution', async () => {
     const t = build();
     await t.service.create(admin, { ...created, academicYearId: 'year-2' });
-    expect(t.requireActive).toHaveBeenCalledWith(
+    expect(t.yearToWrite).toHaveBeenCalledWith(
       expect.anything(),
-      'year-2',
       'inst-1',
+      'year-2',
       'academicYearId',
     );
-    expect(t.requireCurrentId).not.toHaveBeenCalled();
     expect(t.insert).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ academic_year_id: 'year-2' }),
@@ -283,12 +295,12 @@ describe('TimeSlotService.create', () => {
 
   it('passes on the refusal of a year that is gone or has no current year', async () => {
     const t = build();
-    t.requireCurrentId.mockRejectedValueOnce(AppException.businessRule('CURRENT_YEAR_REQUIRED'));
+    t.yearToWrite.mockRejectedValueOnce(AppException.businessRule('CURRENT_YEAR_REQUIRED'));
     expect(await refusal(t.service.create(admin, created))).toMatchObject({
       status: 422,
       code: 'CURRENT_YEAR_REQUIRED',
     });
-    t.requireActive.mockRejectedValueOnce(AppException.referenceInactive('academicYearId'));
+    t.yearToWrite.mockRejectedValueOnce(AppException.referenceInactive('academicYearId'));
     expect(
       await refusal(t.service.create(admin, { ...created, academicYearId: 'year-2' })),
     ).toMatchObject({ status: 422, code: 'REFERENCE_INACTIVE', fields: ['academicYearId'] });
