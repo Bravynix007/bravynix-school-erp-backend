@@ -23,6 +23,9 @@ const sheet = (overrides: Partial<MarksSheetRow> = {}) =>
     submitted_by: null,
     locked_at: null,
     locked_by: null,
+    cancelled_at: null,
+    cancelled_by: null,
+    cancel_reason: null,
     created_at: at,
     created_by: 'person-1',
     updated_at: at,
@@ -91,6 +94,9 @@ describe('marksSheetResource', () => {
       submittedBy: null,
       lockedAt: null,
       lockedBy: null,
+      cancelledAt: null,
+      cancelledBy: null,
+      cancelReason: null,
       createdBy: { displayName: 'Asha Rao' },
     });
     expect(shown.lines).toMatchObject([
@@ -113,6 +119,25 @@ describe('marksSheetResource', () => {
     expect(shown.submittedBy).toMatchObject({ displayName: 'Asha Rao' });
     expect(shown.lockedBy).toMatchObject({ displayName: 'Dev Nair' });
     expect(shown.lockedAt).toBe('2026-08-10T06:00:00.000Z');
+  });
+});
+
+describe('marksSheetResource, a Cancelled sheet', () => {
+  it('shows who cancelled it, when and why, and keeps its lines', () => {
+    const cancelled = sheet({
+      sheet_status: 0,
+      cancelled_at: at,
+      cancelled_by: 'admin-1',
+      cancel_reason: 'Wrong paper',
+    });
+    const shown = marksSheetResource(paper, cancelled, [line], roster, new Map(), people);
+    expect(shown.sheet).toMatchObject({
+      sheetStatus: 0,
+      cancelledAt: '2026-08-10T06:00:00.000Z',
+      cancelledBy: { displayName: 'Dev Nair' },
+      cancelReason: 'Wrong paper',
+    });
+    expect(shown.lines).toHaveLength(1);
   });
 });
 

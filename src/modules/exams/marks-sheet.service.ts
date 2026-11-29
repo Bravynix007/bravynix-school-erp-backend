@@ -22,7 +22,7 @@ import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.
 import { ExamPaperService } from './exam-paper.service.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { decimalOf } from './grade-band.rules.js';
-import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
+import type { CancelMarksSheetDto, SaveMarksSheetDto } from './marks-sheet.dto.js';
 import {
   MarksSheetRepository,
   type MarksLineRow,
@@ -110,7 +110,8 @@ export class MarksSheetService {
    * replacing the lines while the sheet is Draft or Submitted. 400 for a student named twice or marks that disagree with
    * Absent; 403 `NOT_ASSIGNED` for a teacher who is not the paper's; 409 `VERSION_CONFLICT` (also a first save when a
    * sheet exists), `SHEET_NOT_EDITABLE` (Locked, or Cancelled since the client read it); 422 `STUDENT_NOT_IN_SECTION` and
-   * `MARKS_ABOVE_MAX`. A save that changes nothing writes nothing.
+   * `MARKS_ABOVE_MAX`, and `MARKS_INCOMPLETE` for a correction of a Submitted sheet that leaves a student of the roll
+   * out. A save that changes nothing writes nothing.
    */
   async save(principal: Principal, paperId: string, body: SaveMarksSheetDto): Promise<SavedSheet> {
     const wanted: SheetLine[] = body.lines.map((line) => ({
@@ -130,6 +131,13 @@ export class MarksSheetService {
       const roster = await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date);
       requireOnRoll(wanted, new Set(roster.map((student) => student.studentEnrolmentId)));
       requireWithinMax(wanted, paper.max_marks);
+      // A Submitted sheet is complete, and a correction leaves it so.
+      if (current?.sheet_status === SheetStatus.Submitted) {
+        requireComplete(
+          roster.map((student) => student.studentEnrolmentId),
+          wanted,
+        );
+      }
       const { sheet, created } = current
         ? { sheet: await this.change(tx, principal, paper, current, wanted), created: false }
         : { sheet: await this.create(tx, principal, paper, wanted), created: true };
@@ -149,36 +157,18 @@ export class MarksSheetService {
     sheetId: string,
     body: VersionDto,
   ): Promise<MarksSheetResource> {
-    const context = await this.contextOfSheet(principal, sheetId);
-    const found = await this.database.transaction(context.tenant, async (tx) => {
-      const unlocked = await this.sheets.find(tx, sheetId);
-      if (!unlocked) throw AppException.notFound();
-      // The paper first, as a save takes it, so that the two never wait on each other.
-      const paper = await this.activePaper(tx, unlocked.exam_paper_id, true);
-      await this.requireMarker(tx, principal, paper);
-      const current = await this.sheets.find(tx, sheetId, true);
-      if (!current) throw AppException.notFound();
-      requireVersion(current, body.version);
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
       if (current.sheet_status !== SheetStatus.Draft) {
         throw AppException.conflict(ErrorCode.INVALID_STATE);
       }
-      const roster = await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date);
-      const lines = (await this.sheets.linesOf(tx, current.id)).map(lineOf);
-      requireComplete(
-        roster.map((student) => student.studentEnrolmentId),
-        lines,
-      );
-      requireWithinMax(lines, paper.max_marks);
+      const roster = await this.requireReady(tx, paper, current);
       const updated = await this.sheets.update(tx, current.id, {
         sheet_status: SheetStatus.Submitted,
         submitted_at: this.clock.now(),
         submitted_by: principal.personId,
         ...updateStamp(principal.personId),
       });
-      await this.record(tx, 'marks_sheet.submitted', updated, {
-        before: { exam_paper_id: current.exam_paper_id, sheet_status: current.sheet_status },
-        after: { exam_paper_id: updated.exam_paper_id, sheet_status: updated.sheet_status },
-      });
+      await this.record(tx, 'marks_sheet.submitted', updated, this.stepOf(current, updated));
       await this.notifier.tell(
         tx,
         'submitted',
@@ -189,7 +179,117 @@ export class MarksSheetService {
       );
       return this.shown(tx, paper, updated, roster);
     });
+  }
+
+  /**
+   * EXM-15: Submitted to Locked, which makes the sheet final; the admin who locks it is "Verified By". 409
+   * `VERSION_CONFLICT` for a stale version and `INVALID_STATE` for a sheet that is not Submitted (a Draft is not yet
+   * checked, a Locked one already is); 422 `MARKS_INCOMPLETE` and `MARKS_ABOVE_MAX` when the lines are not what Submit
+   * asks for, since the sheet is final from here. Audited `marks_sheet.locked`.
+   */
+  async lock(principal: Principal, sheetId: string, body: VersionDto): Promise<MarksSheetResource> {
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+      if (current.sheet_status !== SheetStatus.Submitted) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      await this.requireReady(tx, paper, current);
+      const updated = await this.sheets.update(tx, current.id, {
+        sheet_status: SheetStatus.Locked,
+        locked_at: this.clock.now(),
+        locked_by: principal.personId,
+        ...updateStamp(principal.personId),
+      });
+      await this.record(tx, 'marks_sheet.locked', updated, this.stepOf(current, updated));
+      return this.shown(tx, paper, updated);
+    });
+  }
+
+  /**
+   * EXM-16: Draft or Submitted to Cancelled, with the reason; the sheet keeps its lines and the paper is free for a new
+   * Draft. 409 `VERSION_CONFLICT` for a stale version and `INVALID_STATE` for a sheet that is Locked (final) or already
+   * Cancelled. Audited `marks_sheet.cancelled` with the reason.
+   */
+  async cancel(
+    principal: Principal,
+    sheetId: string,
+    body: CancelMarksSheetDto,
+  ): Promise<MarksSheetResource> {
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+      if (
+        current.sheet_status !== SheetStatus.Draft &&
+        current.sheet_status !== SheetStatus.Submitted
+      ) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      const updated = await this.sheets.update(tx, current.id, {
+        sheet_status: SheetStatus.Cancelled,
+        cancelled_at: this.clock.now(),
+        cancelled_by: principal.personId,
+        cancel_reason: body.reason,
+        ...updateStamp(principal.personId),
+      });
+      const step = this.stepOf(current, updated);
+      await this.record(tx, 'marks_sheet.cancelled', updated, {
+        before: step.before,
+        after: { ...step.after, cancel_reason: body.reason },
+      });
+      return this.shown(tx, paper, updated);
+    });
+  }
+
+  /**
+   * A step in a sheet's life, named by the sheet's ID alone: the paper is held first, then the sheet, as a save takes
+   * them, and a stale `version` is refused before the step looks at the state.
+   */
+  private async moved(
+    principal: Principal,
+    sheetId: string,
+    version: number,
+    step: (tx: Tx, paper: ExamPaperRow, current: MarksSheetRow) => Promise<ShownSheet>,
+  ): Promise<MarksSheetResource> {
+    const context = await this.contextOfSheet(principal, sheetId);
+    const found = await this.database.transaction(context.tenant, async (tx) => {
+      const unlocked = await this.sheets.find(tx, sheetId);
+      if (!unlocked) throw AppException.notFound();
+      const paper = await this.activePaper(tx, unlocked.exam_paper_id, true);
+      await this.requireMarker(tx, principal, paper);
+      const current = await this.sheets.find(tx, sheetId, true);
+      if (!current) throw AppException.notFound();
+      requireVersion(current, version);
+      return step(tx, paper, current);
+    });
     return this.resource(found);
+  }
+
+  /**
+   * What a sheet must be to go in for checking and to be made final (DDD 9.7): every student on the paper's roll has
+   * marks or is Absent (422 `MARKS_INCOMPLETE`), and no mark is above the paper's maximum (422 `MARKS_ABOVE_MAX`).
+   * Answers the roll it checked.
+   */
+  private async requireReady(
+    tx: Tx,
+    paper: ExamPaperRow,
+    sheet: MarksSheetRow,
+  ): Promise<ExamStudent[]> {
+    const roster = await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date);
+    const lines = (await this.sheets.linesOf(tx, sheet.id)).map(lineOf);
+    requireComplete(
+      roster.map((student) => student.studentEnrolmentId),
+      lines,
+    );
+    requireWithinMax(lines, paper.max_marks);
+    return roster;
+  }
+
+  /** What the audit log keeps of a step: the paper and the state before and after. */
+  private stepOf(
+    before: MarksSheetRow,
+    after: MarksSheetRow,
+  ): { before: AuditValues; after: AuditValues } {
+    return {
+      before: { exam_paper_id: before.exam_paper_id, sheet_status: before.sheet_status },
+      after: { exam_paper_id: after.exam_paper_id, sheet_status: after.sheet_status },
+    };
   }
 
   /** Whether a save may go ahead: the version it names is the sheet's, and a Locked sheet is final. */
@@ -307,6 +407,7 @@ export class MarksSheetService {
       ...authorIdsOf(stamped),
       found.sheet?.submitted_by ?? null,
       found.sheet?.locked_by ?? null,
+      found.sheet?.cancelled_by ?? null,
     ]);
     return marksSheetResource(
       found.paper,

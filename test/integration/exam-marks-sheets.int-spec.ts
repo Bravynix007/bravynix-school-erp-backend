@@ -76,7 +76,7 @@ const mark = (studentEnrolmentId: string, obtainedMarks: number | null, remarks?
 const fieldsOf = (res: { body: { errors?: { field: string; code: string }[] } }) =>
   Object.fromEntries((res.body.errors ?? []).map((e) => [e.field, e.code]));
 
-describe('Marks sheets: EXM-11, EXM-12, EXM-13 and EXM-17 (API design 10.14 and 10.15)', () => {
+describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 and 10.15)', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let database: DatabaseService;
@@ -126,6 +126,14 @@ describe('Marks sheets: EXM-11, EXM-12, EXM-13 and EXM-17 (API design 10.14 and 
     );
   const submitIt = (sheetId: string, version: number, token = owner.token) =>
     api('post', `/v1/marks-sheets/${sheetId}/submit`, token, { version });
+  const lockIt = (sheetId: string, version: number, token = owner.token) =>
+    api('post', `/v1/marks-sheets/${sheetId}/lock`, token, { version });
+  const cancelIt = (
+    sheetId: string,
+    version: number,
+    reason = 'Wrong paper',
+    token = owner.token,
+  ) => api('post', `/v1/marks-sheets/${sheetId}/cancel`, token, { version, reason });
   const list = (query: string, token = owner.token) =>
     api('get', `/v1/marks-sheets?${query}`, token);
   const sheets = async (query: string, token = owner.token) =>
@@ -550,6 +558,27 @@ describe('Marks sheets: EXM-11, EXM-12, EXM-13 and EXM-17 (API design 10.14 and 
       );
     });
 
+    it('refuses a correction of a Submitted sheet that leaves a student out, 422, and accepts the same correction with every student', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      succeeded(await submitIt(draft.sheet!.id, 1, annaToken), 200, 'submit');
+      const res = await save({ version: 2, lines: [mark(enrolments.one, 41)] }, annaToken);
+      expect([res.status, res.body.code, res.body.data]).toEqual([
+        422,
+        'MARKS_INCOMPLETE',
+        { missing: 2 },
+      ]);
+      expect(await storedLines(draft.sheet!.id)).toHaveLength(3);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 2, sheetStatus: 2 });
+      const kept = await saved(
+        {
+          version: 2,
+          lines: [mark(enrolments.one, 41), mark(enrolments.two, null), mark(enrolments.ten, 100)],
+        },
+        annaToken,
+      );
+      expect(kept.sheet).toMatchObject({ version: 3, sheetStatus: 2 });
+    });
+
     it('refuses a stale version, and no version for a sheet that exists, with the current one', async () => {
       const draft = await saved({ lines: full() }, annaToken, 201);
       await saved({ version: 1, lines: [mark(enrolments.one, 1)] });
@@ -907,6 +936,181 @@ describe('Marks sheets: EXM-11, EXM-12, EXM-13 and EXM-17 (API design 10.14 and 
       }
       expect((await list(`institutionId=${first}&academicYearId=${missing}`)).status).toBe(404);
       expect((await list(`institutionId=${first}&academicYearId=${secondYear}`)).status).toBe(404);
+    });
+  });
+
+  describe('EXM-15 lock', () => {
+    it('locks a Submitted sheet, “Verified By” the admin, audits it, and then nothing changes the marks', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      const done = succeeded(await lockIt(id, 2, firstAdmin.token), 200, 'lock').body
+        .data as unknown as Sheet & { sheet: { lockedBy: { id: string } } };
+      expect(done.sheet).toMatchObject({ version: 3, sheetStatus: 3 });
+      expect(done.sheet!.lockedAt).not.toBeNull();
+      expect(done.sheet.lockedBy.id).toBe(firstAdmin.person);
+      expect(done.sheet).toMatchObject({ submittedBy: { displayName: 'Anna Rao' } });
+      expect((await audit(id)).at(-1)).toMatchObject({
+        action: 'marks_sheet.locked',
+        institution_id: first,
+        old_values: expect.objectContaining({ sheet_status: 2 }),
+        new_values: expect.objectContaining({ sheet_status: 3 }),
+      });
+      const refusedEdit = await save({ version: 3, lines: [mark(enrolments.one, 1)] }, annaToken);
+      expect([refusedEdit.status, refusedEdit.body.code]).toEqual([409, 'SHEET_NOT_EDITABLE']);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 3 });
+    });
+
+    it('refuses to lock a sheet that is no longer complete, 422, and locks it once it is', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      await asApp((tx) =>
+        sql`delete from marks_sheet_lines where marks_sheet_id = ${id}
+              and student_enrolment_id = ${enrolments.two}`.execute(tx),
+      );
+      const short = await lockIt(id, 2);
+      expect([short.status, short.body.code, short.body.data]).toEqual([
+        422,
+        'MARKS_INCOMPLETE',
+        { missing: 1 },
+      ]);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 2, sheetStatus: 2 });
+      await saved({ version: 2, lines: full() }, annaToken);
+      succeeded(await lockIt(id, 3), 200, 'lock');
+    });
+
+    it('is 409 for a stale version, a Draft, and a sheet already Locked, each changing nothing', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      const notYet = await lockIt(id, 1);
+      expect([notYet.status, notYet.body.code]).toEqual([409, 'INVALID_STATE']);
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      const stale = await lockIt(id, 1);
+      expect([stale.status, stale.body.code, stale.body.data]).toEqual([
+        409,
+        'VERSION_CONFLICT',
+        { currentVersion: 2 },
+      ]);
+      succeeded(await lockIt(id, 2), 200, 'lock');
+      const again = await lockIt(id, 3);
+      expect([again.status, again.body.code]).toEqual([409, 'INVALID_STATE']);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 3, sheetStatus: 3 });
+    });
+
+    it('lets one of two locks at once win', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      const results = await Promise.all([lockIt(id, 2), lockIt(id, 2, firstAdmin.token)]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
+    });
+
+    it('is for an Owner or an Admin of the Institution only', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      expect((await lockIt(id, 2, annaToken)).status).toBe(403);
+      expect((await lockIt(id, 2, parentToken)).status).toBe(403);
+      expect((await lockIt(id, 2, secondAdmin.token)).status).toBe(404);
+      expect((await lockIt(id, 2, otherOwner.token)).status).toBe(404);
+      expect((await lockIt(missing, 2)).status).toBe(404);
+      expect(
+        (await api('post', '/v1/marks-sheets/nope/lock', owner.token, { version: 2 })).status,
+      ).toBe(404);
+      const noVersion = await api('post', `/v1/marks-sheets/${id}/lock`, owner.token, {});
+      expect([noVersion.status, noVersion.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 2 });
+    });
+  });
+
+  describe('EXM-16 cancel', () => {
+    it('cancels a Draft with the reason, keeps its lines, and frees the paper for a new Draft', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      const done = succeeded(await cancelIt(id, 1, 'Entered on the wrong paper'), 200, 'cancel')
+        .body.data as unknown as Sheet & {
+        sheet: { cancelReason: string; cancelledBy: { id: string }; cancelledAt: string };
+      };
+      expect(done.sheet).toMatchObject({
+        version: 2,
+        sheetStatus: 0,
+        cancelReason: 'Entered on the wrong paper',
+        cancelledBy: { id: owner.person },
+      });
+      expect(done.lines).toHaveLength(3);
+      expect((await audit(id)).at(-1)).toMatchObject({
+        action: 'marks_sheet.cancelled',
+        institution_id: first,
+        old_values: expect.objectContaining({ sheet_status: 1 }),
+        new_values: expect.objectContaining({
+          sheet_status: 0,
+          cancel_reason: 'Entered on the wrong paper',
+        }),
+      });
+      expect(await storedLines(id)).toHaveLength(3);
+      expect((await shownAs(owner.token)).sheet).toBeNull();
+      expect(await sheets(`institutionId=${first}&status=1`)).toEqual([]);
+      const fresh = await saved({ lines: [mark(enrolments.one, 9)] }, annaToken, 201);
+      expect(fresh.sheet!.id).not.toBe(id);
+      expect(await storedLines(id)).toHaveLength(3);
+    });
+
+    it('cancels a Submitted sheet, and then it is no longer “to verify”', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      expect((await sheets(`institutionId=${first}`)).map((s) => s.id)).toEqual([id]);
+      succeeded(await cancelIt(id, 2, 'Re-marked', firstAdmin.token), 200, 'cancel');
+      expect(await sheets(`institutionId=${first}`)).toEqual([]);
+      expect((await save({ version: 3, lines: full() }, annaToken)).body.code).toBe(
+        'SHEET_NOT_EDITABLE',
+      );
+    });
+
+    it('is 409 for a stale version, a Locked sheet and one already Cancelled', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      const stale = await cancelIt(id, 7);
+      expect([stale.status, stale.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      succeeded(await lockIt(id, 2), 200, 'lock');
+      const locked = await cancelIt(id, 3);
+      expect([locked.status, locked.body.code]).toEqual([409, 'INVALID_STATE']);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 3 });
+    });
+
+    it('refuses a second cancel', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      succeeded(await cancelIt(draft.sheet!.id, 1), 200, 'cancel');
+      const again = await cancelIt(draft.sheet!.id, 2);
+      expect([again.status, again.body.code]).toEqual([409, 'INVALID_STATE']);
+    });
+
+    it('needs a reason of 1 to 500 characters that is not only spaces', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      for (const body of [
+        { version: 1 },
+        { version: 1, reason: '' },
+        { version: 1, reason: '   ' },
+        { version: 1, reason: 'x'.repeat(501) },
+        { reason: 'Wrong paper' },
+      ]) {
+        const res = await api('post', `/v1/marks-sheets/${id}/cancel`, owner.token, body);
+        expect([res.status, res.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      }
+      succeeded(await cancelIt(id, 1, 'x'.repeat(500)), 200, 'cancel');
+    });
+
+    it('is for an Owner or an Admin of the Institution only', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      expect((await cancelIt(id, 1, 'Wrong paper', annaToken)).status).toBe(403);
+      expect((await cancelIt(id, 1, 'Wrong paper', parentToken)).status).toBe(403);
+      expect((await cancelIt(id, 1, 'Wrong paper', secondAdmin.token)).status).toBe(404);
+      expect((await cancelIt(missing, 1)).status).toBe(404);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 1 });
     });
   });
 

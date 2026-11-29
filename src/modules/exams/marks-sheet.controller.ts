@@ -8,13 +8,18 @@ import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
 import { MarksSheetListService } from './marks-sheet-list.service.js';
-import { ListMarksSheetsQueryDto, SaveMarksSheetDto } from './marks-sheet.dto.js';
+import {
+  CancelMarksSheetDto,
+  ListMarksSheetsQueryDto,
+  SaveMarksSheetDto,
+} from './marks-sheet.dto.js';
 import type { MarksSheetResource, MarksSheetSummary } from './marks-sheet.resource.js';
 import { MarksSheetService } from './marks-sheet.service.js';
 
-const MARKERS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin, RoleCode.TeacherStaff];
+const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
+const MARKERS = [...ADMINS, RoleCode.TeacherStaff];
 
-/** EXM-11, EXM-12, EXM-13 and EXM-17 (API design 10.14 and 10.15): the marks of a paper (PRD 7.11 steps 5 and 6). */
+/** EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 and 10.15): the marks of a paper (PRD 7.11 steps 5 and 6). */
 @ApiTags('Exams')
 @Controller()
 export class MarksSheetController {
@@ -69,7 +74,7 @@ export class MarksSheetController {
   }
 
   @Policy({
-    roles: [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin],
+    roles: ADMINS,
     scope: 'institution',
     operationId: 'EXM-17',
     rule: 'The marks sheets of an Institution’s academic year in one state (Submitted, “to verify”, when none is named; Draft or Locked), optionally of one exam, the longest-waiting first; the year named or its current year (422 CURRENT_YEAR_REQUIRED when it has none)',
@@ -80,5 +85,35 @@ export class MarksSheetController {
     @Query() query: ListMarksSheetsQueryDto,
   ): Promise<ApiResult<MarksSheetSummary[]>> {
     return this.list.list(principal, query);
+  }
+
+  @Policy({
+    roles: ADMINS,
+    scope: 'institution',
+    operationId: 'EXM-15',
+    rule: 'Locks a Submitted marks sheet, which makes it final; the admin who locks it is “Verified By”; versioned (409 VERSION_CONFLICT), 409 INVALID_STATE for a sheet that is not Submitted; audited',
+  })
+  @Post('marks-sheets/:sheetId/lock')
+  lock(
+    @CurrentPrincipal() principal: Principal,
+    @Param('sheetId', UuidParamPipe) sheetId: string,
+    @Body() body: VersionDto,
+  ): Promise<MarksSheetResource> {
+    return this.sheets.lock(principal, sheetId, body);
+  }
+
+  @Policy({
+    roles: ADMINS,
+    scope: 'institution',
+    operationId: 'EXM-16',
+    rule: 'Cancels a Draft or Submitted marks sheet with a reason (1 to 500 characters); its lines stay and the paper is free for a new Draft; versioned (409 VERSION_CONFLICT), 409 INVALID_STATE for a Locked or already Cancelled sheet; audited with the reason',
+  })
+  @Post('marks-sheets/:sheetId/cancel')
+  cancel(
+    @CurrentPrincipal() principal: Principal,
+    @Param('sheetId', UuidParamPipe) sheetId: string,
+    @Body() body: CancelMarksSheetDto,
+  ): Promise<MarksSheetResource> {
+    return this.sheets.cancel(principal, sheetId, body);
   }
 }

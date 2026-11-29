@@ -22,7 +22,7 @@ export interface MarksLineResource extends AuthorStamps {
 export interface MarksSheetInfo extends AuthorStamps {
   id: string;
   version: number;
-  /** 1 Draft, 2 Submitted, 3 Locked. */
+  /** 1 Draft, 2 Submitted, 3 Locked; 0 Cancelled in the answer to the cancelling (EXM-16). */
   sheetStatus: number;
   enteredBy: { id: string; displayName: string } | null;
   submittedAt: string | null;
@@ -30,6 +30,9 @@ export interface MarksSheetInfo extends AuthorStamps {
   lockedAt: string | null;
   /** "Verified By". */
   lockedBy: AuthorRef | null;
+  cancelledAt: string | null;
+  cancelledBy: AuthorRef | null;
+  cancelReason: string | null;
 }
 
 /** What the paper says about its marks: the scale the sheet is marked on. */
@@ -83,6 +86,9 @@ export function marksSheetResource(
           submittedBy: stampOf(sheet.submitted_at, sheet.submitted_by, people),
           lockedAt: sheet.locked_at?.toISOString() ?? null,
           lockedBy: stampOf(sheet.locked_at, sheet.locked_by, people),
+          cancelledAt: sheet.cancelled_at?.toISOString() ?? null,
+          cancelledBy: stampOf(sheet.cancelled_at, sheet.cancelled_by, people),
+          cancelReason: sheet.cancel_reason,
           ...authorStamps(sheet, people),
         }
       : null,
