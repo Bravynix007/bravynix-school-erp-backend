@@ -22,7 +22,7 @@ import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.
 import { ExamPaperService } from './exam-paper.service.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { decimalOf } from './grade-band.rules.js';
-import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
+import type { CancelMarksSheetDto, SaveMarksSheetDto } from './marks-sheet.dto.js';
 import {
   MarksSheetRepository,
   type MarksLineRow,
@@ -149,16 +149,7 @@ export class MarksSheetService {
     sheetId: string,
     body: VersionDto,
   ): Promise<MarksSheetResource> {
-    const context = await this.contextOfSheet(principal, sheetId);
-    const found = await this.database.transaction(context.tenant, async (tx) => {
-      const unlocked = await this.sheets.find(tx, sheetId);
-      if (!unlocked) throw AppException.notFound();
-      // The paper first, as a save takes it, so that the two never wait on each other.
-      const paper = await this.activePaper(tx, unlocked.exam_paper_id, true);
-      await this.requireMarker(tx, principal, paper);
-      const current = await this.sheets.find(tx, sheetId, true);
-      if (!current) throw AppException.notFound();
-      requireVersion(current, body.version);
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
       if (current.sheet_status !== SheetStatus.Draft) {
         throw AppException.conflict(ErrorCode.INVALID_STATE);
       }
@@ -175,10 +166,7 @@ export class MarksSheetService {
         submitted_by: principal.personId,
         ...updateStamp(principal.personId),
       });
-      await this.record(tx, 'marks_sheet.submitted', updated, {
-        before: { exam_paper_id: current.exam_paper_id, sheet_status: current.sheet_status },
-        after: { exam_paper_id: updated.exam_paper_id, sheet_status: updated.sheet_status },
-      });
+      await this.record(tx, 'marks_sheet.submitted', updated, this.stepOf(current, updated));
       await this.notifier.tell(
         tx,
         'submitted',
@@ -189,7 +177,94 @@ export class MarksSheetService {
       );
       return this.shown(tx, paper, updated, roster);
     });
+  }
+
+  /**
+   * EXM-15: Submitted to Locked, which makes the sheet final; the admin who locks it is "Verified By". 409
+   * `VERSION_CONFLICT` for a stale version and `INVALID_STATE` for a sheet that is not Submitted (a Draft is not yet
+   * checked, a Locked one already is). Audited `marks_sheet.locked`.
+   */
+  async lock(principal: Principal, sheetId: string, body: VersionDto): Promise<MarksSheetResource> {
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+      if (current.sheet_status !== SheetStatus.Submitted) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      const updated = await this.sheets.update(tx, current.id, {
+        sheet_status: SheetStatus.Locked,
+        locked_at: this.clock.now(),
+        locked_by: principal.personId,
+        ...updateStamp(principal.personId),
+      });
+      await this.record(tx, 'marks_sheet.locked', updated, this.stepOf(current, updated));
+      return this.shown(tx, paper, updated);
+    });
+  }
+
+  /**
+   * EXM-16: Draft or Submitted to Cancelled, with the reason; the sheet keeps its lines and the paper is free for a new
+   * Draft. 409 `VERSION_CONFLICT` for a stale version and `INVALID_STATE` for a sheet that is Locked (final) or already
+   * Cancelled. Audited `marks_sheet.cancelled` with the reason.
+   */
+  async cancel(
+    principal: Principal,
+    sheetId: string,
+    body: CancelMarksSheetDto,
+  ): Promise<MarksSheetResource> {
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+      if (
+        current.sheet_status !== SheetStatus.Draft &&
+        current.sheet_status !== SheetStatus.Submitted
+      ) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      const updated = await this.sheets.update(tx, current.id, {
+        sheet_status: SheetStatus.Cancelled,
+        cancelled_at: this.clock.now(),
+        cancelled_by: principal.personId,
+        cancel_reason: body.reason,
+        ...updateStamp(principal.personId),
+      });
+      await this.record(tx, 'marks_sheet.cancelled', updated, {
+        before: this.stepOf(current, updated).before,
+        after: { ...this.stepOf(current, updated).after, cancel_reason: body.reason },
+      });
+      return this.shown(tx, paper, updated);
+    });
+  }
+
+  /**
+   * A step in a sheet's life, named by the sheet's ID alone: the paper is held first, then the sheet, as a save takes
+   * them, and a stale `version` is refused before the step looks at the state.
+   */
+  private async moved(
+    principal: Principal,
+    sheetId: string,
+    version: number,
+    step: (tx: Tx, paper: ExamPaperRow, current: MarksSheetRow) => Promise<ShownSheet>,
+  ): Promise<MarksSheetResource> {
+    const context = await this.contextOfSheet(principal, sheetId);
+    const found = await this.database.transaction(context.tenant, async (tx) => {
+      const unlocked = await this.sheets.find(tx, sheetId);
+      if (!unlocked) throw AppException.notFound();
+      const paper = await this.activePaper(tx, unlocked.exam_paper_id, true);
+      await this.requireMarker(tx, principal, paper);
+      const current = await this.sheets.find(tx, sheetId, true);
+      if (!current) throw AppException.notFound();
+      requireVersion(current, version);
+      return step(tx, paper, current);
+    });
     return this.resource(found);
+  }
+
+  /** What the audit log keeps of a step: the paper and the state before and after. */
+  private stepOf(
+    before: MarksSheetRow,
+    after: MarksSheetRow,
+  ): { before: AuditValues; after: AuditValues } {
+    return {
+      before: { exam_paper_id: before.exam_paper_id, sheet_status: before.sheet_status },
+      after: { exam_paper_id: after.exam_paper_id, sheet_status: after.sheet_status },
+    };
   }
 
   /** Whether a save may go ahead: the version it names is the sheet's, and a Locked sheet is final. */
@@ -307,6 +382,7 @@ export class MarksSheetService {
       ...authorIdsOf(stamped),
       found.sheet?.submitted_by ?? null,
       found.sheet?.locked_by ?? null,
+      found.sheet?.cancelled_by ?? null,
     ]);
     return marksSheetResource(
       found.paper,

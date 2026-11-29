@@ -548,3 +548,109 @@ describe('MarksSheetService.submit', () => {
     ).toMatchObject({ status: 404 });
   });
 });
+
+const submitted = (overrides: Partial<MarksSheetRow> = {}) =>
+  build({
+    live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-9', ...overrides }),
+  });
+
+describe('MarksSheetService.lock', () => {
+  it('locks a Submitted sheet: the admin who does it is “Verified By”, audited', async () => {
+    const t = submitted();
+    const shown = await t.service.lock(admin, 'sheet-1', { version: 2 });
+    expect(t.findPaper).toHaveBeenCalledWith(expect.anything(), 'paper-1', true);
+    expect(t.update).toHaveBeenCalledWith(
+      expect.anything(),
+      'sheet-1',
+      expect.objectContaining({
+        sheet_status: 3,
+        locked_at: new Date('2026-08-12T05:00:00.000Z'),
+        locked_by: 'person-1',
+        updated_by: 'person-1',
+      }),
+    );
+    expect(t.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'marks_sheet.locked',
+        before: expect.objectContaining({ sheet_status: 2 }),
+      }),
+    );
+    expect(t.tell).not.toHaveBeenCalled();
+    expect(shown.sheet).toMatchObject({ id: 'sheet-1' });
+  });
+
+  it('is 409 for a stale version first, then for a sheet that is not Submitted, changing nothing', async () => {
+    expect(await refusal(submitted().service.lock(admin, 'sheet-1', { version: 1 }))).toMatchObject(
+      { status: 409, code: 'VERSION_CONFLICT' },
+    );
+    for (const sheetStatus of [0, 1, 3]) {
+      const t = submitted({ sheet_status: sheetStatus });
+      expect(await refusal(t.service.lock(admin, 'sheet-1', { version: 2 }))).toMatchObject({
+        status: 409,
+        code: 'INVALID_STATE',
+      });
+      expect(t.update).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is 404 for a sheet that is not there or whose paper was removed', async () => {
+    expect(
+      await refusal(build({ live: null }).service.lock(admin, 'sheet-1', { version: 2 })),
+    ).toMatchObject({ status: 404 });
+    expect(
+      await refusal(
+        build({ live: sheet({ sheet_status: 2 }), paper: paper({ status: 0 }) }).service.lock(
+          admin,
+          'sheet-1',
+          { version: 2 },
+        ),
+      ),
+    ).toMatchObject({ status: 404 });
+  });
+});
+
+describe('MarksSheetService.cancel', () => {
+  const reason = 'Marks were entered on the wrong paper';
+
+  it('cancels a Draft or a Submitted sheet with the reason, audited, keeping the lines', async () => {
+    for (const sheetStatus of [1, 2]) {
+      const t = build({ live: sheet({ sheet_status: sheetStatus }) });
+      await t.service.cancel(admin, 'sheet-1', { version: 2, reason });
+      expect(t.update).toHaveBeenCalledWith(
+        expect.anything(),
+        'sheet-1',
+        expect.objectContaining({
+          sheet_status: 0,
+          cancelled_at: new Date('2026-08-12T05:00:00.000Z'),
+          cancelled_by: 'person-1',
+          cancel_reason: reason,
+        }),
+      );
+      expect(t.record).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: 'marks_sheet.cancelled',
+          before: expect.objectContaining({ sheet_status: sheetStatus }),
+          after: expect.objectContaining({ cancel_reason: reason }),
+        }),
+      );
+      expect(t.removeLines).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is 409 for a stale version, a Locked sheet and one already Cancelled', async () => {
+    expect(
+      await refusal(
+        build({ live: sheet() }).service.cancel(admin, 'sheet-1', { version: 1, reason }),
+      ),
+    ).toMatchObject({ status: 409, code: 'VERSION_CONFLICT' });
+    for (const sheetStatus of [0, 3]) {
+      const t = build({ live: sheet({ sheet_status: sheetStatus }) });
+      expect(
+        await refusal(t.service.cancel(admin, 'sheet-1', { version: 2, reason })),
+      ).toMatchObject({ status: 409, code: 'INVALID_STATE' });
+      expect(t.update).not.toHaveBeenCalled();
+    }
+  });
+});

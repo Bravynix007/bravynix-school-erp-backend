@@ -18,6 +18,7 @@ import {
   ValidateIf,
   ValidateNested,
 } from 'class-validator';
+import { VersionDto } from '../../common/validation/version.dto.js';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
 import { MAX_MARKS_CEILING } from './exam-paper.rules.js';
@@ -115,4 +116,13 @@ export class ListMarksSheetsQueryDto {
   @LowerCaseUuid()
   @IsUUID()
   examId?: string;
+}
+
+/** EXM-16 body (API design 10.15): the version read and why the sheet is cancelled, 1 to 500 characters. */
+export class CancelMarksSheetDto extends VersionDto {
+  @ApiProperty({ minLength: 1, maxLength: 500, example: 'Marks were entered on the wrong paper' })
+  @IsString()
+  @Length(1, 500)
+  @NotBlank()
+  reason!: string;
 }
