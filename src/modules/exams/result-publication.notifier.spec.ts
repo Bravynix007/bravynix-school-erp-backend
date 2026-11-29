@@ -41,7 +41,7 @@ describe('ResultPublicationNotifier.published', () => {
       exam,
       publication,
       new Set(['child-1', 'child-3']),
-      '2026-08-11',
+      ['2026-08-11'],
       'admin-1',
     );
     expect(t.guardianReceivers).toHaveBeenCalledWith(tx, 'section-1', '2026-08-11');
@@ -61,9 +61,36 @@ describe('ResultPublicationNotifier.published', () => {
       exam,
       publication,
       new Set(['child-1']),
-      '2026-08-11',
+      ['2026-08-11'],
       'admin-1',
     );
     expect(t.notify).not.toHaveBeenCalled();
+  });
+
+  it('looks the guardians up on every paper day, so a student who left the section before its last paper is told, once', async () => {
+    const t = build([]);
+    t.guardianReceivers.mockImplementation((_tx, _section, day) =>
+      Promise.resolve(
+        day === '2026-08-10'
+          ? [
+              { userId: 'mother', studentId: 'child-1' },
+              { userId: 'father', studentId: 'child-2' },
+            ]
+          : [{ userId: 'father', studentId: 'child-2' }],
+      ),
+    );
+    await t.notifier.published(
+      tx,
+      exam,
+      publication,
+      new Set(['child-1', 'child-2']),
+      ['2026-08-10', '2026-08-13', '2026-08-13'],
+      'admin-1',
+    );
+    expect(t.guardianReceivers).toHaveBeenCalledTimes(2);
+    expect(t.notified[0]!.receivers).toEqual([
+      { userId: 'mother', studentId: 'child-1' },
+      { userId: 'father', studentId: 'child-2' },
+    ]);
   });
 });

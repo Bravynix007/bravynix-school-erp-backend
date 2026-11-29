@@ -203,7 +203,7 @@ describe('ResultPublicationService.publish', () => {
       exam,
       stored,
       new Set(['s-1', 's-2']),
-      '2026-08-12',
+      ['2026-08-10', '2026-08-12'],
       'person-1',
     );
   });
