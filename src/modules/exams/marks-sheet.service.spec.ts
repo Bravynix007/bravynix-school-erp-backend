@@ -411,6 +411,7 @@ describe('MarksSheetService.save, a later save', () => {
 
   it('edits a Submitted sheet and keeps it Submitted', async () => {
     const t = build({
+      roster: ['e1'],
       live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-1' }),
       lines: [stored('e1', '40.00')],
     });
@@ -427,11 +428,30 @@ describe('MarksSheetService.save, a later save', () => {
     );
   });
 
+  it('refuses a correction of a Submitted sheet that leaves a student of the roll out: it stays complete', async () => {
+    const t = build({
+      roster: ['e1', 'e2'],
+      live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-1' }),
+      lines: [stored('e1', '40.00'), stored('e2', '50.00')],
+    });
+    const error = await t.service
+      .save(admin, 'paper-1', save([mark('e1', 41)], 2))
+      .catch((e: unknown) => e as AppException);
+    expect(error).toMatchObject({ status: 422, code: 'MARKS_INCOMPLETE' });
+    expect((error as AppException).options.details).toEqual({ missing: 1 });
+    expect(t.removeLines).not.toHaveBeenCalled();
+    expect(t.update).not.toHaveBeenCalled();
+    const draft = build({ roster: ['e1', 'e2'], live: sheet(), lines: [stored('e1', '40.00')] });
+    await draft.service.save(admin, 'paper-1', save([mark('e1', 41)], 2));
+    expect(draft.update).toHaveBeenCalled();
+  });
+
   it('tells no one of a change to a Draft, nor of a save that changes nothing in a Submitted sheet', async () => {
     const draft = liveSheet();
     await draft.service.save(admin, 'paper-1', save([mark('e1', 41)], 2));
     expect(draft.tell).not.toHaveBeenCalled();
     const same = build({
+      roster: ['e1'],
       live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-1' }),
       lines: [stored('e1', '40.00')],
     });
@@ -549,9 +569,15 @@ describe('MarksSheetService.submit', () => {
   });
 });
 
-const submitted = (overrides: Partial<MarksSheetRow> = {}) =>
+const submitted = (
+  overrides: Partial<MarksSheetRow> = {},
+  options: Parameters<typeof build>[0] = {},
+) =>
   build({
+    roster: ['e1', 'e2'],
     live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-9', ...overrides }),
+    lines: [stored('e1', '40.00'), stored('e2', null)],
+    ...options,
   });
 
 describe('MarksSheetService.lock', () => {
@@ -578,6 +604,22 @@ describe('MarksSheetService.lock', () => {
     );
     expect(t.tell).not.toHaveBeenCalled();
     expect(shown.sheet).toMatchObject({ id: 'sheet-1' });
+  });
+
+  it('is 422 MARKS_INCOMPLETE or MARKS_ABOVE_MAX for lines that Submit would refuse, since the sheet becomes final', async () => {
+    const short = submitted({}, { roster: ['e1', 'e2', 'e3'] });
+    const error = await short.service
+      .lock(admin, 'sheet-1', { version: 2 })
+      .catch((e: unknown) => e as AppException);
+    expect(error).toMatchObject({ status: 422, code: 'MARKS_INCOMPLETE' });
+    expect((error as AppException).options.details).toEqual({ missing: 1 });
+    expect(short.update).not.toHaveBeenCalled();
+    const high = submitted({}, { paper: paper({ max_marks: 30 }) });
+    expect(await refusal(high.service.lock(admin, 'sheet-1', { version: 2 }))).toMatchObject({
+      status: 422,
+      code: 'MARKS_ABOVE_MAX',
+    });
+    expect(high.update).not.toHaveBeenCalled();
   });
 
   it('is 409 for a stale version first, then for a sheet that is not Submitted, changing nothing', async () => {
