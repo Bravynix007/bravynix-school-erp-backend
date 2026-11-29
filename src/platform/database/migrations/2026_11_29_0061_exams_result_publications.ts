@@ -13,7 +13,9 @@ import { sql, type Kysely } from 'kysely';
  * - A frozen result is one student's enrolment on one publication (primary key `(result_publication_id,
  *   student_enrolment_id)`): the totals, the percentage, the grade and the pass, and `subject_results`, one element per
  *   paper with the subject, maximum, passing marks, marks, Absent flag and the "Verified By" name. Nothing about it
- *   changes once written: the tables have no UPDATE policy on frozen results, and neither table has a DELETE right.
+ *   changes once written: `published_results` gives the app role no UPDATE and no DELETE right, and
+ *   `result_publications` only the update of a withdrawal (its status and stamps), so the counts, the average, the
+ *   exam, the section and who published and when cannot be rewritten (42501) and neither table can be deleted from.
  * - Institution-level row-level security (DDD 15.3).
  */
 export async function up(db: Kysely<unknown>): Promise<void> {
@@ -119,8 +121,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     do $$
     begin
       if exists (select 1 from pg_roles where rolname = 'erp_app') then
-        revoke delete, truncate on table result_publications from erp_app;
-        revoke delete, truncate on table published_results from erp_app;
+        revoke update, delete, truncate on table result_publications, published_results from erp_app;
+        grant update (publication_status, withdrawn_at, withdrawn_by, withdraw_reason)
+          on table result_publications to erp_app;
       end if;
     end;
     $$

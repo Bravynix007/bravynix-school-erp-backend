@@ -185,7 +185,7 @@ describe('ResultPublicationService.publish', () => {
     });
   });
 
-  it('audits the publication and tells the guardians of the published students, from the last paper day', async () => {
+  it('audits the publication and tells the guardians of the published students, from every paper day', async () => {
     const t = build();
     await t.service.publish(admin, 'exam-1', { sectionId: 'section-1' });
     expect(t.record).toHaveBeenCalledWith(

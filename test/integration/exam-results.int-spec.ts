@@ -118,6 +118,8 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
   let enrolments: { asha: string; bala: string; meera: string };
   let pupils: { asha: string; bala: string; chitra: string };
   let otherYear: string;
+  let secondSection: string;
+  let secondEnrolment: string;
 
   const results = (query: string, token = owner.token, exam = examId) =>
     api('get', `/v1/exams/${exam}/results${query}`, token);
@@ -253,6 +255,27 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
             order by created_at, id`.execute(tx)
         ).rows,
     );
+  /** A frozen result of `enrolment` on a publication with none, as the app role writes it. */
+  const rawFrozen = async (
+    enrolment: string,
+    over: {
+      totalObtained?: number;
+      totalMax?: number;
+      percentage?: number;
+      subjects?: string;
+    } = {},
+  ) => {
+    await rawPublication(sql`total_students, passed_students`, sql`1, 1`);
+    const [publication] = await publicationRows();
+    return asApp((tx) =>
+      sql`insert into published_results (result_publication_id, student_enrolment_id, society_id, institution_id,
+            total_obtained, total_max, percentage, is_passed, subject_results)
+          values (${publication!.id}, ${enrolment}, ${societyId}, ${first},
+            ${over.totalObtained ?? 10}, ${over.totalMax ?? 100}, ${over.percentage ?? 10}, true,
+            ${over.subjects ?? '[]'}::jsonb)`.execute(tx),
+    );
+  };
+
   const publish = (body: object, token = owner.token, exam = examId) =>
     api('post', `/v1/exams/${exam}/publications`, token, body);
   const published = async (token = owner.token) =>
@@ -334,6 +357,27 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
     const classId = await kit.klass(owner.token, first, predefinedClass);
     sectionA = await kit.section(owner.token, classId, sectionCode('A'));
     sectionB = await kit.section(owner.token, classId, sectionCode('B'));
+    const secondClass = await kit.klass(owner.token, second, predefinedClass);
+    secondSection = await kit.section(owner.token, secondClass, sectionCode('A'));
+    await kit.student(
+      owner.token,
+      second,
+      { academicYearId: otherYear, classId: secondClass, sectionId: secondSection },
+      {
+        firstName: 'Dev',
+        enrolment: {
+          academicYearId: otherYear,
+          classId: secondClass,
+          sectionId: secondSection,
+          rollNumber: '1',
+        },
+      },
+    );
+    secondEnrolment = await database.transaction(
+      { societyId, institutionIds: [second], roleCode: 2, personId: owner.person },
+      async (tx) =>
+        (await sql<{ id: string }>`select id from student_enrolments`.execute(tx)).rows[0]!.id,
+    );
     const maths = await kit.subject(owner.token, 'Mathematics');
     const science = await kit.subject(owner.token, 'Science');
     const person = (name: string) =>
@@ -1081,10 +1125,54 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
           sql`insert into result_publications (society_id, institution_id, academic_year_id, exam_id, section_id,
                 published_by, total_students, passed_students)
               values (${societyId}, ${first},
-                (select academic_year_id from exams where id = ${examId}), ${examId}, ${missing},
+                (select academic_year_id from exams where id = ${examId}), ${examId}, ${secondSection},
                 ${owner.person}, 1, 1)`.execute(tx),
         ),
       ).rejects.toThrow(/fk_result_publications_section/);
+    });
+
+    it('freezes a result for a student of its own Institution', async () => {
+      await expect(rawFrozen(enrolments.asha)).resolves.toBeDefined();
+    });
+
+    it('refuses the frozen result of another Institution’s enrolment', async () => {
+      await expect(rawFrozen(secondEnrolment)).rejects.toThrow(/fk_published_results_enrolment/);
+    });
+
+    it.each([
+      ['a negative total', { totalObtained: -1 }],
+      ['no maximum', { totalMax: 0 }],
+      ['a percentage above 100', { percentage: 100.01 }],
+    ])('refuses a frozen result with %s', async (_label, over) => {
+      await expect(rawFrozen(enrolments.asha, over)).rejects.toThrow(/ck_published_results_totals/);
+    });
+
+    it('refuses subject results that are not a list', async () => {
+      await expect(rawFrozen(enrolments.asha, { subjects: '{}' })).rejects.toThrow(
+        /ck_published_results_subjects/,
+      );
+    });
+
+    it('lets the app role withdraw a publication and nothing else of it (42501)', async () => {
+      await readyToPublish();
+      const found = await published();
+      for (const column of [
+        sql`total_students = 9`,
+        sql`passed_students = 0`,
+        sql`class_average_percentage = 1`,
+        sql`published_at = now()`,
+        sql`published_by = ${owner.person}::uuid`,
+        sql`section_id = ${sectionB}`,
+        sql`exam_id = ${examId}`,
+      ]) {
+        await expect(
+          asApp((tx) =>
+            sql`update result_publications set ${column} where id = ${found.id}`.execute(tx),
+          ),
+        ).rejects.toMatchObject({ code: '42501' });
+      }
+      succeeded(await withdraw(found.id, { reason: 'Wrong marks' }), 200, 'withdraw');
+      expect((await publicationRows()).map((row) => row.publication_status)).toEqual([0]);
     });
 
     it('never deletes a publication or a frozen result, and never changes a frozen result', async () => {
@@ -1098,12 +1186,13 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
           sql`delete from published_results where result_publication_id = ${found.id}`.execute(tx),
         ),
       ).rejects.toThrow(/permission denied/);
-      const changed = await asApp((tx) =>
-        sql`update published_results set grade_name = 'Z' where result_publication_id = ${found.id}`.execute(
-          tx,
+      await expect(
+        asApp((tx) =>
+          sql`update published_results set grade_name = 'Z' where result_publication_id = ${found.id}`.execute(
+            tx,
+          ),
         ),
-      );
-      expect(changed.numAffectedRows).toBe(0n);
+      ).rejects.toMatchObject({ code: '42501' });
       expect((await frozen(found.id))[0]).toMatchObject({ grade_name: 'A' });
     });
 
