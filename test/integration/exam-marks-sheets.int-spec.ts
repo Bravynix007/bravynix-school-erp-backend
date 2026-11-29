@@ -597,6 +597,27 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       );
     });
 
+    it('refuses a correction of a Submitted sheet that leaves a student out, 422, and accepts the same correction with every student', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      succeeded(await submitIt(draft.sheet!.id, 1, annaToken), 200, 'submit');
+      const res = await save({ version: 2, lines: [mark(enrolments.one, 41)] }, annaToken);
+      expect([res.status, res.body.code, res.body.data]).toEqual([
+        422,
+        'MARKS_INCOMPLETE',
+        { missing: 2 },
+      ]);
+      expect(await storedLines(draft.sheet!.id)).toHaveLength(3);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 2, sheetStatus: 2 });
+      const kept = await saved(
+        {
+          version: 2,
+          lines: [mark(enrolments.one, 41), mark(enrolments.two, null), mark(enrolments.ten, 100)],
+        },
+        annaToken,
+      );
+      expect(kept.sheet).toMatchObject({ version: 3, sheetStatus: 2 });
+    });
+
     it('refuses a stale version, and no version for a sheet that exists, with the current one', async () => {
       const draft = await saved({ lines: full() }, annaToken, 201);
       await saved({ version: 1, lines: [mark(enrolments.one, 1)] });
@@ -977,6 +998,25 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       const refusedEdit = await save({ version: 3, lines: [mark(enrolments.one, 1)] }, annaToken);
       expect([refusedEdit.status, refusedEdit.body.code]).toEqual([409, 'SHEET_NOT_EDITABLE']);
       expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 3 });
+    });
+
+    it('refuses to lock a sheet that is no longer complete, 422, and locks it once it is', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      await asApp((tx) =>
+        sql`delete from marks_sheet_lines where marks_sheet_id = ${id}
+              and student_enrolment_id = ${enrolments.two}`.execute(tx),
+      );
+      const short = await lockIt(id, 2);
+      expect([short.status, short.body.code, short.body.data]).toEqual([
+        422,
+        'MARKS_INCOMPLETE',
+        { missing: 1 },
+      ]);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 2, sheetStatus: 2 });
+      await saved({ version: 2, lines: full() }, annaToken);
+      succeeded(await lockIt(id, 3), 200, 'lock');
     });
 
     it('is 409 for a stale version, a Draft, and a sheet already Locked, each changing nothing', async () => {
