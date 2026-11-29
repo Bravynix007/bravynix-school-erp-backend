@@ -8,12 +8,9 @@ import type { StudentRepository } from './student.repository.js';
 const tx = {} as Tx;
 
 function build() {
-  const societyOwners = vi
-    .fn<GrantDirectory['societyOwners']>()
-    .mockResolvedValue([{ id: 'owner-1' }] as Awaited<ReturnType<GrantDirectory['societyOwners']>>);
-  const adminUserIds = vi
-    .fn<GrantDirectory['adminUserIds']>()
-    .mockResolvedValue(['admin-1', 'owner-1']);
+  const adminIdsOf = vi
+    .fn<GrantDirectory['adminIdsOf']>()
+    .mockResolvedValue(['owner-1', 'admin-1']);
   const activeUserIds = vi
     .fn<StaffRepository['activeUserIds']>()
     .mockResolvedValue(['teacher-1', 'admin-1']);
@@ -24,15 +21,14 @@ function build() {
     .fn<ClassDirectory['ofPredefined']>()
     .mockResolvedValue(new Set(['class-1']));
   const people = new PeopleEventPeople(
-    { societyOwners, adminUserIds } as unknown as GrantDirectory,
+    { adminIdsOf } as unknown as GrantDirectory,
     { activeUserIds } as unknown as StaffRepository,
     { guardianUserIds } as unknown as StudentRepository,
     { ofPredefined } as unknown as ClassDirectory,
   );
   return {
     people,
-    societyOwners,
-    adminUserIds,
+    adminIdsOf,
     activeUserIds,
     guardianUserIds,
     ofPredefined,
@@ -47,8 +43,7 @@ describe('PeopleEventPeople', () => {
       'admin-1',
       'teacher-1',
     ]);
-    expect(t.societyOwners).toHaveBeenCalledWith('society-1');
-    expect(t.adminUserIds).toHaveBeenCalledWith('society-1', 'inst-1');
+    expect(t.adminIdsOf).toHaveBeenCalledWith('society-1', 'inst-1');
     expect(t.activeUserIds).toHaveBeenCalledWith(tx, 'inst-1');
   });
 

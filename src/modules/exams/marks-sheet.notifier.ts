@@ -30,11 +30,7 @@ export class MarksSheetNotifier {
     exam: ExamRow,
     by: string,
   ): Promise<void> {
-    const [owners, admins] = await Promise.all([
-      this.grants.societyOwners(sheet.society_id),
-      this.grants.adminUserIds(sheet.society_id, sheet.institution_id),
-    ]);
-    const receivers = [...new Set([...owners.map((owner) => owner.id), ...admins])]
+    const receivers = (await this.grants.adminIdsOf(sheet.society_id, sheet.institution_id))
       .filter((id) => id !== by)
       .map((userId) => ({ userId }));
     if (receivers.length === 0) return;

@@ -23,12 +23,11 @@ export class PeopleEventPeople extends EventPeople {
     societyId: string,
     institutionId: string | null,
   ): Promise<readonly string[]> {
-    const [owners, admins, staff] = await Promise.all([
-      this.grants.societyOwners(societyId),
-      this.grants.adminUserIds(societyId, institutionId),
+    const [admins, staff] = await Promise.all([
+      this.grants.adminIdsOf(societyId, institutionId),
       this.staff.activeUserIds(tx, institutionId),
     ]);
-    return [...new Set([...owners.map((owner) => owner.id), ...admins, ...staff])];
+    return [...new Set([...admins, ...staff])];
   }
 
   async parentUserIds(

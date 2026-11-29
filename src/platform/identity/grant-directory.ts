@@ -52,6 +52,30 @@ export class GrantDirectory {
     return rows.map((row) => row.user_id);
   }
 
+  /**
+   * The people with an active Society Owner grant in a Society and an active Admin grant of one Institution (of every
+   * Institution of the Society when `institutionId` is null), ids only, each once: whom a notice to the Society's
+   * administrators reaches.
+   */
+  async adminIdsOf(societyId: string, institutionId: string | null): Promise<string[]> {
+    const rows = await this.database.db
+      .selectFrom('role_assignments')
+      .select('user_id')
+      .distinct()
+      .where('society_id', '=', societyId)
+      .where('revoked_at', 'is', null)
+      .where((eb) =>
+        institutionId === null
+          ? eb('role_code', 'in', [2, 3])
+          : eb.or([
+              eb('role_code', '=', 2),
+              eb.and([eb('role_code', '=', 3), eb('institution_id', '=', institutionId)]),
+            ]),
+      )
+      .execute();
+    return rows.map((row) => row.user_id);
+  }
+
   /** The Admins of one Institution, by name, a page at a time (INS-08). */
   async institutionAdmins(
     institutionId: string,

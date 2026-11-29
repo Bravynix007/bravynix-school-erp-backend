@@ -19,18 +19,13 @@ const sheet = {
 const paper = { id: 'paper-1', subject_id: 'subject-1', section_id: 'section-1' } as ExamPaperRow;
 const exam = { id: 'exam-1', name: 'Unit Test 1' } as ExamRow;
 
-function build(options: { owners?: string[]; admins?: string[]; section?: boolean } = {}) {
+function build(options: { admins?: string[]; section?: boolean } = {}) {
   const notified: Notice[] = [];
   const notify = vi.fn<Notifications['notify']>((_tx, notice) => {
     notified.push(notice);
     return Promise.resolve('job');
   });
-  const societyOwners = vi
-    .fn<GrantDirectory['societyOwners']>()
-    .mockResolvedValue((options.owners ?? []).map((id) => ({ id }) as never));
-  const adminUserIds = vi
-    .fn<GrantDirectory['adminUserIds']>()
-    .mockResolvedValue(options.admins ?? []);
+  const adminIdsOf = vi.fn<GrantDirectory['adminIdsOf']>().mockResolvedValue(options.admins ?? []);
   const subjectNames = vi
     .fn<SubjectDirectory['names']>()
     .mockResolvedValue(new Map([['subject-1', 'Mathematics']]));
@@ -43,22 +38,18 @@ function build(options: { owners?: string[]; admins?: string[]; section?: boolea
     );
   const notifier = new MarksSheetNotifier(
     { notify } as unknown as Notifications,
-    { societyOwners, adminUserIds } as unknown as GrantDirectory,
+    { adminIdsOf } as unknown as GrantDirectory,
     { names: subjectNames } as unknown as SubjectDirectory,
     { names: sectionNames } as unknown as SectionDirectory,
   );
-  return { notifier, notified, notify, societyOwners, adminUserIds };
+  return { notifier, notified, notify, adminIdsOf };
 }
 
 describe('MarksSheetNotifier.tell', () => {
-  it('tells the Society’s Owners and the Institution’s Admins once each, except the person who did it', async () => {
-    const t = build({
-      owners: ['owner-1', 'admin-1'],
-      admins: ['admin-1', 'admin-2', 'teacher-1'],
-    });
+  it('tells the Owners and Admins the grants name, except the person who did it', async () => {
+    const t = build({ admins: ['owner-1', 'admin-1', 'admin-2', 'teacher-1'] });
     await t.notifier.tell(tx, 'submitted', sheet, paper, exam, 'teacher-1');
-    expect(t.societyOwners).toHaveBeenCalledWith('society-1');
-    expect(t.adminUserIds).toHaveBeenCalledWith('society-1', 'inst-1');
+    expect(t.adminIdsOf).toHaveBeenCalledWith('society-1', 'inst-1');
     expect(t.notified).toHaveLength(1);
     expect(t.notified[0]).toMatchObject({
       sourceKey: 'marks-submitted:sheet-1',
@@ -78,7 +69,7 @@ describe('MarksSheetNotifier.tell', () => {
   });
 
   it('writes nothing when the person who did it is the only admin', async () => {
-    const t = build({ owners: ['admin-1'], admins: ['admin-1'] });
+    const t = build({ admins: ['admin-1'] });
     await t.notifier.tell(tx, 'submitted', sheet, paper, exam, 'admin-1');
     expect(t.notify).not.toHaveBeenCalled();
   });
