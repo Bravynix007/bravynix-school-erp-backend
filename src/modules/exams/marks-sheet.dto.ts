@@ -24,13 +24,8 @@ import { NotBlank } from '../../common/validation/not-blank.js';
 import { MAX_MARKS_CEILING } from './exam-paper.rules.js';
 import { MAX_SHEET_LINES } from './marks-sheet.rules.js';
 
-/** One student's mark, or Absent (API design 10.14). */
-export class MarksLineDto {
-  @ApiProperty({ format: 'uuid', description: 'A student on the paper’s roll that day' })
-  @LowerCaseUuid()
-  @IsUUID()
-  studentEnrolmentId!: string;
-
+/** A mark, or Absent: what a line of a sheet and a paper of one student's marks say (API design 10.14). */
+class MarkDto {
   @ApiProperty({ description: 'Absent: no marks (`obtainedMarks` is `null`)' })
   @IsBoolean()
   isAbsent!: boolean;
@@ -55,6 +50,22 @@ export class MarksLineDto {
   @Length(1, 255)
   @NotBlank()
   remarks?: string | null;
+}
+
+/** One student's mark, or Absent (API design 10.14). */
+export class MarksLineDto extends MarkDto {
+  @ApiProperty({ format: 'uuid', description: 'A student on the paper’s roll that day' })
+  @LowerCaseUuid()
+  @IsUUID()
+  studentEnrolmentId!: string;
+}
+
+/** One paper's mark of the student a request is about (EXM-18). */
+export class StudentMarkDto extends MarkDto {
+  @ApiProperty({ format: 'uuid', description: 'An active paper of the exam' })
+  @LowerCaseUuid()
+  @IsUUID()
+  examPaperId!: string;
 }
 
 /**
@@ -125,4 +136,19 @@ export class CancelMarksSheetDto extends VersionDto {
   @Length(1, 500)
   @NotBlank()
   reason!: string;
+}
+
+/** The most papers one student's marks name: an exam has far fewer. */
+export const MAX_STUDENT_MARKS = 50;
+
+/** EXM-18 body (API design 10.15): the student's mark on each paper named, one at a time, as a save of that line. */
+export class SaveStudentMarksDto {
+  @ApiProperty({ type: [StudentMarkDto], minItems: 1, maxItems: MAX_STUDENT_MARKS })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_STUDENT_MARKS)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => StudentMarkDto)
+  marks!: StudentMarkDto[];
 }

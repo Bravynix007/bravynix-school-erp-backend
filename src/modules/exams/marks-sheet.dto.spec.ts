@@ -4,6 +4,7 @@ import {
   CancelMarksSheetDto,
   ListMarksSheetsQueryDto,
   SaveMarksSheetDto,
+  SaveStudentMarksDto,
 } from './marks-sheet.dto.js';
 
 const uuid = '0192f3b0-0000-7000-8000-000000000001';
@@ -108,6 +109,49 @@ describe('CancelMarksSheetDto', () => {
       { version: '2', reason: 'Wrong paper' },
     ]) {
       expect(await problems(body(CancelMarksSheetDto, value))).not.toEqual([]);
+    }
+  });
+});
+
+describe('SaveStudentMarksDto', () => {
+  const entry = { examPaperId: uuid, isAbsent: false, obtainedMarks: 87.5 };
+
+  it('takes marked and absent papers with remarks', async () => {
+    expect(await problems(body(SaveStudentMarksDto, { marks: [entry] }))).toEqual([]);
+    expect(
+      await problems(
+        body(SaveStudentMarksDto, {
+          marks: [
+            { ...entry, remarks: 'Re-checked', obtainedMarks: 1000 },
+            { examPaperId: uuid, isAbsent: true, obtainedMarks: null, remarks: null },
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it('wants one to 50 papers', async () => {
+    expect(await problems(body(SaveStudentMarksDto, {}))).not.toEqual([]);
+    expect(await problems(body(SaveStudentMarksDto, { marks: [] }))).not.toEqual([]);
+    expect(
+      await problems(body(SaveStudentMarksDto, { marks: Array.from({ length: 51 }, () => entry) })),
+    ).not.toEqual([]);
+  });
+
+  it('refuses a paper that is not an ID, bad marks, a non-boolean Absent and a blank remark', async () => {
+    for (const bad of [
+      { examPaperId: 'nope' },
+      { examPaperId: undefined },
+      { obtainedMarks: -1 },
+      { obtainedMarks: 1000.01 },
+      { obtainedMarks: 1.234 },
+      { obtainedMarks: '5' },
+      { isAbsent: 'no' },
+      { remarks: '  ' },
+    ]) {
+      expect(
+        await problems(body(SaveStudentMarksDto, { marks: [{ ...entry, ...bad }] })),
+      ).not.toEqual([]);
     }
   });
 });

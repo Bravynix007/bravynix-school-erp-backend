@@ -179,3 +179,19 @@ export function marksSheetSummary(
     absentCount: Number(row.absent_count),
   };
 }
+
+/** One paper's mark of a student, and the sheet that holds it (EXM-18). */
+export interface StudentPaperMark {
+  examPaperId: string;
+  marksSheet: { id: string; version: number; sheetStatus: number };
+  isAbsent: boolean;
+  obtainedMarks: number | null;
+  remarks: string | null;
+}
+
+/** What saving one student's marks answers: the papers it named, as they now stand (EXM-18). */
+export interface StudentMarksResource {
+  examId: string;
+  studentId: string;
+  marks: StudentPaperMark[];
+}

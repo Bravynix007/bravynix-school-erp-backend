@@ -10,7 +10,7 @@ import type { ExamPaperService } from './exam-paper.service.js';
 import type { ExamPeople, ExamStudent } from './exam-people.js';
 import type { Clock } from '../../common/time/clock.js';
 import type { ExamRepository, ExamRow } from './exam.repository.js';
-import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
+import type { SaveMarksSheetDto, SaveStudentMarksDto } from './marks-sheet.dto.js';
 import type {
   MarksLineRow,
   MarksSheetRepository,
@@ -134,6 +134,7 @@ function build(
   const removeLines = vi.fn<MarksSheetRepository['removeLines']>().mockResolvedValue();
   const saveLines = vi.fn<MarksSheetRepository['saveLines']>().mockResolvedValue();
   const contextOfPaper = vi.fn<ExamPaperService['contextOfPaper']>().mockResolvedValue(context);
+  const contextOfExam = vi.fn<ExamPaperService['contextOfExam']>().mockResolvedValue(context);
   const placedOn = vi
     .fn<ExamPeople['placedOn']>()
     .mockResolvedValue((options.roster ?? ['e1', 'e2', 'e3']).map(student));
@@ -170,7 +171,7 @@ function build(
       removeLines,
       saveLines,
     } as unknown as MarksSheetRepository,
-    { contextOfPaper } as unknown as ExamPaperService,
+    { contextOfPaper, contextOfExam } as unknown as ExamPaperService,
     { placedOn } as unknown as ExamPeople,
     { find: findExam } as unknown as ExamRepository,
     { forPrincipal, requireInstitution } as unknown as ScopeService,
@@ -194,6 +195,7 @@ function build(
     removeLines,
     saveLines,
     contextOfPaper,
+    contextOfExam,
     placedOn,
     record,
   };
@@ -652,5 +654,162 @@ describe('MarksSheetService.cancel', () => {
       ).toMatchObject({ status: 409, code: 'INVALID_STATE' });
       expect(t.update).not.toHaveBeenCalled();
     }
+  });
+});
+
+const asked = (marks: object[]) => ({ marks }) as SaveStudentMarksDto;
+const one = (examPaperId: string, obtainedMarks: number | null, remarks?: string) => ({
+  examPaperId,
+  isAbsent: obtainedMarks === null,
+  obtainedMarks,
+  ...(remarks === undefined ? {} : { remarks }),
+});
+
+describe('MarksSheetService.saveStudent', () => {
+  const otherPaper = paper({ id: 'paper-2', subject_teacher_staff_member_id: 'staff-2' });
+  /** Two papers of the exam, `s-e1` on the roll of both; the first has a Draft sheet, the second none. */
+  function twoPapers(options: Parameters<typeof build>[0] = {}) {
+    const t = build({
+      live: null,
+      lines: [stored('e2', '30.00')],
+      roster: ['e1', 'e2'],
+      ...options,
+    });
+    t.findPaper.mockImplementation((_tx, id) =>
+      Promise.resolve(id === 'paper-2' ? otherPaper : paper()),
+    );
+    t.findLive.mockImplementation((_tx, id) =>
+      Promise.resolve(id === 'paper-1' ? (options.live ?? undefined) : undefined),
+    );
+    return t;
+  }
+
+  it('writes the student’s line on each paper: in the order asked: the second paper gets a Draft, the first paper’s Draft changes', async () => {
+    const t = twoPapers({ live: sheet() });
+    const saved = await t.service.saveStudent(
+      admin,
+      'exam-1',
+      's-e1',
+      asked([one('paper-2', null), one('paper-1', 55, 'ok')]),
+    );
+    expect(t.contextOfExam).toHaveBeenCalledWith(admin, 'exam-1');
+    expect(t.findPaper.mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      ['paper-1', true],
+      ['paper-2', true],
+    ]);
+    expect(t.saveLines.mock.calls[1]![1]).toEqual([
+      expect.objectContaining({
+        marks_sheet_id: 'sheet-1',
+        student_enrolment_id: 'e1',
+        obtained_marks: 55,
+        remarks: 'ok',
+      }),
+    ]);
+    expect(t.insert).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ exam_paper_id: 'paper-2' }),
+    );
+    expect(saved).toMatchObject({
+      examId: 'exam-1',
+      studentId: 's-e1',
+      marks: [
+        { examPaperId: 'paper-2', isAbsent: true, obtainedMarks: null, remarks: null },
+        { examPaperId: 'paper-1', isAbsent: false, obtainedMarks: 55, remarks: 'ok' },
+      ],
+    });
+    expect(t.record.mock.calls.map((call) => call[1].action)).toEqual([
+      'marks_sheet.created',
+      'marks_sheet.updated',
+    ]);
+  });
+
+  it('leaves the other students of a sheet as they are, and writes nothing for a mark that is already there', async () => {
+    const t = twoPapers({ live: sheet() });
+    await t.service.saveStudent(admin, 'exam-1', 's-e2', asked([one('paper-1', 30)]));
+    expect(t.saveLines).not.toHaveBeenCalled();
+    expect(t.removeLines).not.toHaveBeenCalled();
+    expect(t.update).not.toHaveBeenCalled();
+  });
+
+  it('tells the admins when a Submitted sheet changes, and not when a Draft does', async () => {
+    const open = twoPapers({ live: sheet({ sheet_status: 2 }) });
+    await open.service.saveStudent(admin, 'exam-1', 's-e1', asked([one('paper-1', 5)]));
+    expect(open.tell).toHaveBeenCalledWith(
+      expect.anything(),
+      'changed',
+      expect.anything(),
+      expect.objectContaining({ id: 'paper-1' }),
+      expect.anything(),
+      'person-1',
+    );
+    const draft = twoPapers({ live: sheet() });
+    await draft.service.saveStudent(admin, 'exam-1', 's-e1', asked([one('paper-1', 5)]));
+    expect(draft.tell).not.toHaveBeenCalled();
+  });
+
+  it('is 409 SHEET_NOT_EDITABLE for a Locked sheet', async () => {
+    const t = twoPapers({ live: sheet({ sheet_status: 3 }) });
+    expect(
+      await refusal(t.service.saveStudent(admin, 'exam-1', 's-e1', asked([one('paper-1', 5)]))),
+    ).toMatchObject({ status: 409, code: 'SHEET_NOT_EDITABLE' });
+  });
+
+  it('is 400 for a paper named twice or marks that disagree with Absent, before reading anything', async () => {
+    const t = twoPapers();
+    expect(
+      await refusal(
+        t.service.saveStudent(
+          admin,
+          'exam-1',
+          's-e1',
+          asked([one('paper-1', 1), one('paper-1', 2), { ...one('paper-2', 3), isAbsent: true }]),
+        ),
+      ),
+    ).toMatchObject({ status: 400, fields: ['marks[1].examPaperId', 'marks[2].obtainedMarks'] });
+    expect(t.contextOfExam).not.toHaveBeenCalled();
+  });
+
+  it('is 404 for a paper that is removed, missing or of another exam', async () => {
+    for (const found of [paper({ status: 0 }), paper({ exam_id: 'exam-9' }), null]) {
+      const t = build({ paper: found });
+      expect(
+        await refusal(t.service.saveStudent(admin, 'exam-1', 's-e1', asked([one('paper-1', 5)]))),
+      ).toMatchObject({ status: 404 });
+    }
+  });
+
+  it('is 422 STUDENT_NOT_IN_SECTION for a paper whose roll does not hold the student, and MARKS_ABOVE_MAX', async () => {
+    expect(
+      await refusal(
+        build().service.saveStudent(admin, 'exam-1', 's-stranger', asked([one('paper-1', 5)])),
+      ),
+    ).toMatchObject({
+      status: 422,
+      code: 'STUDENT_NOT_IN_SECTION',
+      fields: ['marks[0].examPaperId'],
+    });
+    const t = twoPapers();
+    expect(
+      await refusal(t.service.saveStudent(admin, 'exam-1', 's-e1', asked([one('paper-1', 100.5)]))),
+    ).toMatchObject({ status: 422, code: 'MARKS_ABOVE_MAX', fields: ['marks[0].obtainedMarks'] });
+    expect(t.insert).not.toHaveBeenCalled();
+  });
+
+  it('lets a teacher mark only the papers they teach, and refuses before writing anything', async () => {
+    const mine = twoPapers();
+    await mine.service.saveStudent(teacher, 'exam-1', 's-e1', asked([one('paper-1', 5)]));
+    expect(mine.insert).toHaveBeenCalledOnce();
+    const both = twoPapers();
+    expect(
+      await refusal(
+        both.service.saveStudent(
+          teacher,
+          'exam-1',
+          's-e1',
+          asked([one('paper-1', 5), one('paper-2', 6)]),
+        ),
+      ),
+    ).toMatchObject({ status: 403, code: 'NOT_ASSIGNED' });
+    expect(both.insert).not.toHaveBeenCalled();
   });
 });

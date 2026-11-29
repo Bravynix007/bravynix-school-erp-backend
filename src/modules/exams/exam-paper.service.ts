@@ -468,8 +468,11 @@ export class ExamPaperService {
     return (await this.resources([row], names, false))[0]!;
   }
 
-  /** The Institution of an exam named by its ID alone, which the caller must reach (404 otherwise, and when deactivated). */
-  private async contextOfExam(principal: Principal, examId: string): Promise<InstitutionContext> {
+  /**
+   * The Institution of an exam named by its ID alone, which the caller must reach (404 otherwise, and when deactivated);
+   * one student's marks asks it too.
+   */
+  async contextOfExam(principal: Principal, examId: string): Promise<InstitutionContext> {
     const { tenant } = await this.scope.forPrincipal(principal);
     const found = await this.database.transaction(tenant, (tx) => this.exams.find(tx, examId));
     if (!found || found.status === 0) throw AppException.notFound();

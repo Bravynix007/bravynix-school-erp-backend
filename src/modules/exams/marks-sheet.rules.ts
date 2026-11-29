@@ -18,26 +18,55 @@ export interface SheetLine {
   remarks: string | null;
 }
 
+/** One paper's mark of the student a request is about (EXM-18). */
+export interface StudentMark extends MarkShape {
+  examPaperId: string;
+  remarks: string | null;
+}
+
 const at = (index: number, field: string): string => `lines[${index.toString()}].${field}`;
 
+/** What a request says of one mark: Absent or not, and the marks. */
+interface MarkShape {
+  isAbsent: boolean;
+  obtainedMarks: number | null;
+}
+
 /**
- * What no single line can say (API design 10.14, DDD 9.7): a student appears once, an absent student has no marks and a
- * student who is not absent has some. The second appearance of a student is 400 `DUPLICATE` on `studentEnrolmentId`; the other
- * two are 400 `INVALID_VALUE` on `obtainedMarks`.
+ * What no single mark can say (API design 10.14, DDD 9.7): the same thing is named once (`keyField` of `list[i]`), an
+ * absent student has no marks and one who is not absent has some. The second naming of a thing is 400 `DUPLICATE` on
+ * `keyField`; the other is 400 `INVALID_VALUE` on `obtainedMarks`.
  */
-export function requireLineShape(lines: readonly SheetLine[]): void {
+function requireMarkShape<T extends MarkShape>(
+  items: readonly T[],
+  list: string,
+  keyField: string,
+  keyOf: (item: T) => string,
+): void {
   const seen = new Set<string>();
   const errors: FieldError[] = [];
-  lines.forEach((line, index) => {
-    if (seen.has(line.studentEnrolmentId)) {
-      errors.push(fieldError(at(index, 'studentEnrolmentId'), ErrorCode.DUPLICATE));
-    }
-    seen.add(line.studentEnrolmentId);
-    if (line.isAbsent !== (line.obtainedMarks === null)) {
-      errors.push(fieldError(at(index, 'obtainedMarks'), FieldErrorCode.INVALID_VALUE));
+  items.forEach((item, index) => {
+    const key = keyOf(item);
+    if (seen.has(key))
+      errors.push(fieldError(`${list}[${index.toString()}].${keyField}`, ErrorCode.DUPLICATE));
+    seen.add(key);
+    if (item.isAbsent !== (item.obtainedMarks === null)) {
+      errors.push(
+        fieldError(`${list}[${index.toString()}].obtainedMarks`, FieldErrorCode.INVALID_VALUE),
+      );
     }
   });
   if (errors.length > 0) throw AppException.validation(errors);
+}
+
+/** A save names a student once, and marks agree with Absent (API design 10.14, DDD 9.7). */
+export function requireLineShape(lines: readonly SheetLine[]): void {
+  requireMarkShape(lines, 'lines', 'studentEnrolmentId', (line) => line.studentEnrolmentId);
+}
+
+/** One student's marks name a paper once, and marks agree with Absent (EXM-18). */
+export function requireStudentMarksShape(marks: readonly StudentMark[]): void {
+  requireMarkShape(marks, 'marks', 'examPaperId', (mark) => mark.examPaperId);
 }
 
 /** Every student named is on the paper's roll that day (422 `STUDENT_NOT_IN_SECTION`, one error per stranger). */
@@ -96,5 +125,34 @@ export function requireComplete(onRoll: readonly string[], lines: readonly Sheet
     throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.MARKS_INCOMPLETE, {
       details: { missing },
     });
+  }
+}
+
+/** The student is on the roll of each paper that names them (422 `STUDENT_NOT_IN_SECTION`, one error per paper that does not). */
+export function requireOnRolls(marks: readonly StudentMark[], onRoll: ReadonlySet<string>): void {
+  const errors = marks.flatMap((mark, index) =>
+    onRoll.has(mark.examPaperId)
+      ? []
+      : [fieldError(`marks[${index.toString()}].examPaperId`, ErrorCode.STUDENT_NOT_IN_SECTION)],
+  );
+  if (errors.length > 0) {
+    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.STUDENT_NOT_IN_SECTION, {
+      errors,
+    });
+  }
+}
+
+/** No mark is above what its own paper is marked out of (422 `MARKS_ABOVE_MAX`, one error per mark over). */
+export function requireWithinMaxima(
+  marks: readonly StudentMark[],
+  maxOf: ReadonlyMap<string, number>,
+): void {
+  const errors = marks.flatMap((mark, index) =>
+    mark.obtainedMarks !== null && mark.obtainedMarks > (maxOf.get(mark.examPaperId) ?? 0)
+      ? [fieldError(`marks[${index.toString()}].obtainedMarks`, ErrorCode.MARKS_ABOVE_MAX)]
+      : [],
+  );
+  if (errors.length > 0) {
+    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.MARKS_ABOVE_MAX, { errors });
   }
 }

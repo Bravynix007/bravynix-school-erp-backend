@@ -12,14 +12,19 @@ import {
   CancelMarksSheetDto,
   ListMarksSheetsQueryDto,
   SaveMarksSheetDto,
+  SaveStudentMarksDto,
 } from './marks-sheet.dto.js';
-import type { MarksSheetResource, MarksSheetSummary } from './marks-sheet.resource.js';
+import type {
+  MarksSheetResource,
+  MarksSheetSummary,
+  StudentMarksResource,
+} from './marks-sheet.resource.js';
 import { MarksSheetService } from './marks-sheet.service.js';
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 const MARKERS = [...ADMINS, RoleCode.TeacherStaff];
 
-/** EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 and 10.15): the marks of a paper (PRD 7.11 steps 5 and 6). */
+/** EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 and 10.15): the marks of a paper (PRD 7.11 steps 5 and 6). */
 @ApiTags('Exams')
 @Controller()
 export class MarksSheetController {
@@ -115,5 +120,21 @@ export class MarksSheetController {
     @Body() body: CancelMarksSheetDto,
   ): Promise<MarksSheetResource> {
     return this.sheets.cancel(principal, sheetId, body);
+  }
+
+  @Policy({
+    roles: MARKERS,
+    scope: 'institution',
+    operationId: 'EXM-18',
+    rule: 'Saves one student’s marks on papers of an exam, each as that student’s line on the paper’s live sheet (a Draft is created for a paper with none) while the sheet is Draft or Submitted, all or none; an Owner or an Admin of the Institution, or a teacher on the papers they teach at their home Institution (403 NOT_ASSIGNED); 400 for a paper named twice or marks that disagree with Absent; 404 for a paper that is not an active paper of the exam; 422 STUDENT_NOT_IN_SECTION and MARKS_ABOVE_MAX; 409 SHEET_NOT_EDITABLE for a Locked sheet; a Submitted sheet that changes tells the admins',
+  })
+  @Put('exams/:examId/students/:studentId/marks')
+  saveStudentMarks(
+    @CurrentPrincipal() principal: Principal,
+    @Param('examId', UuidParamPipe) examId: string,
+    @Param('studentId', UuidParamPipe) studentId: string,
+    @Body() body: SaveStudentMarksDto,
+  ): Promise<StudentMarksResource> {
+    return this.sheets.saveStudent(principal, examId, studentId, body);
   }
 }
