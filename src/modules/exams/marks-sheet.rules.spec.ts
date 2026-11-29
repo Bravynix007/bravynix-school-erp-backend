@@ -3,10 +3,14 @@ import {
   requireComplete,
   requireLineShape,
   requireOnRoll,
+  requireOnRolls,
+  requireStudentMarksShape,
   requireWithinMax,
+  requireWithinMaxima,
   sameLine,
   sameLines,
   type SheetLine,
+  type StudentMark,
 } from './marks-sheet.rules.js';
 
 const line = (overrides: Partial<SheetLine> = {}): SheetLine => ({
@@ -167,5 +171,85 @@ describe('requireComplete', () => {
     })();
     expect(error).toMatchObject({ status: 422, code: 'MARKS_INCOMPLETE' });
     expect(error.options.details).toEqual({ missing: 2 });
+  });
+});
+
+const mark = (overrides: Partial<StudentMark> = {}): StudentMark => ({
+  examPaperId: 'paper-1',
+  isAbsent: false,
+  obtainedMarks: 40,
+  remarks: null,
+  ...overrides,
+});
+
+describe('requireStudentMarksShape', () => {
+  it('passes marks on different papers, Absent with no marks', () => {
+    expect(() =>
+      requireStudentMarksShape([
+        mark(),
+        mark({ examPaperId: 'paper-2', isAbsent: true, obtainedMarks: null }),
+      ]),
+    ).not.toThrow();
+  });
+
+  it('is 400 DUPLICATE on the second naming of a paper and INVALID_VALUE on marks that disagree with Absent', () => {
+    expect(
+      refusal(() =>
+        requireStudentMarksShape([
+          mark(),
+          mark(),
+          mark({ examPaperId: 'paper-2', isAbsent: true }),
+          mark({ examPaperId: 'paper-3', obtainedMarks: null }),
+        ]),
+      ),
+    ).toEqual({
+      status: 400,
+      code: 'VALIDATION_FAILED',
+      errors: [
+        ['marks[1].examPaperId', 'DUPLICATE'],
+        ['marks[2].obtainedMarks', 'INVALID_VALUE'],
+        ['marks[3].obtainedMarks', 'INVALID_VALUE'],
+      ],
+    });
+  });
+});
+
+describe('requireOnRolls and requireWithinMaxima', () => {
+  const marks = [mark(), mark({ examPaperId: 'paper-2', obtainedMarks: 90 })];
+
+  it('is 422 STUDENT_NOT_IN_SECTION with one error for each paper whose roll lacks the student', () => {
+    expect(() => requireOnRolls(marks, new Set(['paper-1', 'paper-2']))).not.toThrow();
+    expect(refusal(() => requireOnRolls(marks, new Set(['paper-2'])))).toEqual({
+      status: 422,
+      code: 'STUDENT_NOT_IN_SECTION',
+      errors: [['marks[0].examPaperId', 'STUDENT_NOT_IN_SECTION']],
+    });
+  });
+
+  it('is 422 MARKS_ABOVE_MAX with one error for each mark over its own paper’s maximum, and takes the maximum itself', () => {
+    expect(() =>
+      requireWithinMaxima(
+        marks,
+        new Map([
+          ['paper-1', 40],
+          ['paper-2', 90],
+        ]),
+      ),
+    ).not.toThrow();
+    expect(
+      refusal(() =>
+        requireWithinMaxima(
+          marks,
+          new Map([
+            ['paper-1', 100],
+            ['paper-2', 80],
+          ]),
+        ),
+      ),
+    ).toEqual({
+      status: 422,
+      code: 'MARKS_ABOVE_MAX',
+      errors: [['marks[1].obtainedMarks', 'MARKS_ABOVE_MAX']],
+    });
   });
 });

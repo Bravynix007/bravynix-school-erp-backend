@@ -73,10 +73,18 @@ const mark = (studentEnrolmentId: string, obtainedMarks: number | null, remarks?
   ...(remarks === undefined ? {} : { remarks }),
 });
 
+/** One paper's mark in a body of EXM-18. */
+const paperMark = (examPaperId: string, obtainedMarks: number | null, remarks?: string) => ({
+  examPaperId,
+  isAbsent: obtainedMarks === null,
+  obtainedMarks,
+  ...(remarks === undefined ? {} : { remarks }),
+});
+
 const fieldsOf = (res: { body: { errors?: { field: string; code: string }[] } }) =>
   Object.fromEntries((res.body.errors ?? []).map((e) => [e.field, e.code]));
 
-describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 and 10.15)', () => {
+describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 and 10.15)', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let database: DatabaseService;
@@ -99,6 +107,9 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
   let parentToken: string;
   let devToken: string;
   let paperId: string;
+  let paper2Id: string;
+  let examId: string;
+  let studentIds: { one: string; two: string; ten: string };
   let sectionB: string;
   let strangerEnrolment: string;
   let foreignEnrolment: string;
@@ -134,6 +145,8 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
     reason = 'Wrong paper',
     token = owner.token,
   ) => api('post', `/v1/marks-sheets/${sheetId}/cancel`, token, { version, reason });
+  const studentMarks = (studentId: string, marks: object[], token = owner.token, exam = examId) =>
+    api('put', `/v1/exams/${exam}/students/${studentId}/marks`, token, { marks });
   const list = (query: string, token = owner.token) =>
     api('get', `/v1/marks-sheets?${query}`, token);
   const sheets = async (query: string, token = owner.token) =>
@@ -315,10 +328,12 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
         'exam',
       ).body.data as { id: string }
     ).id;
+    examId = exam;
     const classId = await kit.klass(owner.token, first, predefinedClass);
     const sectionA = await kit.section(owner.token, classId, sectionCode('A'));
     sectionB = await kit.section(owner.token, classId, sectionCode('B'));
     const maths = await kit.subject(owner.token, 'Mathematics');
+    const science = await kit.subject(owner.token, 'Science');
     const person = (name: string, home = first) =>
       kit.staff(owner.token, home, categoryId, { firstName: name, lastName: 'Rao' });
     anna = await person('Anna');
@@ -327,7 +342,9 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
     devStaffId = dev.id;
     for (const staff of [anna, ben, dev]) {
       succeeded(
-        await api('put', `/v1/staff/${staff.id}/subjects`, owner.token, { subjectIds: [maths] }),
+        await api('put', `/v1/staff/${staff.id}/subjects`, owner.token, {
+          subjectIds: staff === ben ? [maths, science] : [maths],
+        }),
         200,
         'subjects',
       );
@@ -367,6 +384,22 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
         'paper',
       ).body.data as { id: string }
     ).id;
+    paper2Id = (
+      succeeded(
+        await api('post', `/v1/exams/${exam}/papers`, owner.token, {
+          sectionId: sectionA,
+          subjectId: science,
+          examDate: '2026-08-11',
+          startTime: '09:00',
+          endTime: '11:00',
+          maxMarks: 50,
+          passingMarks: 20,
+          subjectTeacherStaffMemberId: ben.id,
+        }),
+        201,
+        'second paper',
+      ).body.data as { id: string }
+    ).id;
     const roll = (await shownAs(owner.token)).roster;
     const enrolmentOf = (name: string) =>
       roll.find((s) => s.firstName === name)!.studentEnrolmentId;
@@ -374,6 +407,12 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
       one: enrolmentOf(asha.firstName),
       two: enrolmentOf(bala.firstName),
       ten: enrolmentOf(meera.firstName),
+    };
+    const studentOf = (name: string) => roll.find((s) => s.firstName === name)!.studentId;
+    studentIds = {
+      one: studentOf(asha.firstName),
+      two: studentOf(bala.firstName),
+      ten: studentOf(meera.firstName),
     };
     const secondClass = await kit.klass(owner.token, second, predefinedClass);
     const secondPupil = await kit.student(
@@ -1111,6 +1150,192 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-17 (API design 10.14 
       expect((await cancelIt(id, 1, 'Wrong paper', secondAdmin.token)).status).toBe(404);
       expect((await cancelIt(missing, 1)).status).toBe(404);
       expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 1 });
+    });
+  });
+
+  describe('EXM-18 one student’s marks', () => {
+    interface Saved {
+      examId: string;
+      studentId: string;
+      marks: {
+        examPaperId: string;
+        marksSheet: { id: string; version: number; sheetStatus: number };
+        isAbsent: boolean;
+        obtainedMarks: number | null;
+        remarks: string | null;
+      }[];
+    }
+    const savedFor = async (studentId: string, marks: object[], token = owner.token) =>
+      succeeded(await studentMarks(studentId, marks, token), 200, 'student marks').body
+        .data as unknown as Saved;
+
+    it('creates a Draft on each paper that has none, and changes the student’s line on one that has', async () => {
+      await saved({ lines: full() }, annaToken, 201);
+      const done = await savedFor(studentIds.one, [
+        paperMark(paperId, 55, 'ok'),
+        paperMark(paper2Id, null),
+      ]);
+      expect(done).toMatchObject({ examId, studentId: studentIds.one });
+      expect(done.marks).toMatchObject([
+        { examPaperId: paperId, isAbsent: false, obtainedMarks: 55, remarks: 'ok' },
+        { examPaperId: paper2Id, isAbsent: true, obtainedMarks: null, remarks: null },
+      ]);
+      expect(done.marks[0]!.marksSheet).toMatchObject({ version: 2, sheetStatus: 1 });
+      expect(done.marks[1]!.marksSheet).toMatchObject({ version: 1, sheetStatus: 1 });
+      const onFirst = await shownAs(owner.token);
+      expect(onFirst.lines.map((l) => [l.studentEnrolmentId, l.obtainedMarks]).toSorted()).toEqual(
+        [
+          [enrolments.one, 55],
+          [enrolments.two, null],
+          [enrolments.ten, 100],
+        ].toSorted(),
+      );
+      const onSecond = (await api('get', sheetPath(paper2Id), owner.token)).body
+        .data as unknown as Sheet;
+      expect(onSecond.lines).toHaveLength(1);
+      expect(onSecond.sheet).toMatchObject({ sheetStatus: 1 });
+      expect((await audit(done.marks[1]!.marksSheet.id)).at(-1)).toMatchObject({
+        action: 'marks_sheet.created',
+        institution_id: expect.any(String),
+      });
+    });
+
+    it('writes only the student’s line, so the stamps of the others stay, and nothing for a mark already there', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const before = await storedLines(draft.sheet!.id);
+      await savedFor(studentIds.one, [paperMark(paperId, 41)], firstAdmin.token);
+      const now = await storedLines(draft.sheet!.id);
+      const others = (rows: typeof before) =>
+        rows.filter((l) => l.student_enrolment_id !== enrolments.one);
+      expect(others(now)).toEqual(others(before));
+      expect(now.find((l) => l.student_enrolment_id === enrolments.one)).toMatchObject({
+        obtained_marks: '41.00',
+        updated_by: firstAdmin.person,
+      });
+      const same = await savedFor(studentIds.one, [paperMark(paperId, 41)]);
+      expect(same.marks[0]!.marksSheet.version).toBe(2);
+    });
+
+    it('keeps a Submitted sheet Submitted and tells the admins, as EXM-12 does', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      succeeded(await submitIt(draft.sheet!.id, 1, annaToken), 200, 'submit');
+      const done = await savedFor(studentIds.one, [paperMark(paperId, 42)], annaToken);
+      expect(done.marks[0]!.marksSheet).toMatchObject({ version: 3, sheetStatus: 2 });
+      expect(await noticeKeys()).toContain(`marks-changed:${draft.sheet!.id}:v3`);
+      await drain();
+      expect((await inboxOf(owner.token)).map((n) => n.title)).toContain('Marks changed');
+    });
+
+    it('is all or none: a Locked sheet refuses the whole request', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      succeeded(await submitIt(draft.sheet!.id, 1, annaToken), 200, 'submit');
+      succeeded(await lockIt(draft.sheet!.id, 2), 200, 'lock');
+      const res = await studentMarks(studentIds.one, [
+        paperMark(paper2Id, 10),
+        paperMark(paperId, 5),
+      ]);
+      expect([res.status, res.body.code]).toEqual([409, 'SHEET_NOT_EDITABLE']);
+      const onSecond = (await api('get', sheetPath(paper2Id), owner.token)).body
+        .data as unknown as Sheet;
+      expect(onSecond.sheet).toBeNull();
+    });
+
+    it('lets a teacher mark only the papers they teach, refusing the request before writing', async () => {
+      await savedFor(studentIds.one, [paperMark(paperId, 5)], annaToken);
+      const mixed = await studentMarks(
+        studentIds.two,
+        [paperMark(paperId, 6), paperMark(paper2Id, 7)],
+        annaToken,
+      );
+      expect([mixed.status, mixed.body.code]).toEqual([403, 'NOT_ASSIGNED']);
+      expect((await shownAs(owner.token)).lines.map((l) => l.studentEnrolmentId)).toEqual([
+        enrolments.one,
+      ]);
+      expect((await studentMarks(studentIds.two, [paperMark(paper2Id, 7)], benToken)).status).toBe(
+        200,
+      );
+      expect((await studentMarks(studentIds.two, [paperMark(paperId, 7)], devToken)).status).toBe(
+        404,
+      );
+    });
+
+    it('refuses a student who is not on a paper’s roll, and marks above a paper’s own maximum', async () => {
+      const res = await studentMarks(missing, [paperMark(paperId, 5)]);
+      expect([res.status, res.body.code, fieldsOf(res)]).toEqual([
+        422,
+        'STUDENT_NOT_IN_SECTION',
+        { 'marks[0].examPaperId': 'STUDENT_NOT_IN_SECTION' },
+      ]);
+      const over = await studentMarks(studentIds.one, [
+        paperMark(paperId, 100),
+        paperMark(paper2Id, 51),
+      ]);
+      expect([over.status, over.body.code, fieldsOf(over)]).toEqual([
+        422,
+        'MARKS_ABOVE_MAX',
+        { 'marks[1].obtainedMarks': 'MARKS_ABOVE_MAX' },
+      ]);
+      expect((await shownAs(owner.token)).sheet).toBeNull();
+    });
+
+    it('refuses a paper of another exam, a removed paper and an exam out of reach, 404', async () => {
+      const otherExam = (
+        succeeded(
+          await api('post', '/v1/exams', owner.token, {
+            institutionId: first,
+            name: 'Unit Test 2',
+            examType: 1,
+            startDate: '2026-09-10',
+            endDate: '2026-09-14',
+          }),
+          201,
+          'exam',
+        ).body.data as { id: string }
+      ).id;
+      expect(
+        (await studentMarks(studentIds.one, [paperMark(paperId, 5)], owner.token, otherExam))
+          .status,
+      ).toBe(404);
+      expect((await studentMarks(studentIds.one, [paperMark(missing, 5)])).status).toBe(404);
+      succeeded(await api('delete', `/v1/exam-papers/${paper2Id}`, owner.token), 200, 'paper');
+      expect((await studentMarks(studentIds.one, [paperMark(paper2Id, 5)])).status).toBe(404);
+      expect(
+        (await studentMarks(studentIds.one, [paperMark(paperId, 5)], secondAdmin.token)).status,
+      ).toBe(404);
+      expect(
+        (await studentMarks(studentIds.one, [paperMark(paperId, 5)], owner.token, missing)).status,
+      ).toBe(404);
+      expect(
+        (await api('put', `/v1/exams/${examId}/students/nope/marks`, owner.token, { marks: [] }))
+          .status,
+      ).toBe(404);
+    });
+
+    it('refuses a malformed body, and a parent', async () => {
+      const refused = async (marks: unknown) => {
+        const res = await api(
+          'put',
+          `/v1/exams/${examId}/students/${studentIds.one}/marks`,
+          owner.token,
+          { marks },
+        );
+        return [res.status, res.body.code, fieldsOf(res)];
+      };
+      expect((await refused([]))[0]).toBe(400);
+      expect((await refused(undefined))[0]).toBe(400);
+      expect(await refused([paperMark(paperId, 1), paperMark(paperId, 2)])).toEqual([
+        400,
+        'VALIDATION_FAILED',
+        { 'marks[1].examPaperId': 'DUPLICATE' },
+      ]);
+      expect(await refused([{ examPaperId: paperId, isAbsent: true, obtainedMarks: 5 }])).toEqual([
+        400,
+        'VALIDATION_FAILED',
+        { 'marks[0].obtainedMarks': 'INVALID_VALUE' },
+      ]);
+      expect(
+        (await studentMarks(studentIds.one, [paperMark(paperId, 1)], parentToken)).status,
+      ).toBe(403);
     });
   });
 

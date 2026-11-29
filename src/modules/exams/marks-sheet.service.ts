@@ -22,7 +22,11 @@ import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.
 import { ExamPaperService } from './exam-paper.service.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { decimalOf } from './grade-band.rules.js';
-import type { CancelMarksSheetDto, SaveMarksSheetDto } from './marks-sheet.dto.js';
+import type {
+  CancelMarksSheetDto,
+  SaveMarksSheetDto,
+  SaveStudentMarksDto,
+} from './marks-sheet.dto.js';
 import {
   MarksSheetRepository,
   type MarksLineRow,
@@ -30,16 +34,24 @@ import {
   type NewMarksLine,
 } from './marks-sheet.repository.js';
 import { MarksSheetNotifier } from './marks-sheet.notifier.js';
-import { marksSheetResource, type MarksSheetResource } from './marks-sheet.resource.js';
+import {
+  marksSheetResource,
+  type MarksSheetResource,
+  type StudentMarksResource,
+} from './marks-sheet.resource.js';
 import {
   requireComplete,
   requireLineShape,
   requireOnRoll,
+  requireOnRolls,
+  requireStudentMarksShape,
   requireWithinMax,
+  requireWithinMaxima,
   sameLine,
   sameLines,
   SheetStatus,
   type SheetLine,
+  type StudentMark,
 } from './marks-sheet.rules.js';
 
 /** A marks sheet as a read answers it, and whether this save created it (201) or changed it (200). */
@@ -144,6 +156,88 @@ export class MarksSheetService {
       return { found: await this.shown(tx, paper, sheet, roster), created };
     });
     return { sheet: await this.resource(saved.found), created: saved.created };
+  }
+
+  /**
+   * EXM-18: one student's marks on the papers of an exam, each saved as that student's line on the paper's live sheet
+   * (the Draft is created when the paper has none, as a first save does), while the sheet is Draft or Submitted, all
+   * or none. Only the student's line is written, so nothing of another student changes. 404 for an exam out of reach
+   * or a paper that is not an active paper of it; 403 `NOT_ASSIGNED` for a teacher on any paper but their own; 422
+   * `STUDENT_NOT_IN_SECTION` for a paper whose roll that day does not hold the student and `MARKS_ABOVE_MAX`; 409
+   * `SHEET_NOT_EDITABLE` for a Locked sheet. A Submitted sheet that changes tells the admins, as EXM-12 does.
+   */
+  async saveStudent(
+    principal: Principal,
+    examId: string,
+    studentId: string,
+    body: SaveStudentMarksDto,
+  ): Promise<StudentMarksResource> {
+    const wanted: StudentMark[] = body.marks.map((mark) => ({
+      examPaperId: mark.examPaperId,
+      isAbsent: mark.isAbsent,
+      obtainedMarks: mark.obtainedMarks,
+      remarks: mark.remarks ?? null,
+    }));
+    requireStudentMarksShape(wanted);
+    const context = await this.paperService.contextOfExam(principal, examId);
+    const marks = await this.database.transaction(context.tenant, async (tx) => {
+      // The papers in one order, whoever asks, so that two requests never wait on each other.
+      const papers = new Map<string, ExamPaperRow>();
+      for (const id of wanted.map((mark) => mark.examPaperId).toSorted()) {
+        const paper = await this.activePaper(tx, id, true);
+        if (paper.exam_id !== examId) throw AppException.notFound();
+        await this.requireMarker(tx, principal, paper);
+        papers.set(id, paper);
+      }
+      const enrolments = new Map<string, string>();
+      for (const [id, paper] of papers) {
+        const roster = await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date);
+        const placed = roster.find((student) => student.studentId === studentId);
+        if (placed) enrolments.set(id, placed.studentEnrolmentId);
+      }
+      requireOnRolls(wanted, new Set(enrolments.keys()));
+      requireWithinMaxima(wanted, new Map([...papers].map(([id, paper]) => [id, paper.max_marks])));
+      const saved: StudentMarksResource['marks'] = [];
+      for (const mark of wanted) {
+        const paper = papers.get(mark.examPaperId)!;
+        const line: SheetLine = {
+          studentEnrolmentId: enrolments.get(mark.examPaperId)!,
+          isAbsent: mark.isAbsent,
+          obtainedMarks: mark.obtainedMarks,
+          remarks: mark.remarks,
+        };
+        const sheet = await this.saveOneLine(tx, principal, paper, line);
+        saved.push({
+          examPaperId: paper.id,
+          marksSheet: { id: sheet.id, version: sheet.version, sheetStatus: sheet.sheet_status },
+          isAbsent: line.isAbsent,
+          obtainedMarks: line.obtainedMarks,
+          remarks: line.remarks,
+        });
+      }
+      return saved;
+    });
+    return { examId, studentId, marks };
+  }
+
+  /** One line of a student on the paper's live sheet: the Draft is created for a paper with none, a Locked sheet never changes. */
+  private async saveOneLine(
+    tx: Tx,
+    principal: Principal,
+    paper: ExamPaperRow,
+    line: SheetLine,
+  ): Promise<MarksSheetRow> {
+    const current = await this.sheets.findLive(tx, paper.id, true);
+    if (!current) return this.create(tx, principal, paper, [line]);
+    if (current.sheet_status === SheetStatus.Locked) {
+      throw AppException.conflict(ErrorCode.SHEET_NOT_EDITABLE);
+    }
+    const stored = (await this.sheets.linesOf(tx, current.id)).map(lineOf);
+    const wanted = [
+      ...stored.filter((other) => other.studentEnrolmentId !== line.studentEnrolmentId),
+      line,
+    ];
+    return this.change(tx, principal, paper, current, wanted);
   }
 
   /**
