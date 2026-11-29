@@ -123,6 +123,13 @@ const en: Catalogue = {
   MARKS_ABOVE_MAX: 'These marks are above the most the paper is marked out of',
   MARKS_INCOMPLETE: 'Please enter marks for all students',
   PAPER_HAS_MARKS: 'Marks are already entered for this paper; cancel its marks sheet first',
+  // Results (API design 10.16)
+  ALREADY_PUBLISHED:
+    'This result is already published for the section; withdraw it to publish again',
+  SHEETS_NOT_LOCKED:
+    'Every marks sheet of the section must be locked before its result is published',
+  NO_GRADE_BANDS: 'Add the Institution’s grade bands before publishing a result',
+  NO_PAPERS: 'This section has no paper in the exam, so there is no result to publish',
   // Attendance (API design 10.10, 10.11)
   ATTENDANCE_ALREADY_SUBMITTED: 'Attendance for this section and date has already been submitted',
   SESSION_VOIDED: 'This attendance session was voided and can no longer be changed',

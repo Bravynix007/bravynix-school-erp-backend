@@ -3,10 +3,10 @@ import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
-import { DatabaseService } from '../../platform/database/index.js';
-import { SectionDirectory, TeachingStaff } from '../academic-setup/index.js';
+import { DatabaseService, type Tx } from '../../platform/database/index.js';
+import { TeachingStaff } from '../academic-setup/index.js';
 import { ExamPaperService } from './exam-paper.service.js';
-import { ExamRepository, type ExamRow } from './exam.repository.js';
+import type { ExamRow } from './exam.repository.js';
 import type { SectionResultQueryDto } from './result.dto.js';
 import {
   resultPreviewResource,
@@ -15,6 +15,7 @@ import {
   type SectionResultResource,
 } from './result.resource.js';
 import { blockersOf } from './result.rules.js';
+import { ResultPublicationRepository } from './result-publication.repository.js';
 import { SectionResults, type SectionResult } from './result-section.js';
 
 /**
@@ -26,9 +27,8 @@ import { SectionResults, type SectionResult } from './result-section.js';
 export class ResultService {
   constructor(
     private readonly database: DatabaseService,
-    private readonly exams: ExamRepository,
+    private readonly publications: ResultPublicationRepository,
     private readonly results: SectionResults,
-    private readonly sections: SectionDirectory,
     private readonly teaching: TeachingStaff,
     private readonly paperService: ExamPaperService,
   ) {}
@@ -56,33 +56,31 @@ export class ResultService {
     examId: string,
     query: SectionResultQueryDto,
   ): Promise<ResultPreviewResource> {
-    const { result } = await this.load(principal, examId, query.sectionId);
+    const { result, publication } = await this.load(principal, examId, query.sectionId, (tx) =>
+      this.publications.findLive(tx, examId, query.sectionId),
+    );
     return resultPreviewResource(
       examId,
       query.sectionId,
       result,
       blockersOf(result.papers, result.bandCount),
+      publication && { id: publication.id, publishedAt: publication.published_at },
     );
   }
 
-  private async load(
+  /**
+   * The exam and the section's results in one transaction, after what a teacher may read; `also` reads one more thing
+   * in it.
+   */
+  private async load<T = undefined>(
     principal: Principal,
     examId: string,
     sectionId: string,
-  ): Promise<{ exam: ExamRow; result: SectionResult }> {
+    also?: (tx: Tx) => Promise<T>,
+  ): Promise<{ exam: ExamRow; result: SectionResult; publication: T }> {
     const context = await this.paperService.contextOfExam(principal, examId);
     return this.database.transaction(context.tenant, async (tx) => {
-      const exam = await this.exams.find(tx, examId);
-      const place = await this.sections.placeOf(tx, sectionId);
-      if (
-        !exam ||
-        exam.status === 0 ||
-        exam.institution_id !== context.institutionId ||
-        !place ||
-        place.institutionId !== context.institutionId
-      ) {
-        throw AppException.notFound();
-      }
+      const exam = await this.results.examOf(tx, examId, sectionId, context.institutionId);
       if (principal.roleCode === RoleCode.TeacherStaff) {
         const own = await this.teaching.ownSectionIds(
           tx,
@@ -91,7 +89,11 @@ export class ResultService {
         );
         if (!own.has(sectionId)) throw AppException.forbidden(ErrorCode.NOT_ASSIGNED);
       }
-      return { exam, result: await this.results.of(tx, examId, sectionId, context.institutionId) };
+      return {
+        exam,
+        result: await this.results.of(tx, examId, sectionId, context.institutionId),
+        publication: (await also?.(tx)) as T,
+      };
     });
   }
 }

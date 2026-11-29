@@ -1,7 +1,7 @@
 import { sql, type Kysely } from 'kysely';
 import { classes, clearScope, scopeTo, seededYearId } from './academic-seed.js';
 import { seededStaffId, seededStudents } from './people-seed.js';
-import { institutions } from './two-worlds.js';
+import { institutions, personaByKey } from './two-worlds.js';
 
 const seedId = (n: number): string => `00000000-0000-7000-8000-${n.toString().padStart(12, '0')}`;
 
@@ -159,6 +159,17 @@ export function seededSheetId(institutionKey: string): string {
   return seedId(10301 + index);
 }
 
+/** The seeded publication of Term 1's result for the section of a seeded paper, so a test can find its row. */
+export function seededPublicationId(institutionKey: string): string {
+  const index = papers.findIndex((p) => p.institution === institutionKey);
+  if (index < 0) throw new Error(`No seeded paper in ${institutionKey}`);
+  return seedId(10401 + index);
+}
+
+/** The marks every seeded student earned in the Term 1 paper out of 100, and the grade of that scale they come to. */
+const TERM_MARKS = 70;
+const TERM_GRADE = 'B2';
+
 /**
  * Every two-worlds Institution grades on the same scale and holds the same exams, and two hold a paper with a Draft
  * marks sheet that marks the students seated in its section 70, so a test can show one Society's rows are hidden from
@@ -212,6 +223,76 @@ async function writeIn(tx: Kysely<unknown>): Promise<void> {
         on conflict (marks_sheet_id, student_enrolment_id) do nothing
       `.execute(tx);
     }
+    await writeTermResult(tx, paper, societyId, institution.id, teacher, sectionId);
   }
   await clearScope(tx);
+}
+
+/**
+ * Term 1's Mathematics paper of a seeded section, its Locked marks sheet (70 for each student seated there, verified by
+ * the Society's Owner) and the published result frozen from it.
+ */
+async function writeTermResult(
+  tx: Kysely<unknown>,
+  paper: (typeof papers)[number],
+  societyId: string,
+  institutionId: string,
+  teacher: string,
+  sectionId: string,
+): Promise<void> {
+  const index = papers.indexOf(paper);
+  const year = seededYearId(paper.institution);
+  const owner = personaByKey(`SO-${institutions.find((i) => i.id === institutionId)!.society}1`);
+  const pupils = seededStudents.filter((student) => student.sectionId === sectionId);
+  await sql`
+    insert into exam_papers (id, society_id, institution_id, academic_year_id, exam_id, section_id, subject_id,
+      exam_date, start_time, end_time, room_name, max_marks, passing_marks, subject_teacher_staff_member_id,
+      invigilator_staff_member_id)
+    select ${seedId(10211 + index)}, ${societyId}, ${institutionId}, ${year},
+      ${seededExamId(paper.institution, 'Term 1')}, ${sectionId},
+      (select id from subjects where society_id = ${societyId} and code = 'MATH'),
+      ${examsOfTheYear[1]!.startDate}, '09:00', '11:00', 'Room 1', 100, 35, ${teacher}::uuid, ${teacher}::uuid
+    on conflict (id) do nothing
+  `.execute(tx);
+  await sql`
+    insert into marks_sheets (id, society_id, institution_id, academic_year_id, exam_paper_id,
+      entered_by_staff_member_id, sheet_status, submitted_at, submitted_by, locked_at, locked_by)
+    values (${seedId(10311 + index)}, ${societyId}, ${institutionId}, ${year}, ${seedId(10211 + index)},
+      ${teacher}::uuid, 3, now(), ${owner.id}, now(), ${owner.id})
+    on conflict (id) do nothing
+  `.execute(tx);
+  await sql`
+    insert into result_publications (id, society_id, institution_id, academic_year_id, exam_id, section_id,
+      published_by, total_students, passed_students, class_average_percentage)
+    values (${seededPublicationId(paper.institution)}, ${societyId}, ${institutionId}, ${year},
+      ${seededExamId(paper.institution, 'Term 1')}, ${sectionId}, ${owner.id}, ${pupils.length},
+      ${pupils.length}, ${TERM_MARKS})
+    on conflict (id) do nothing
+  `.execute(tx);
+  const subjects = JSON.stringify([
+    {
+      subject: 'Mathematics',
+      max: 100,
+      pass: 35,
+      obtained: TERM_MARKS,
+      absent: false,
+      verified_by: owner.displayName,
+    },
+  ]);
+  for (const pupil of pupils) {
+    await sql`
+      insert into marks_sheet_lines (marks_sheet_id, student_enrolment_id, society_id, institution_id,
+        obtained_marks)
+      values (${seedId(10311 + index)}, ${seedId(4101 + pupil.index)}, ${societyId}, ${institutionId},
+        ${TERM_MARKS})
+      on conflict (marks_sheet_id, student_enrolment_id) do nothing
+    `.execute(tx);
+    await sql`
+      insert into published_results (result_publication_id, student_enrolment_id, society_id, institution_id,
+        total_obtained, total_max, percentage, grade_name, is_passed, subject_results)
+      values (${seededPublicationId(paper.institution)}, ${seedId(4101 + pupil.index)}, ${societyId},
+        ${institutionId}, ${TERM_MARKS}, 100, ${TERM_MARKS}, ${TERM_GRADE}, true, ${subjects}::jsonb)
+      on conflict (result_publication_id, student_enrolment_id) do nothing
+    `.execute(tx);
+  }
 }

@@ -17,6 +17,10 @@ import { MarksSheetController } from './marks-sheet.controller.js';
 import { MarksSheetNotifier } from './marks-sheet.notifier.js';
 import { MarksSheetRepository } from './marks-sheet.repository.js';
 import { MarksSheetService } from './marks-sheet.service.js';
+import { ResultPublicationController } from './result-publication.controller.js';
+import { ResultPublicationNotifier } from './result-publication.notifier.js';
+import { ResultPublicationRepository } from './result-publication.repository.js';
+import { ResultPublicationService } from './result-publication.service.js';
 import { ResultController } from './result.controller.js';
 import { ResultService } from './result.service.js';
 import { SectionResults } from './result-section.js';
@@ -30,6 +34,7 @@ import { SectionResults } from './result-section.js';
     ExamPaperController,
     MarksSheetController,
     ResultController,
+    ResultPublicationController,
   ],
   providers: [
     GradeBandRepository,
@@ -46,6 +51,9 @@ import { SectionResults } from './result-section.js';
     MarksSheetListService,
     SectionResults,
     ResultService,
+    ResultPublicationRepository,
+    ResultPublicationNotifier,
+    ResultPublicationService,
   ],
 })
 export class ExamsModule {}

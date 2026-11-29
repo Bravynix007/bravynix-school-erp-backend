@@ -1,9 +1,14 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { AppException } from '../../common/http/app-exception.js';
 import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
-import type { SectionDirectory, TeachingStaff } from '../academic-setup/index.js';
+import type { TeachingStaff } from '../academic-setup/index.js';
 import type { ExamPaperService } from './exam-paper.service.js';
-import type { ExamRepository, ExamRow } from './exam.repository.js';
+import type { ExamRow } from './exam.repository.js';
+import type {
+  ResultPublicationRepository,
+  ResultPublicationRow,
+} from './result-publication.repository.js';
 import type { SectionResult, SectionResults } from './result-section.js';
 import { ResultService } from './result.service.js';
 
@@ -11,13 +16,7 @@ const principal = (roleCode: number) =>
   ({ personId: 'person-1', roleCode, societyId: 'society-1' }) as Principal;
 const tenant = { institutionIds: ['inst-1'] } as TenantContext;
 const context: InstitutionContext = { institutionId: 'inst-1', societyId: 'society-1', tenant };
-const exam = {
-  id: 'exam-1',
-  name: 'Term 1',
-  exam_type: 2,
-  status: 1,
-  institution_id: 'inst-1',
-} as ExamRow;
+const exam = { id: 'exam-1', name: 'Term 1', exam_type: 2 } as ExamRow;
 const result: SectionResult = {
   papers: [
     {
@@ -28,17 +27,20 @@ const result: SectionResult = {
       maxMarks: 100,
       passingMarks: 35,
       sheetStatus: 1,
+      lockedBy: null,
     },
   ],
   students: [],
   bandCount: 0,
 };
 
-function build(
-  overrides: { exam?: ExamRow | undefined; institutionId?: string; own?: string[] } = {},
-) {
+function build(overrides: { own?: string[]; live?: ResultPublicationRow } = {}) {
   const tx = {} as Tx;
   const of = vi.fn<SectionResults['of']>().mockResolvedValue(result);
+  const examOf = vi.fn<SectionResults['examOf']>().mockResolvedValue(exam);
+  const findLive = vi
+    .fn<ResultPublicationRepository['findLive']>()
+    .mockResolvedValue(overrides.live);
   const ownSectionIds = vi
     .fn<TeachingStaff['ownSectionIds']>()
     .mockResolvedValue(new Set(overrides.own ?? ['section-1']));
@@ -46,29 +48,21 @@ function build(
     {
       transaction: (_tenant: TenantContext, work: (tx: Tx) => unknown) => work(tx),
     } as unknown as DatabaseService,
-    {
-      find: vi
-        .fn<ExamRepository['find']>()
-        .mockResolvedValue('exam' in overrides ? overrides.exam : exam),
-    } as unknown as ExamRepository,
-    { of } as unknown as SectionResults,
-    {
-      placeOf: vi.fn<SectionDirectory['placeOf']>().mockResolvedValue({
-        institutionId: overrides.institutionId ?? 'inst-1',
-      } as Awaited<ReturnType<SectionDirectory['placeOf']>>),
-    } as unknown as SectionDirectory,
+    { findLive } as unknown as ResultPublicationRepository,
+    { of, examOf } as unknown as SectionResults,
     { ownSectionIds } as unknown as TeachingStaff,
     {
       contextOfExam: vi.fn<ExamPaperService['contextOfExam']>().mockResolvedValue(context),
     } as unknown as ExamPaperService,
   );
-  return { service, of, ownSectionIds };
+  return { service, of, examOf, findLive, ownSectionIds };
 }
 
 describe('ResultService.read', () => {
   it('shows an admin the section’s results, asking for the Institution’s bands', async () => {
     const t = build();
     const shown = await t.service.read(principal(3), 'exam-1', { sectionId: 'section-1' });
+    expect(t.examOf).toHaveBeenCalledWith(expect.anything(), 'exam-1', 'section-1', 'inst-1');
     expect(t.of).toHaveBeenCalledWith(expect.anything(), 'exam-1', 'section-1', 'inst-1');
     expect(t.ownSectionIds).not.toHaveBeenCalled();
     expect(shown.exam).toEqual({ id: 'exam-1', name: 'Term 1', examType: 2 });
@@ -90,13 +84,9 @@ describe('ResultService.read', () => {
     expect(t.of).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ['a removed exam', { exam: { ...exam, status: 0 } }],
-    ['an exam that is not there', { exam: undefined }],
-    ['an exam of another Institution', { exam: { ...exam, institution_id: 'inst-2' } }],
-    ['a section of another Institution', { institutionId: 'inst-2' }],
-  ])('is 404 for %s', async (_name, overrides) => {
-    const t = build(overrides);
+  it('reads nothing of an exam or section that is not the caller’s', async () => {
+    const t = build();
+    t.examOf.mockRejectedValue(AppException.notFound());
     await expect(
       t.service.read(principal(3), 'exam-1', { sectionId: 'section-1' }),
     ).rejects.toMatchObject({ status: 404 });
@@ -108,14 +98,31 @@ describe('ResultService.preview', () => {
   it('counts the students and names what blocks publishing', async () => {
     const t = build();
     const shown = await t.service.preview(principal(3), 'exam-1', { sectionId: 'section-1' });
+    expect(t.findLive).toHaveBeenCalledWith(expect.anything(), 'exam-1', 'section-1');
     expect(shown).toMatchObject({
       examId: 'exam-1',
       sectionId: 'section-1',
       totalStudents: 0,
+      publication: null,
       blockers: [
         expect.objectContaining({ code: 'SHEETS_NOT_LOCKED' }),
         { code: 'NO_GRADE_BANDS' },
       ],
     });
+  });
+
+  it('shows the live publication of the section', async () => {
+    const t = build({
+      live: {
+        id: 'publication-1',
+        published_at: new Date('2026-09-01T05:00:00.000Z'),
+      } as ResultPublicationRow,
+    });
+    const shown = await t.service.preview(principal(3), 'exam-1', { sectionId: 'section-1' });
+    expect(shown.publication).toEqual({
+      id: 'publication-1',
+      publishedAt: '2026-09-01T05:00:00.000Z',
+    });
+    expect(shown.blockers[0]).toEqual({ code: 'ALREADY_PUBLISHED' });
   });
 });

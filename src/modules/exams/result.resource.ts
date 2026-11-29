@@ -44,7 +44,7 @@ export interface SectionResultResource {
 
 /** A paper that keeps a result from being published, and where its marks stand. */
 export interface BlockerResource {
-  code: Blocker['code'];
+  code: Blocker['code'] | 'ALREADY_PUBLISHED';
   papers?: {
     examPaperId: string;
     subject: { id: string; name: string };
@@ -59,6 +59,8 @@ export interface ResultPreviewResource {
   totalStudents: number;
   passedStudents: number;
   classAveragePercentage: number | null;
+  /** The section's live publication of the exam, when there is one (`ALREADY_PUBLISHED` is then the first blocker). */
+  publication: { id: string; publishedAt: string } | null;
   blockers: BlockerResource[];
 }
 
@@ -105,24 +107,33 @@ export function resultPreviewResource(
   sectionId: string,
   result: SectionResult,
   blockers: readonly Blocker<SectionPaper>[],
+  publication: { id: string; publishedAt: Date } | undefined,
 ): ResultPreviewResource {
+  // Only a student with a mark has a result to publish.
+  const counted = result.students.filter((student) => student.percentage !== null);
   return {
     examId,
     sectionId,
-    totalStudents: result.students.length,
-    passedStudents: result.students.filter((student) => student.isPassed === true).length,
-    classAveragePercentage: classAverageOf(result.students.map((student) => student.percentage)),
-    blockers: blockers.map((blocker) =>
-      blocker.code === 'SHEETS_NOT_LOCKED'
-        ? {
-            code: blocker.code,
-            papers: blocker.papers.map((paper) => ({
-              examPaperId: paper.id,
-              subject: { id: paper.subjectId, name: paper.subjectName },
-              sheetStatus: paper.sheetStatus,
-            })),
-          }
-        : { code: blocker.code },
-    ),
+    totalStudents: counted.length,
+    passedStudents: counted.filter((student) => student.isPassed).length,
+    classAveragePercentage: classAverageOf(counted.map((student) => student.percentage)),
+    publication: publication
+      ? { id: publication.id, publishedAt: publication.publishedAt.toISOString() }
+      : null,
+    blockers: [
+      ...(publication ? [{ code: 'ALREADY_PUBLISHED' } as const] : []),
+      ...blockers.map((blocker) =>
+        blocker.code === 'SHEETS_NOT_LOCKED'
+          ? {
+              code: blocker.code,
+              papers: blocker.papers.map((paper) => ({
+                examPaperId: paper.id,
+                subject: { id: paper.subjectId, name: paper.subjectName },
+                sheetStatus: paper.sheetStatus,
+              })),
+            }
+          : { code: blocker.code },
+      ),
+    ],
   };
 }

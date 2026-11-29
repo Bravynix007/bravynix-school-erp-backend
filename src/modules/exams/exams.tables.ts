@@ -11,6 +11,8 @@ declare module '../../platform/database/schema.js' {
     exam_papers: ExamPapersTable;
     marks_sheets: MarksSheetsTable;
     marks_sheet_lines: MarksSheetLinesTable;
+    result_publications: ResultPublicationsTable;
+    published_results: PublishedResultsTable;
   }
 }
 
@@ -139,4 +141,47 @@ export interface MarksSheetLinesTable {
   created_by: string | null;
   updated_at: ColumnType<Date, never, Date>;
   updated_by: string | null;
+}
+
+/**
+ * The publishing of one exam's result for one section: 1 Published, 0 Withdrawn (DDD 9.7). A withdrawn row stays as
+ * history and a re-publish adds a new one; a section has at most one live publication of an exam. Never deleted.
+ */
+export interface ResultPublicationsTable {
+  id: Generated<string>;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  created_by: string | null;
+  society_id: string;
+  institution_id: string;
+  academic_year_id: string;
+  exam_id: string;
+  section_id: string;
+  publication_status: Generated<number>;
+  published_at: ColumnType<Date, Date | undefined, never>;
+  published_by: string;
+  withdrawn_at: Date | null;
+  withdrawn_by: string | null;
+  withdraw_reason: string | null;
+  total_students: number;
+  passed_students: number;
+  class_average_percentage: ColumnType<string | null, number | null, never>;
+}
+
+/**
+ * One student's result frozen when the publication was made: what a report card shows, so that a later change to the
+ * grade bands or the marks never alters it. `subject_results` holds one element per paper (see
+ * `result-publication.rules.ts`). Written once, never changed or deleted.
+ */
+export interface PublishedResultsTable {
+  result_publication_id: string;
+  student_enrolment_id: string;
+  society_id: string;
+  institution_id: string;
+  total_obtained: ColumnType<string, number, never>;
+  total_max: number;
+  percentage: ColumnType<string, number, never>;
+  grade_name: string | null;
+  is_passed: boolean;
+  subject_results: ColumnType<unknown, string, never>;
+  created_at: ColumnType<Date, Date | undefined, never>;
 }
