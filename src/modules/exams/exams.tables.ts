@@ -9,6 +9,8 @@ declare module '../../platform/database/schema.js' {
     grade_bands: GradeBandsTable;
     exams: ExamsTable;
     exam_papers: ExamPapersTable;
+    marks_sheets: MarksSheetsTable;
+    marks_sheet_lines: MarksSheetLinesTable;
   }
 }
 
@@ -92,4 +94,49 @@ export interface ExamPapersTable {
   passing_marks: Generated<number>;
   subject_teacher_staff_member_id: string | null;
   invigilator_staff_member_id: string | null;
+}
+
+/**
+ * The marks of one paper and its life: 0 Cancelled, 1 Draft, 2 Submitted, 3 Locked (DDD 9.7). A paper has at most one
+ * live sheet. The stamps of a step are set exactly when the sheet has passed it; `locked_by` is "Verified By". Never
+ * deleted.
+ */
+export interface MarksSheetsTable {
+  id: Generated<string>;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  created_by: string | null;
+  updated_at: ColumnType<Date, never, Date>;
+  updated_by: string | null;
+  version: Generated<number>;
+  society_id: string;
+  institution_id: string;
+  academic_year_id: string;
+  exam_paper_id: string;
+  entered_by_staff_member_id: string | null;
+  sheet_status: Generated<number>;
+  submitted_at: Date | null;
+  submitted_by: string | null;
+  locked_at: Date | null;
+  locked_by: string | null;
+  cancelled_at: Date | null;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
+}
+
+/**
+ * One student's mark on a sheet: marks from 0 to 9,999.99 (numeric, an exact decimal string when read), or Absent with
+ * none. The lines of a Draft or Submitted sheet are replaced as a set.
+ */
+export interface MarksSheetLinesTable {
+  marks_sheet_id: string;
+  student_enrolment_id: string;
+  society_id: string;
+  institution_id: string;
+  obtained_marks: ColumnType<string | null, number | null, number | null>;
+  is_absent: boolean;
+  remarks: string | null;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  created_by: string | null;
+  updated_at: ColumnType<Date, never, Date>;
+  updated_by: string | null;
 }

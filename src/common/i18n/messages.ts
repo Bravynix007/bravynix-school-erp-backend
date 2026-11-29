@@ -118,6 +118,9 @@ const en: Catalogue = {
   EXAM_IN_USE: 'This exam still has papers; remove them first',
   PAPER_OUTSIDE_EXAM:
     'A paper of this exam is dated outside the new dates; move or remove it first',
+  // Marks sheets (API design 10.14, 10.15)
+  SHEET_NOT_EDITABLE: 'This marks sheet is locked or cancelled and can no longer be changed',
+  MARKS_ABOVE_MAX: 'These marks are above the most the paper is marked out of',
   // Attendance (API design 10.10, 10.11)
   ATTENDANCE_ALREADY_SUBMITTED: 'Attendance for this section and date has already been submitted',
   SESSION_VOIDED: 'This attendance session was voided and can no longer be changed',

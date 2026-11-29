@@ -12,11 +12,14 @@ import { ExamService } from './exam.service.js';
 import { GradeBandController } from './grade-band.controller.js';
 import { GradeBandRepository } from './grade-band.repository.js';
 import { GradeBandService } from './grade-band.service.js';
+import { MarksSheetController } from './marks-sheet.controller.js';
+import { MarksSheetRepository } from './marks-sheet.repository.js';
+import { MarksSheetService } from './marks-sheet.service.js';
 
 /** Exams and results (PRD 7.11): the grade bands of each Institution, its exams and their papers. */
 @Module({
   imports: [AcademicSetupModule, NotificationsModule],
-  controllers: [GradeBandController, ExamController, ExamPaperController],
+  controllers: [GradeBandController, ExamController, ExamPaperController, MarksSheetController],
   providers: [
     GradeBandRepository,
     GradeBandService,
@@ -26,6 +29,8 @@ import { GradeBandService } from './grade-band.service.js';
     ExamPaperService,
     DatesheetNotifier,
     DatesheetService,
+    MarksSheetRepository,
+    MarksSheetService,
   ],
 })
 export class ExamsModule {}

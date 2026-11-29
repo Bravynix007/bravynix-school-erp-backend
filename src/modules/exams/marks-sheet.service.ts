@@ -1,0 +1,301 @@
+import { Injectable } from '@nestjs/common';
+import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { RoleCode } from '../../common/auth/roles.js';
+import { AppException } from '../../common/http/app-exception.js';
+import { authorIdsOf } from '../../common/http/author-stamps.js';
+import { ErrorCode } from '../../common/http/error-codes.js';
+import { requireVersion } from '../../common/http/require-version.js';
+import { AuditService, type AuditValues } from '../../platform/audit/index.js';
+import {
+  DatabaseService,
+  insertStamp,
+  updateStamp,
+  type Tx,
+} from '../../platform/database/index.js';
+import { PersonDirectory } from '../../platform/identity/index.js';
+import { StaffDirectory } from '../academic-setup/index.js';
+import { ExamPeople, type ExamStudent } from './exam-people.js';
+import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.js';
+import { ExamPaperService } from './exam-paper.service.js';
+import { decimalOf } from './grade-band.rules.js';
+import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
+import {
+  MarksSheetRepository,
+  type MarksLineRow,
+  type MarksSheetRow,
+  type NewMarksLine,
+} from './marks-sheet.repository.js';
+import { marksSheetResource, type MarksSheetResource } from './marks-sheet.resource.js';
+import {
+  requireLineShape,
+  requireOnRoll,
+  requireWithinMax,
+  sameLine,
+  sameLines,
+  SheetStatus,
+  type SheetLine,
+} from './marks-sheet.rules.js';
+
+/** A marks sheet as a read answers it, and whether this save created it (201) or changed it (200). */
+export interface SavedSheet {
+  sheet: MarksSheetResource;
+  created: boolean;
+}
+
+/** A stored line as the rules see it. */
+function lineOf(row: MarksLineRow): SheetLine {
+  return {
+    studentEnrolmentId: row.student_enrolment_id,
+    isAbsent: row.is_absent,
+    obtainedMarks: decimalOf(row.obtained_marks),
+    remarks: row.remarks,
+  };
+}
+
+/** What the audit log keeps of a sheet's lines, one entry per student. */
+function auditLines(lines: readonly SheetLine[]): AuditValues[] {
+  return lines.map((line) => ({
+    student_enrolment_id: line.studentEnrolmentId,
+    is_absent: line.isAbsent,
+    obtained_marks: line.obtainedMarks,
+    remarks: line.remarks,
+  }));
+}
+
+/**
+ * EXM-11 and EXM-12 (API design 10.14): the marks sheet of a paper and its roll. A Society Owner and an Institution
+ * Admin of the Institution, and the paper's subject teacher at their home Institution, read and save it while it is
+ * Draft or Submitted; a Locked or Cancelled sheet never changes (D4).
+ */
+@Injectable()
+export class MarksSheetService {
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly papers: ExamPaperRepository,
+    private readonly sheets: MarksSheetRepository,
+    private readonly paperService: ExamPaperService,
+    private readonly examPeople: ExamPeople,
+    private readonly staff: StaffDirectory,
+    private readonly people: PersonDirectory,
+    private readonly audit: AuditService,
+  ) {}
+
+  /**
+   * EXM-11: the paper's live sheet with its roll, the students placed in the section on the paper's day. Before the
+   * first save the sheet is `null` and every student is still to be marked; a Cancelled sheet is not the live one.
+   */
+  async read(principal: Principal, paperId: string): Promise<MarksSheetResource> {
+    const context = await this.paperService.contextOfPaper(principal, paperId);
+    const found = await this.database.transaction(context.tenant, async (tx) => {
+      const paper = await this.activePaper(tx, paperId);
+      await this.requireMarker(tx, principal, paper);
+      const sheet = await this.sheets.findLive(tx, paperId);
+      return this.shown(tx, paper, sheet);
+    });
+    return this.resource(found);
+  }
+
+  /**
+   * EXM-12: makes the sheet's lines exactly the ones sent, creating the Draft on the first save (no `version`) and
+   * replacing the lines while the sheet is Draft or Submitted. 400 for a student named twice or marks that disagree with
+   * Absent; 403 `NOT_ASSIGNED` for a teacher who is not the paper's; 409 `VERSION_CONFLICT` (also a first save when a
+   * sheet exists), `SHEET_NOT_EDITABLE` (Locked, or Cancelled since the client read it); 422 `STUDENT_NOT_IN_SECTION` and
+   * `MARKS_ABOVE_MAX`. A save that changes nothing writes nothing.
+   */
+  async save(principal: Principal, paperId: string, body: SaveMarksSheetDto): Promise<SavedSheet> {
+    const wanted: SheetLine[] = body.lines.map((line) => ({
+      studentEnrolmentId: line.studentEnrolmentId,
+      isAbsent: line.isAbsent,
+      obtainedMarks: line.obtainedMarks,
+      remarks: line.remarks ?? null,
+    }));
+    requireLineShape(wanted);
+    const context = await this.paperService.contextOfPaper(principal, paperId);
+    const saved = await this.database.transaction(context.tenant, async (tx) => {
+      // Held, so that two saves, a change of the paper and the paper's removal take turns.
+      const paper = await this.activePaper(tx, paperId, true);
+      await this.requireMarker(tx, principal, paper);
+      const current = await this.sheets.findLive(tx, paperId, true);
+      this.requireSavable(current, body.version);
+      const roster = await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date);
+      requireOnRoll(wanted, new Set(roster.map((student) => student.studentEnrolmentId)));
+      requireWithinMax(wanted, paper.max_marks);
+      const { sheet, created } = current
+        ? { sheet: await this.change(tx, principal, current, wanted), created: false }
+        : { sheet: await this.create(tx, principal, paper, wanted), created: true };
+      return { found: await this.shown(tx, paper, sheet, roster), created };
+    });
+    return { sheet: await this.resource(saved.found), created: saved.created };
+  }
+
+  /** Whether a save may go ahead: the version it names is the sheet's, and a Locked sheet is final. */
+  private requireSavable(current: MarksSheetRow | undefined, version: number | undefined): void {
+    if (!current) {
+      if (version !== undefined) throw AppException.conflict(ErrorCode.SHEET_NOT_EDITABLE);
+      return;
+    }
+    if (version === undefined) throw AppException.versionConflict(current.version);
+    requireVersion(current, version);
+    if (current.sheet_status === SheetStatus.Locked) {
+      throw AppException.conflict(ErrorCode.SHEET_NOT_EDITABLE);
+    }
+  }
+
+  /** The first save: the Draft with its lines. */
+  private async create(
+    tx: Tx,
+    principal: Principal,
+    paper: ExamPaperRow,
+    wanted: readonly SheetLine[],
+  ): Promise<MarksSheetRow> {
+    const entered = await this.staff.ownRecord(tx, principal.personId);
+    const sheet = await this.sheets.insert(tx, {
+      society_id: paper.society_id,
+      institution_id: paper.institution_id,
+      academic_year_id: paper.academic_year_id,
+      exam_paper_id: paper.id,
+      entered_by_staff_member_id:
+        entered?.homeInstitutionId === paper.institution_id ? entered.staffMemberId : null,
+      ...insertStamp(principal.personId),
+    });
+    await this.sheets.saveLines(
+      tx,
+      wanted.map((line) => this.newLine(sheet, line, principal.personId)),
+      principal.personId,
+    );
+    await this.record(tx, 'marks_sheet.created', sheet, { after: this.auditView(sheet, wanted) });
+    return sheet;
+  }
+
+  /** A later save: only the lines that differ are written, so that the stamps of the others stay true. */
+  private async change(
+    tx: Tx,
+    principal: Principal,
+    current: MarksSheetRow,
+    wanted: readonly SheetLine[],
+  ): Promise<MarksSheetRow> {
+    const stored = (await this.sheets.linesOf(tx, current.id)).map(lineOf);
+    if (sameLines(stored, wanted)) return current;
+    const storedOf = new Map(stored.map((line) => [line.studentEnrolmentId, line]));
+    const named = new Set(wanted.map((line) => line.studentEnrolmentId));
+    const changed = wanted.filter((line) => {
+      const was = storedOf.get(line.studentEnrolmentId);
+      return was === undefined || !sameLine(was, line);
+    });
+    await this.sheets.removeLines(
+      tx,
+      current.id,
+      stored.map((line) => line.studentEnrolmentId).filter((id) => !named.has(id)),
+    );
+    await this.sheets.saveLines(
+      tx,
+      changed.map((line) => this.newLine(current, line, principal.personId)),
+      principal.personId,
+    );
+    const sheet = await this.sheets.update(tx, current.id, updateStamp(principal.personId));
+    await this.record(tx, 'marks_sheet.updated', sheet, {
+      before: this.auditView(current, stored),
+      after: this.auditView(sheet, wanted),
+    });
+    return sheet;
+  }
+
+  private newLine(sheet: MarksSheetRow, line: SheetLine, by: string): NewMarksLine {
+    return {
+      marks_sheet_id: sheet.id,
+      student_enrolment_id: line.studentEnrolmentId,
+      society_id: sheet.society_id,
+      institution_id: sheet.institution_id,
+      obtained_marks: line.obtainedMarks,
+      is_absent: line.isAbsent,
+      remarks: line.remarks,
+      ...insertStamp(by),
+    };
+  }
+
+  /** What a read and a save answer with: the sheet, its lines and the roll. */
+  private async shown(
+    tx: Tx,
+    paper: ExamPaperRow,
+    sheet: MarksSheetRow | undefined,
+    roll?: ExamStudent[],
+  ): Promise<ShownSheet> {
+    const lines = sheet ? await this.sheets.linesOf(tx, sheet.id) : [];
+    const roster = roll ?? (await this.examPeople.placedOn(tx, paper.section_id, paper.exam_date));
+    const staffIds = sheet?.entered_by_staff_member_id ? [sheet.entered_by_staff_member_id] : [];
+    return { paper, sheet, lines, roster, staff: await this.staff.names(tx, staffIds) };
+  }
+
+  private async resource(found: ShownSheet): Promise<MarksSheetResource> {
+    const stamped = [...found.lines, ...(found.sheet ? [found.sheet] : [])];
+    const people = await this.people.describe([
+      ...authorIdsOf(stamped),
+      found.sheet?.submitted_by ?? null,
+      found.sheet?.locked_by ?? null,
+    ]);
+    return marksSheetResource(
+      found.paper,
+      found.sheet,
+      found.lines,
+      found.roster,
+      found.staff,
+      people,
+    );
+  }
+
+  /** The paper, active (404 otherwise), `forUpdate` when it is to be held. */
+  private async activePaper(tx: Tx, paperId: string, lock = false): Promise<ExamPaperRow> {
+    const paper = await this.papers.find(tx, paperId, lock);
+    if (!paper || paper.status === 0) throw AppException.notFound();
+    return paper;
+  }
+
+  /**
+   * A teacher or staff member marks only the paper they teach, and only at their home Institution (403 `NOT_ASSIGNED`;
+   * an extra Institution is view-only, PRD 4); an Owner or an Admin marks any paper they reach.
+   */
+  private async requireMarker(tx: Tx, principal: Principal, paper: ExamPaperRow): Promise<void> {
+    if (principal.roleCode !== RoleCode.TeacherStaff) return;
+    const own = await this.staff.ownRecord(tx, principal.personId);
+    if (
+      !own ||
+      own.homeInstitutionId !== paper.institution_id ||
+      own.staffMemberId !== paper.subject_teacher_staff_member_id
+    ) {
+      throw AppException.forbidden(ErrorCode.NOT_ASSIGNED);
+    }
+  }
+
+  private auditView(sheet: MarksSheetRow, lines: readonly SheetLine[]): AuditValues {
+    return {
+      exam_paper_id: sheet.exam_paper_id,
+      sheet_status: sheet.sheet_status,
+      lines: auditLines(lines),
+    };
+  }
+
+  private record(
+    tx: Tx,
+    action: string,
+    sheet: MarksSheetRow,
+    values: { before?: AuditValues; after?: AuditValues },
+  ): Promise<string> {
+    return this.audit.record(tx, {
+      action,
+      institutionId: sheet.institution_id,
+      societyId: sheet.society_id,
+      entityType: 'marks_sheet',
+      entityId: sheet.id,
+      ...values,
+    });
+  }
+}
+
+/** What a transaction read of a sheet, to turn into the answer once the names are known. */
+interface ShownSheet {
+  paper: ExamPaperRow;
+  sheet: MarksSheetRow | undefined;
+  lines: MarksLineRow[];
+  roster: ExamStudent[];
+  staff: Map<string, string>;
+}

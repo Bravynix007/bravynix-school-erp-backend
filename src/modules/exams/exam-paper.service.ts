@@ -432,8 +432,11 @@ export class ExamPaperService {
     return this.scope.requireInstitution(principal, found.institution_id);
   }
 
-  /** The Institution of a paper named by its ID alone, which the caller must reach (404 otherwise, and when removed). */
-  private async contextOfPaper(principal: Principal, id: string): Promise<InstitutionContext> {
+  /**
+   * The Institution of a paper named by its ID alone, which the caller must reach (404 otherwise, and when removed);
+   * the marks sheet of the paper asks it too.
+   */
+  async contextOfPaper(principal: Principal, id: string): Promise<InstitutionContext> {
     const { tenant } = await this.scope.forPrincipal(principal);
     const found = await this.database.transaction(tenant, (tx) => this.papers.find(tx, id));
     if (!found || found.status === 0) throw AppException.notFound();

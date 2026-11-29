@@ -1,5 +1,5 @@
 import { academicYears } from './academic-seed.js';
-import { examsOfTheYear, gradeScale, papers } from './exams-seed.js';
+import { examsOfTheYear, gradeScale, papers, seededPaperId, seededSheetId } from './exams-seed.js';
 
 describe('the exams seed', () => {
   it('holds every exam inside the seeded year, the end not before the start', () => {
@@ -27,5 +27,12 @@ describe('the exams seed', () => {
   it('sets each seeded paper on the first day of Unit Test 1, in one Institution once', () => {
     expect(examsOfTheYear[0]!.name).toBe('Unit Test 1');
     expect(new Set(papers.map((p) => p.institution)).size).toBe(papers.length);
+  });
+
+  it('gives each seeded paper its own sheet, and refuses an Institution with no paper', () => {
+    const sheets = papers.map((p) => seededSheetId(p.institution));
+    expect(new Set(sheets).size).toBe(papers.length);
+    expect(sheets).not.toContain(seededPaperId(papers[0]!.institution));
+    expect(() => seededSheetId('Z9')).toThrow('No seeded paper in Z9');
   });
 });

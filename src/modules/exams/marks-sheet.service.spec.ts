@@ -1,0 +1,410 @@
+import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { AppException } from '../../common/http/app-exception.js';
+import type { AuditService } from '../../platform/audit/index.js';
+import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
+import type { PersonDirectory } from '../../platform/identity/index.js';
+import type { InstitutionContext } from '../../platform/tenancy/index.js';
+import type { StaffDirectory } from '../academic-setup/index.js';
+import type { ExamPaperRepository, ExamPaperRow } from './exam-paper.repository.js';
+import type { ExamPaperService } from './exam-paper.service.js';
+import type { ExamPeople, ExamStudent } from './exam-people.js';
+import type { SaveMarksSheetDto } from './marks-sheet.dto.js';
+import type {
+  MarksLineRow,
+  MarksSheetRepository,
+  MarksSheetRow,
+} from './marks-sheet.repository.js';
+import { MarksSheetService } from './marks-sheet.service.js';
+
+const principal = (roleCode: number) =>
+  ({ personId: 'person-1', roleCode, societyId: 'society-1' }) as Principal;
+const admin = principal(3);
+const teacher = principal(4);
+
+const tenant = {
+  personId: 'person-1',
+  roleCode: 3,
+  societyId: 'society-1',
+  institutionIds: ['inst-1'],
+} as TenantContext;
+const context: InstitutionContext = { institutionId: 'inst-1', societyId: 'society-1', tenant };
+
+const at = new Date('2026-08-10T06:00:00.000Z');
+const paper = (overrides: Partial<ExamPaperRow> = {}) =>
+  ({
+    id: 'paper-1',
+    status: 1,
+    society_id: 'society-1',
+    institution_id: 'inst-1',
+    academic_year_id: 'year-1',
+    exam_id: 'exam-1',
+    section_id: 'section-1',
+    exam_date: '2026-08-10',
+    max_marks: 100,
+    passing_marks: 35,
+    subject_teacher_staff_member_id: 'staff-1',
+    ...overrides,
+  }) as ExamPaperRow;
+const sheet = (overrides: Partial<MarksSheetRow> = {}) =>
+  ({
+    id: 'sheet-1',
+    version: 2,
+    society_id: 'society-1',
+    institution_id: 'inst-1',
+    exam_paper_id: 'paper-1',
+    entered_by_staff_member_id: 'staff-1',
+    sheet_status: 1,
+    submitted_at: null,
+    submitted_by: null,
+    locked_at: null,
+    locked_by: null,
+    created_at: at,
+    created_by: 'person-1',
+    updated_at: at,
+    updated_by: 'person-1',
+    ...overrides,
+  }) as MarksSheetRow;
+const stored = (student: string, marks: string | null, overrides: Partial<MarksLineRow> = {}) =>
+  ({
+    marks_sheet_id: 'sheet-1',
+    student_enrolment_id: student,
+    is_absent: marks === null,
+    obtained_marks: marks,
+    remarks: null,
+    created_at: at,
+    created_by: 'person-1',
+    updated_at: at,
+    updated_by: 'person-1',
+    ...overrides,
+  }) as MarksLineRow;
+const student = (id: string): ExamStudent => ({
+  studentEnrolmentId: id,
+  studentId: `s-${id}`,
+  rollNumber: '1',
+  firstName: 'Meera',
+  lastName: null,
+});
+
+const refusal = async (work: Promise<unknown>) => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof AppException) {
+      return {
+        status: error.status as number,
+        code: error.code,
+        fields: (error.options.errors ?? []).map((e) => e.field),
+      };
+    }
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+function build(
+  options: {
+    paper?: ExamPaperRow | null;
+    live?: MarksSheetRow | null;
+    lines?: MarksLineRow[];
+    roster?: string[];
+    own?: { staffMemberId: string; homeInstitutionId: string } | null;
+  } = {},
+) {
+  const tx = {} as Tx;
+  const transaction = vi.fn<DatabaseService['transaction']>((_tenant, work) => work(tx));
+  const found = options.paper === undefined ? paper() : options.paper;
+  const live = options.live === undefined ? null : options.live;
+  const findPaper = vi.fn<ExamPaperRepository['find']>().mockResolvedValue(found ?? undefined);
+  const findLive = vi.fn<MarksSheetRepository['findLive']>().mockResolvedValue(live ?? undefined);
+  const linesOf = vi.fn<MarksSheetRepository['linesOf']>().mockResolvedValue(options.lines ?? []);
+  const insert = vi
+    .fn<MarksSheetRepository['insert']>()
+    .mockImplementation((_tx, values) =>
+      Promise.resolve(
+        sheet({ ...(values as Partial<MarksSheetRow>), id: 'sheet-new', version: 1 }),
+      ),
+    );
+  const update = vi
+    .fn<MarksSheetRepository['update']>()
+    .mockImplementation(() => Promise.resolve(sheet({ version: 3 })));
+  const removeLines = vi.fn<MarksSheetRepository['removeLines']>().mockResolvedValue();
+  const saveLines = vi.fn<MarksSheetRepository['saveLines']>().mockResolvedValue();
+  const contextOfPaper = vi.fn<ExamPaperService['contextOfPaper']>().mockResolvedValue(context);
+  const placedOn = vi
+    .fn<ExamPeople['placedOn']>()
+    .mockResolvedValue((options.roster ?? ['e1', 'e2', 'e3']).map(student));
+  const ownRecord = vi
+    .fn<StaffDirectory['ownRecord']>()
+    .mockResolvedValue(
+      options.own === undefined
+        ? { staffMemberId: 'staff-1', homeInstitutionId: 'inst-1' }
+        : (options.own ?? undefined),
+    );
+  const staffNames = vi
+    .fn<StaffDirectory['names']>()
+    .mockResolvedValue(new Map([['staff-1', 'Asha Rao']]));
+  const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
+  const service = new MarksSheetService(
+    { transaction } as unknown as DatabaseService,
+    { find: findPaper } as unknown as ExamPaperRepository,
+    {
+      findLive,
+      linesOf,
+      insert,
+      update,
+      removeLines,
+      saveLines,
+    } as unknown as MarksSheetRepository,
+    { contextOfPaper } as unknown as ExamPaperService,
+    { placedOn } as unknown as ExamPeople,
+    { ownRecord, names: staffNames } as unknown as StaffDirectory,
+    {
+      describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
+    } as unknown as PersonDirectory,
+    { record } as unknown as AuditService,
+  );
+  return {
+    service,
+    findPaper,
+    findLive,
+    insert,
+    update,
+    removeLines,
+    saveLines,
+    contextOfPaper,
+    placedOn,
+    record,
+  };
+}
+
+const mark = (id: string, obtainedMarks: number | null, remarks?: string) => ({
+  studentEnrolmentId: id,
+  isAbsent: obtainedMarks === null,
+  obtainedMarks,
+  ...(remarks === undefined ? {} : { remarks }),
+});
+const save = (lines: ReturnType<typeof mark>[], version?: number) =>
+  ({ ...(version === undefined ? {} : { version }), lines }) as SaveMarksSheetDto;
+
+describe('MarksSheetService.read', () => {
+  it('shows the roll and no sheet for a paper nobody has marked yet', async () => {
+    const t = build();
+    const shown = await t.service.read(admin, 'paper-1');
+    expect(t.contextOfPaper).toHaveBeenCalledWith(admin, 'paper-1');
+    expect(t.placedOn).toHaveBeenCalledWith(expect.anything(), 'section-1', '2026-08-10');
+    expect(shown.sheet).toBeNull();
+    expect(shown.roster).toHaveLength(3);
+    expect(shown.lines).toEqual([]);
+  });
+
+  it('shows the live sheet with its lines', async () => {
+    const t = build({ live: sheet(), lines: [stored('e1', '40.00')] });
+    const shown = await t.service.read(admin, 'paper-1');
+    expect(shown.sheet).toMatchObject({ id: 'sheet-1', version: 2, sheetStatus: 1 });
+    expect(shown.lines).toMatchObject([{ studentEnrolmentId: 'e1', obtainedMarks: 40 }]);
+  });
+
+  it('lets the paper’s own teacher read it, and refuses any other teacher or one away from home', async () => {
+    await expect(build().service.read(teacher, 'paper-1')).resolves.toBeDefined();
+    expect(
+      await refusal(
+        build({ own: { staffMemberId: 'staff-2', homeInstitutionId: 'inst-1' } }).service.read(
+          teacher,
+          'paper-1',
+        ),
+      ),
+    ).toMatchObject({ status: 403, code: 'NOT_ASSIGNED' });
+    expect(
+      await refusal(
+        build({ own: { staffMemberId: 'staff-1', homeInstitutionId: 'inst-2' } }).service.read(
+          teacher,
+          'paper-1',
+        ),
+      ),
+    ).toMatchObject({ status: 403, code: 'NOT_ASSIGNED' });
+    expect(await refusal(build({ own: null }).service.read(teacher, 'paper-1'))).toMatchObject({
+      status: 403,
+      code: 'NOT_ASSIGNED',
+    });
+  });
+
+  it('refuses a teacher of a paper with no teacher, and a removed or missing paper is 404', async () => {
+    expect(
+      await refusal(
+        build({ paper: paper({ subject_teacher_staff_member_id: null }) }).service.read(
+          teacher,
+          'paper-1',
+        ),
+      ),
+    ).toMatchObject({ status: 403 });
+    expect(
+      await refusal(build({ paper: paper({ status: 0 }) }).service.read(admin, 'paper-1')),
+    ).toMatchObject({ status: 404 });
+    expect(await refusal(build({ paper: null }).service.read(admin, 'paper-1'))).toMatchObject({
+      status: 404,
+    });
+  });
+});
+
+describe('MarksSheetService.save, the first save', () => {
+  it('creates the Draft with its lines, entered by the caller’s staff record, and audits it', async () => {
+    const t = build();
+    const saved = await t.service.save(
+      teacher,
+      'paper-1',
+      save([mark('e1', 40), mark('e2', null), mark('e3', 100, 'full')]),
+    );
+    expect(saved.created).toBe(true);
+    expect(t.findPaper).toHaveBeenCalledWith(expect.anything(), 'paper-1', true);
+    expect(t.findLive).toHaveBeenCalledWith(expect.anything(), 'paper-1', true);
+    expect(t.insert).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        exam_paper_id: 'paper-1',
+        institution_id: 'inst-1',
+        academic_year_id: 'year-1',
+        entered_by_staff_member_id: 'staff-1',
+        created_by: 'person-1',
+      }),
+    );
+    expect(t.saveLines.mock.calls[0]![1]).toHaveLength(3);
+    expect(t.saveLines.mock.calls[0]![1][2]).toMatchObject({
+      marks_sheet_id: 'sheet-new',
+      student_enrolment_id: 'e3',
+      obtained_marks: 100,
+      remarks: 'full',
+      is_absent: false,
+    });
+    expect(t.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'marks_sheet.created', entityId: 'sheet-new' }),
+    );
+    expect(saved.sheet.sheet).toMatchObject({ id: 'sheet-new', sheetStatus: 1 });
+  });
+
+  it('leaves the entering staff member empty for an Admin with no staff record, or one away from home', async () => {
+    for (const own of [null, { staffMemberId: 'staff-9', homeInstitutionId: 'inst-2' }]) {
+      const t = build({ own });
+      await t.service.save(admin, 'paper-1', save([mark('e1', 1)]));
+      expect(t.insert.mock.calls[0]![1]).toMatchObject({ entered_by_staff_member_id: null });
+    }
+  });
+
+  it('refuses a save that names a version when no sheet is live, as the sheet was cancelled', async () => {
+    expect(
+      await refusal(build().service.save(admin, 'paper-1', save([mark('e1', 1)], 1))),
+    ).toMatchObject({ status: 409, code: 'SHEET_NOT_EDITABLE' });
+  });
+
+  it('refuses before touching anything: duplicate students, strangers, marks over the maximum, an other teacher', async () => {
+    const t = build();
+    expect(
+      await refusal(t.service.save(admin, 'paper-1', save([mark('e1', 1), mark('e1', 2)]))),
+    ).toMatchObject({ status: 400, fields: ['lines[1].studentEnrolmentId'] });
+    expect(t.contextOfPaper).not.toHaveBeenCalled();
+    expect(
+      await refusal(build().service.save(admin, 'paper-1', save([mark('x', 1)]))),
+    ).toMatchObject({ status: 422, code: 'STUDENT_NOT_IN_SECTION' });
+    expect(
+      await refusal(build().service.save(admin, 'paper-1', save([mark('e1', 100.5)]))),
+    ).toMatchObject({ status: 422, code: 'MARKS_ABOVE_MAX', fields: ['lines[0].obtainedMarks'] });
+    expect(
+      await refusal(
+        build({ own: { staffMemberId: 'staff-2', homeInstitutionId: 'inst-1' } }).service.save(
+          teacher,
+          'paper-1',
+          save([mark('e1', 1)]),
+        ),
+      ),
+    ).toMatchObject({ status: 403, code: 'NOT_ASSIGNED' });
+    expect(t.insert).not.toHaveBeenCalled();
+  });
+
+  it('answers 404 for a removed paper', async () => {
+    expect(
+      await refusal(
+        build({ paper: paper({ status: 0 }) }).service.save(
+          admin,
+          'paper-1',
+          save([mark('e1', 1)]),
+        ),
+      ),
+    ).toMatchObject({ status: 404 });
+  });
+});
+
+const liveSheet = () =>
+  build({
+    roster: ['e1', 'e2', 'e3', 'e4'],
+    live: sheet(),
+    lines: [stored('e1', '40.00'), stored('e2', null), stored('e3', '70.00')],
+  });
+
+describe('MarksSheetService.save, a later save', () => {
+  it('writes only the lines that changed, removes the ones left out, and audits before and after', async () => {
+    const t = liveSheet();
+    const saved = await t.service.save(
+      admin,
+      'paper-1',
+      save([mark('e1', 40), mark('e2', 55), mark('e4', 9)], 2),
+    );
+    expect(saved.created).toBe(false);
+    expect(t.removeLines).toHaveBeenCalledWith(expect.anything(), 'sheet-1', ['e3']);
+    expect(t.saveLines.mock.calls[0]![1].map((line) => line.student_enrolment_id)).toEqual([
+      'e2',
+      'e4',
+    ]);
+    expect(t.update).toHaveBeenCalledWith(expect.anything(), 'sheet-1', { updated_by: 'person-1' });
+    const entry = t.record.mock.calls[0]![1];
+    expect(entry.action).toBe('marks_sheet.updated');
+    expect((entry.before as { lines: unknown[] }).lines).toHaveLength(3);
+    expect((entry.after as { lines: unknown[] }).lines).toHaveLength(3);
+  });
+
+  it('is a no-op when the lines are the same, in any order: nothing is written', async () => {
+    const t = liveSheet();
+    const saved = await t.service.save(
+      admin,
+      'paper-1',
+      save([mark('e3', 70), mark('e2', null), mark('e1', 40)], 2),
+    );
+    expect(saved.created).toBe(false);
+    expect(t.update).not.toHaveBeenCalled();
+    expect(t.saveLines).not.toHaveBeenCalled();
+    expect(t.removeLines).not.toHaveBeenCalled();
+    expect(t.record).not.toHaveBeenCalled();
+    expect(saved.sheet.sheet).toMatchObject({ version: 2 });
+  });
+
+  it('refuses a stale version, and no version at all, with the current one', async () => {
+    for (const version of [1, undefined]) {
+      const t = liveSheet();
+      const error = await t.service
+        .save(admin, 'paper-1', save([mark('e1', 1)], version))
+        .catch((e: unknown) => e as AppException);
+      expect(error).toMatchObject({ status: 409, code: 'VERSION_CONFLICT' });
+      expect((error as AppException).options.details).toEqual({ currentVersion: 2 });
+    }
+  });
+
+  it('edits a Submitted sheet and keeps it Submitted', async () => {
+    const t = build({
+      live: sheet({ sheet_status: 2, submitted_at: at, submitted_by: 'person-1' }),
+      lines: [stored('e1', '40.00')],
+    });
+    const saved = await t.service.save(admin, 'paper-1', save([mark('e1', 41)], 2));
+    expect(saved.created).toBe(false);
+    expect(t.update).toHaveBeenCalled();
+  });
+
+  it('never changes a Locked sheet', async () => {
+    const t = build({
+      live: sheet({ sheet_status: 3, locked_at: at, locked_by: 'admin-1' }),
+      lines: [stored('e1', '40.00')],
+    });
+    expect(
+      await refusal(t.service.save(admin, 'paper-1', save([mark('e1', 41)], 2))),
+    ).toMatchObject({ status: 409, code: 'SHEET_NOT_EDITABLE' });
+    expect(t.update).not.toHaveBeenCalled();
+  });
+});
