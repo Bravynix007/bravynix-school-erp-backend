@@ -31,14 +31,14 @@ describe('SaveMarksSheetDto', () => {
     ).toEqual([]);
   });
 
-  it('refuses marks that are negative, too big, with three decimals, or not a number', async () => {
-    for (const obtainedMarks of [-1, 1000, 1.234, '5', undefined]) {
+  it('refuses marks that are negative, above 1,000, with three decimals, or not a number', async () => {
+    for (const obtainedMarks of [-1, 1000.01, 1.234, '5', undefined]) {
       expect(
         await problems(body(SaveMarksSheetDto, { lines: [{ ...line, obtainedMarks }] })),
       ).not.toEqual([]);
     }
     expect(
-      await problems(body(SaveMarksSheetDto, { lines: [{ ...line, obtainedMarks: 999.99 }] })),
+      await problems(body(SaveMarksSheetDto, { lines: [{ ...line, obtainedMarks: 1000 }] })),
     ).toEqual([]);
   });
 

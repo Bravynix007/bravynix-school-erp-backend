@@ -124,7 +124,7 @@ export interface MarksSheetsTable {
 }
 
 /**
- * One student's mark on a sheet: marks from 0 to 9,999.99 (numeric, an exact decimal string when read), or Absent with
+ * One student's mark on a sheet: marks (numeric(6,2), up to 9,999.99; the API takes 0 to 1,000, the most a paper is marked out of, an exact decimal string when read), or Absent with
  * none. The lines of a Draft or Submitted sheet are replaced as a set.
  */
 export interface MarksSheetLinesTable {

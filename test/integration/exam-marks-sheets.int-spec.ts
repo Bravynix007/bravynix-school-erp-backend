@@ -98,6 +98,10 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
   let paperId: string;
   let sectionB: string;
   let strangerEnrolment: string;
+  let foreignEnrolment: string;
+  let firstYear: string;
+  let secondYear: string;
+  let devStaffId: string;
   /** The students of the paper's section, by roll number 1, 2 and 10, and their enrolments. */
   let enrolments: { one: string; two: string; ten: string };
 
@@ -144,6 +148,41 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
       sheetId,
       sql`sheet_status = 0, cancelled_at = now(), cancelled_by = ${owner.person},
           cancel_reason = 'Entered in the wrong paper'`,
+    );
+  /** The time and the person of a step a raw insert has taken. */
+  const stamps = () => sql`now(), ${owner.person}::uuid`;
+  /** A raw write as the app role, for what the tables themselves must refuse. */
+  const asApp = <T>(
+    work: (tx: Parameters<Parameters<DatabaseService['transaction']>[1]>[0]) => Promise<T>,
+  ) =>
+    database.transaction(
+      { societyId: societyA, institutionIds: [first, second], roleCode: 2, personId: owner.person },
+      work,
+    );
+  const rawSheet = (
+    columns: ReturnType<typeof sql>,
+    values: ReturnType<typeof sql>,
+    where: { institution?: string; year?: string; staff?: string | null } = {},
+  ) =>
+    asApp((tx) =>
+      sql`insert into marks_sheets (society_id, institution_id, academic_year_id, exam_paper_id,
+              entered_by_staff_member_id, ${columns})
+            values (${societyA}, ${where.institution ?? first}, ${where.year ?? firstYear}, ${paperId},
+              ${where.staff ?? null}, ${values})`.execute(tx),
+    );
+  const rawLine = (
+    sheetId: string,
+    enrolmentId: string,
+    columns: ReturnType<typeof sql>,
+    values: ReturnType<typeof sql>,
+    institution = first,
+  ) =>
+    asApp((tx) =>
+      sql`insert into marks_sheet_lines (marks_sheet_id, student_enrolment_id, society_id, institution_id,
+              ${columns})
+            values (${sheetId}, ${enrolmentId}, ${societyA}, ${institution}, ${values})`.execute(
+        tx,
+      ),
     );
   const storedLines = (sheetId: string) =>
     database.transaction(
@@ -199,7 +238,8 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
     first = await kit.institution(owner.token, categoryId);
     second = await kit.institution(owner.token, categoryId);
     const year = await kit.year(owner.token, first);
-    await kit.year(owner.token, second);
+    firstYear = year;
+    secondYear = await kit.year(owner.token, second);
     firstAdmin = await fixtures.institutionAdmin(societyA, [first]);
     secondAdmin = await fixtures.institutionAdmin(societyA, [second]);
     otherOwner = await fixtures.owner(await kit.society(admin));
@@ -225,6 +265,7 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
     anna = await person('Anna');
     const ben = await person('Ben');
     const dev = await person('Dev', second);
+    devStaffId = dev.id;
     for (const staff of [anna, ben, dev]) {
       succeeded(
         await api('put', `/v1/staff/${staff.id}/subjects`, owner.token, { subjectIds: [maths] }),
@@ -275,6 +316,28 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
       two: enrolmentOf(bala.firstName),
       ten: enrolmentOf(meera.firstName),
     };
+    const secondClass = await kit.klass(owner.token, second, predefinedClass);
+    const secondPupil = await kit.student(
+      owner.token,
+      second,
+      {
+        academicYearId: secondYear,
+        classId: secondClass,
+        sectionId: await kit.section(owner.token, secondClass, sectionCode('A')),
+      },
+      {},
+    );
+    foreignEnrolment = (
+      await database.transaction(
+        { societyId: societyA, institutionIds: [second], roleCode: 2, personId: owner.person },
+        (tx) =>
+          tx
+            .selectFrom('student_enrolments')
+            .select('id')
+            .where('student_id', '=', secondPupil.id)
+            .executeTakeFirstOrThrow(),
+      )
+    ).id;
     strangerEnrolment = (
       await database.transaction(
         { societyId: societyA, institutionIds: [first], roleCode: 2, personId: owner.person },
@@ -489,6 +552,23 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
       await saved({ lines: [mark(enrolments.one, 100)] }, owner.token, 201);
     });
 
+    it('takes full marks on a paper marked out of 1,000, and nothing above it', async () => {
+      succeeded(
+        await api('patch', `/v1/exam-papers/${paperId}`, owner.token, {
+          version: 1,
+          maxMarks: 1000,
+          passingMarks: 350,
+        }),
+        200,
+        'paper',
+      );
+      const full1000 = await saved({ lines: [mark(enrolments.one, 1000)] }, owner.token, 201);
+      expect(full1000.lines[0]!.obtainedMarks).toBe(1000);
+      expect(Object.keys(await bad([mark(enrolments.one, 1000.01)]))).toEqual([
+        'lines[0].obtainedMarks',
+      ]);
+    });
+
     it('refuses a student who is not on the paper’s roll that day', async () => {
       const res = await save({ lines: [mark(enrolments.one, 1), mark(strangerEnrolment, 2)] });
       expect([res.status, res.body.code]).toEqual([422, 'STUDENT_NOT_IN_SECTION']);
@@ -542,6 +622,131 @@ describe('EXM-11 and EXM-12 marks sheets (API design 10.14)', () => {
     it('is not reachable by a parent', async () => {
       expect((await read(parentToken)).status).toBe(403);
       expect((await save({ lines: full() }, parentToken)).status).toBe(403);
+    });
+  });
+
+  describe('the tables', () => {
+    it.each([
+      ['a status that is not one', sql`sheet_status`, sql`5`, /ck_marks_sheets_status/],
+      ['a Submitted sheet with no stamp', sql`sheet_status`, sql`2`, /ck_marks_sheets_submitted/],
+      [
+        'a Locked sheet with no verifier',
+        sql`sheet_status, submitted_at, submitted_by`,
+        () => sql`3, ${stamps()}`,
+        /ck_marks_sheets_locked/,
+      ],
+      [
+        'a Draft with a verifier',
+        sql`sheet_status, locked_at, locked_by`,
+        () => sql`1, ${stamps()}`,
+        /ck_marks_sheets_locked/,
+      ],
+      ['a Cancelled sheet with no stamp', sql`sheet_status`, sql`0`, /ck_marks_sheets_cancelled/],
+      [
+        'a Cancelled sheet with a blank reason',
+        sql`sheet_status, cancelled_at, cancelled_by, cancel_reason`,
+        () => sql`0, ${stamps()}, '  '`,
+        /ck_marks_sheets_reason/,
+      ],
+      [
+        'a submission with no author',
+        sql`sheet_status, submitted_at`,
+        sql`1, now()`,
+        /ck_marks_sheets_submitted/,
+      ],
+    ])('refuses %s', async (_label, columns, values, constraint) => {
+      await expect(
+        rawSheet(columns, typeof values === 'function' ? values() : values),
+      ).rejects.toThrow(constraint);
+    });
+
+    it('refuses a paper of another year or Institution, and a person entering it from another Institution', async () => {
+      const draft = sql`1`;
+      await expect(rawSheet(sql`sheet_status`, draft, { year: secondYear })).rejects.toThrow(
+        /fk_marks_sheets_paper/,
+      );
+      await expect(rawSheet(sql`sheet_status`, draft, { institution: second })).rejects.toThrow(
+        /fk_marks_sheets_paper/,
+      );
+      await expect(rawSheet(sql`sheet_status`, draft, { staff: devStaffId })).rejects.toThrow(
+        /fk_marks_sheets_entered_by/,
+      );
+    });
+
+    it('allows one live sheet for a paper, and a new one once it is Cancelled', async () => {
+      const draft = await saved({ lines: full() }, owner.token, 201);
+      await expect(rawSheet(sql`sheet_status`, sql`1`)).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'uq_marks_sheets_active_paper',
+      });
+      await cancel(draft.sheet!.id);
+      await expect(rawSheet(sql`sheet_status`, sql`1`)).resolves.toBeDefined();
+    });
+
+    it('has no DELETE right on sheets for the app role', async () => {
+      const draft = await saved({ lines: full() }, owner.token, 201);
+      await expect(
+        asApp((tx) => sql`delete from marks_sheets where id = ${draft.sheet!.id}`.execute(tx)),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it.each([
+      [
+        'negative marks',
+        sql`obtained_marks, is_absent`,
+        sql`-1, false`,
+        /ck_marks_sheet_lines_marks/,
+      ],
+      [
+        'an absent student with marks',
+        sql`obtained_marks, is_absent`,
+        sql`5, true`,
+        /ck_marks_sheet_lines_absent/,
+      ],
+      [
+        'a student with neither marks nor Absent',
+        sql`obtained_marks, is_absent`,
+        sql`null, false`,
+        /ck_marks_sheet_lines_absent/,
+      ],
+      [
+        'a blank remark',
+        sql`obtained_marks, remarks`,
+        sql`5, '  '`,
+        /ck_marks_sheet_lines_remarks/,
+      ],
+    ])('refuses a line with %s', async (_label, columns, values, constraint) => {
+      const draft = await saved({ lines: [mark(enrolments.one, 1)] }, owner.token, 201);
+      await expect(rawLine(draft.sheet!.id, enrolments.two, columns, values)).rejects.toThrow(
+        constraint,
+      );
+    });
+
+    it('refuses a line of a student who is unknown or of another Institution, a sheet of another, and a student twice', async () => {
+      const draft = await saved({ lines: [mark(enrolments.one, 1)] }, owner.token, 201);
+      const marks = sql`obtained_marks, is_absent`;
+      const five = sql`5, false`;
+      for (const enrolment of [missing, foreignEnrolment]) {
+        await expect(rawLine(draft.sheet!.id, enrolment, marks, five)).rejects.toThrow(
+          /fk_marks_sheet_lines_enrolment/,
+        );
+      }
+      await expect(rawLine(draft.sheet!.id, enrolments.two, marks, five, second)).rejects.toThrow(
+        /fk_marks_sheet_lines_sheet/,
+      );
+      await expect(rawLine(draft.sheet!.id, enrolments.one, marks, five)).rejects.toMatchObject({
+        code: '23505',
+        constraint: 'pk_marks_sheet_lines',
+      });
+    });
+
+    it('lets the app role take a line off a Draft', async () => {
+      const draft = await saved({ lines: full() }, owner.token, 201);
+      await asApp((tx) =>
+        sql`delete from marks_sheet_lines where marks_sheet_id = ${draft.sheet!.id}
+              and student_enrolment_id = ${enrolments.one}`.execute(tx),
+      );
+      expect(await storedLines(draft.sheet!.id)).toHaveLength(2);
     });
   });
 });

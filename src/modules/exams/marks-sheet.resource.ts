@@ -18,15 +18,6 @@ export interface MarksLineResource extends AuthorStamps {
   remarks: string | null;
 }
 
-/** A student on the paper's roll that day, to mark. */
-export interface RosterStudentResource {
-  studentEnrolmentId: string;
-  studentId: string;
-  rollNumber: string;
-  firstName: string;
-  lastName: string | null;
-}
-
 /** The sheet itself: its state and who took each step. */
 export interface MarksSheetInfo extends AuthorStamps {
   id: string;
@@ -59,7 +50,7 @@ export interface SheetPaperResource {
 export interface MarksSheetResource {
   sheet: MarksSheetInfo | null;
   paper: SheetPaperResource;
-  roster: RosterStudentResource[];
+  roster: ExamStudent[];
   lines: MarksLineResource[];
 }
 
@@ -103,13 +94,7 @@ export function marksSheetResource(
       maxMarks: paper.max_marks,
       passingMarks: paper.passing_marks,
     },
-    roster: roster.map(({ studentEnrolmentId, studentId, rollNumber, firstName, lastName }) => ({
-      studentEnrolmentId,
-      studentId,
-      rollNumber,
-      firstName,
-      lastName,
-    })),
+    roster: [...roster],
     lines: lines.map((line) => ({
       studentEnrolmentId: line.student_enrolment_id,
       isAbsent: line.is_absent,

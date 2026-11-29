@@ -19,10 +19,8 @@ import {
 } from 'class-validator';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
+import { MAX_MARKS_CEILING } from './exam-paper.rules.js';
 import { MAX_SHEET_LINES } from './marks-sheet.rules.js';
-
-/** The most marks a line holds (DDD 9.7, `numeric(6,2)`). */
-const MAX_OBTAINED = 999.99;
 
 /** One student's mark, or Absent (API design 10.14). */
 export class MarksLineDto {
@@ -38,14 +36,15 @@ export class MarksLineDto {
   @ApiProperty({
     nullable: true,
     minimum: 0,
-    maximum: MAX_OBTAINED,
+    maximum: MAX_MARKS_CEILING,
     example: 87.5,
-    description: '`null` exactly when `isAbsent`; two decimals at most, within the paper’s maximum',
+    description:
+      '`null` exactly when `isAbsent`; two decimals at most, up to 1,000, the most a paper is marked out of, and within the paper’s own maximum',
   })
   @ValidateIf((_line, value) => value !== null)
   @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false })
   @Min(0)
-  @Max(MAX_OBTAINED)
+  @Max(MAX_MARKS_CEILING)
   obtainedMarks!: number | null;
 
   @ApiPropertyOptional({ nullable: true, minLength: 1, maxLength: 255 })

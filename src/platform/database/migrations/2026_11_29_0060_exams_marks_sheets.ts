@@ -5,20 +5,25 @@ import { sql, type Kysely } from 'kysely';
  * Locked, and `marks_sheet_lines`, one student's mark on it. Sensitivity C: only the Institution's own staff reach
  * them, and no parent policy exists (a parent reads published results, a later table).
  *
- * - A sheet names a paper of its own Institution (`fk_marks_sheets_paper`) and, optionally, the staff member who entered
+ * - A sheet names a paper of its own Institution and year (`fk_marks_sheets_paper`, onto the paper's
+ *   `uq_exam_papers_id_inst_year`, DDD 9.4) and, optionally, the staff member who entered
  *   it, whose home Institution this is. `sheet_status` is 0 Cancelled, 1 Draft, 2 Submitted, 3 Locked; the stamps of the
  *   steps it has passed are set exactly when it has passed them (`ck_marks_sheets_submitted`, `_locked`, `_cancelled`).
  *   A Cancelled sheet keeps its lines and its stamps.
  * - A paper has at most one live sheet: Draft, Submitted or Locked (`uq_marks_sheets_active_paper`); a cancelled sheet
  *   frees the paper for a new Draft. `ix_marks_sheets_submitted` answers the admin's list of sheets to verify.
  * - A line is one student's enrolment on one sheet (primary key `(marks_sheet_id, student_enrolment_id)`): obtained marks
- *   from 0 to 9,999.99, or Absent with no marks (`ck_marks_sheet_lines_absent`: `is_absent` is exactly "no marks"). That
+ *   (the column holds up to 9,999.99; a paper is marked out of 1,000 at most, so the API takes 0 to 1,000), or Absent with no marks (`ck_marks_sheet_lines_absent`: `is_absent` is exactly "no marks"). That
  *   the marks are at most the paper's maximum is checked by the application, and again at submit, as the paper's maximum
  *   lives on another row. Lines are replaced as a set while the sheet is Draft or Submitted, so the app role may delete
  *   them; a Cancelled or Locked sheet is never edited (application).
  * - Institution-level row-level security (DDD 15.3), no DELETE right on sheets.
  */
 export async function up(db: Kysely<unknown>): Promise<void> {
+  await sql`
+    alter table exam_papers
+      add constraint uq_exam_papers_id_inst_year unique (id, institution_id, academic_year_id)
+  `.execute(db);
   await sql`
     create table marks_sheets (
       id uuid primary key default gen_random_uuid(),
@@ -42,8 +47,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       cancel_reason varchar(500),
       constraint fk_marks_sheets_institution foreign key (institution_id, society_id)
         references institutions (id, society_id) on delete restrict,
-      constraint fk_marks_sheets_paper foreign key (exam_paper_id, institution_id)
-        references exam_papers (id, institution_id) on delete restrict,
+      constraint fk_marks_sheets_paper
+        foreign key (exam_paper_id, institution_id, academic_year_id)
+        references exam_papers (id, institution_id, academic_year_id) on delete restrict,
       constraint fk_marks_sheets_entered_by foreign key (entered_by_staff_member_id, institution_id)
         references staff_members (id, home_institution_id) on delete restrict,
       constraint uq_marks_sheets_id_institution unique (id, institution_id),
@@ -153,4 +159,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
   }
   await sql`drop table if exists marks_sheet_lines`.execute(db);
   await sql`drop table if exists marks_sheets`.execute(db);
+  await sql`alter table exam_papers drop constraint if exists uq_exam_papers_id_inst_year`.execute(
+    db,
+  );
 }
