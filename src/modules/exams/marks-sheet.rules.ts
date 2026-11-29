@@ -24,7 +24,23 @@ export interface StudentMark extends MarkShape {
   remarks: string | null;
 }
 
-const at = (index: number, field: string): string => `lines[${index.toString()}].${field}`;
+/** The name of a field of the `index`th item of a request's list, as an error points at it (`lines[2].obtainedMarks`). */
+const fieldAt = (list: string, index: number, field: string): string =>
+  `${list}[${index.toString()}].${field}`;
+
+/** The same 422 for every item that fails the check, one error on `field` each, nothing thrown when none does. */
+function refuseEach<T>(
+  items: readonly T[],
+  list: string,
+  field: string,
+  code: ErrorCode,
+  fails: (item: T) => boolean,
+): void {
+  const errors = items.flatMap((item, index) =>
+    fails(item) ? [fieldError(fieldAt(list, index, field), code)] : [],
+  );
+  if (errors.length > 0) throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, code, { errors });
+}
 
 /** What a request says of one mark: Absent or not, and the marks. */
 interface MarkShape {
@@ -47,13 +63,10 @@ function requireMarkShape<T extends MarkShape>(
   const errors: FieldError[] = [];
   items.forEach((item, index) => {
     const key = keyOf(item);
-    if (seen.has(key))
-      errors.push(fieldError(`${list}[${index.toString()}].${keyField}`, ErrorCode.DUPLICATE));
+    if (seen.has(key)) errors.push(fieldError(fieldAt(list, index, keyField), ErrorCode.DUPLICATE));
     seen.add(key);
     if (item.isAbsent !== (item.obtainedMarks === null)) {
-      errors.push(
-        fieldError(`${list}[${index.toString()}].obtainedMarks`, FieldErrorCode.INVALID_VALUE),
-      );
+      errors.push(fieldError(fieldAt(list, index, 'obtainedMarks'), FieldErrorCode.INVALID_VALUE));
     }
   });
   if (errors.length > 0) throw AppException.validation(errors);
@@ -71,28 +84,24 @@ export function requireStudentMarksShape(marks: readonly StudentMark[]): void {
 
 /** Every student named is on the paper's roll that day (422 `STUDENT_NOT_IN_SECTION`, one error per stranger). */
 export function requireOnRoll(lines: readonly SheetLine[], onRoll: ReadonlySet<string>): void {
-  const errors = lines.flatMap((line, index) =>
-    onRoll.has(line.studentEnrolmentId)
-      ? []
-      : [fieldError(at(index, 'studentEnrolmentId'), ErrorCode.STUDENT_NOT_IN_SECTION)],
+  refuseEach(
+    lines,
+    'lines',
+    'studentEnrolmentId',
+    ErrorCode.STUDENT_NOT_IN_SECTION,
+    (line) => !onRoll.has(line.studentEnrolmentId),
   );
-  if (errors.length > 0) {
-    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.STUDENT_NOT_IN_SECTION, {
-      errors,
-    });
-  }
 }
 
 /** No mark is above what the paper is marked out of (422 `MARKS_ABOVE_MAX`, one error per line over). */
 export function requireWithinMax(lines: readonly SheetLine[], maxMarks: number): void {
-  const errors = lines.flatMap((line, index) =>
-    line.obtainedMarks !== null && line.obtainedMarks > maxMarks
-      ? [fieldError(at(index, 'obtainedMarks'), ErrorCode.MARKS_ABOVE_MAX)]
-      : [],
+  refuseEach(
+    lines,
+    'lines',
+    'obtainedMarks',
+    ErrorCode.MARKS_ABOVE_MAX,
+    (line) => line.obtainedMarks !== null && line.obtainedMarks > maxMarks,
   );
-  if (errors.length > 0) {
-    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.MARKS_ABOVE_MAX, { errors });
-  }
 }
 
 /** Whether two lines of one student say the same: marks, Absent and remarks. */
@@ -130,16 +139,13 @@ export function requireComplete(onRoll: readonly string[], lines: readonly Sheet
 
 /** The student is on the roll of each paper that names them (422 `STUDENT_NOT_IN_SECTION`, one error per paper that does not). */
 export function requireOnRolls(marks: readonly StudentMark[], onRoll: ReadonlySet<string>): void {
-  const errors = marks.flatMap((mark, index) =>
-    onRoll.has(mark.examPaperId)
-      ? []
-      : [fieldError(`marks[${index.toString()}].examPaperId`, ErrorCode.STUDENT_NOT_IN_SECTION)],
+  refuseEach(
+    marks,
+    'marks',
+    'examPaperId',
+    ErrorCode.STUDENT_NOT_IN_SECTION,
+    (mark) => !onRoll.has(mark.examPaperId),
   );
-  if (errors.length > 0) {
-    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.STUDENT_NOT_IN_SECTION, {
-      errors,
-    });
-  }
 }
 
 /** No mark is above what its own paper is marked out of (422 `MARKS_ABOVE_MAX`, one error per mark over). */
@@ -147,12 +153,12 @@ export function requireWithinMaxima(
   marks: readonly StudentMark[],
   maxOf: ReadonlyMap<string, number>,
 ): void {
-  const errors = marks.flatMap((mark, index) =>
-    mark.obtainedMarks !== null && mark.obtainedMarks > (maxOf.get(mark.examPaperId) ?? 0)
-      ? [fieldError(`marks[${index.toString()}].obtainedMarks`, ErrorCode.MARKS_ABOVE_MAX)]
-      : [],
+  refuseEach(
+    marks,
+    'marks',
+    'obtainedMarks',
+    ErrorCode.MARKS_ABOVE_MAX,
+    (mark) =>
+      mark.obtainedMarks !== null && mark.obtainedMarks > (maxOf.get(mark.examPaperId) ?? 0),
   );
-  if (errors.length > 0) {
-    throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.MARKS_ABOVE_MAX, { errors });
-  }
 }
