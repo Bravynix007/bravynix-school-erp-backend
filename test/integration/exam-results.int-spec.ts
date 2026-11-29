@@ -76,7 +76,25 @@ const mark = (studentEnrolmentId: string, obtainedMarks: number | null, remarks?
   ...(remarks === undefined ? {} : { remarks }),
 });
 
-describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
+interface StudentCard {
+  exam: { id: string; name: string; examType: number };
+  publishedAt: string | null;
+  totalObtained: number;
+  totalMax: number;
+  percentage: number;
+  gradeName: string | null;
+  isPassed: boolean;
+  subjects: {
+    subject: string;
+    maxMarks: number;
+    passingMarks: number;
+    obtainedMarks: number | null;
+    isAbsent: boolean;
+    verifiedBy: string | null;
+  }[];
+}
+
+describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let fixtures: PlatformFixtures;
@@ -98,11 +116,20 @@ describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
   let mathsPaper: string;
   let sciencePaper: string;
   let enrolments: { asha: string; bala: string; meera: string };
+  let pupils: { asha: string; bala: string; chitra: string };
+  let otherYear: string;
 
   const results = (query: string, token = owner.token, exam = examId) =>
     api('get', `/v1/exams/${exam}/results${query}`, token);
   const preview = (query: string, token = owner.token, exam = examId) =>
     api('get', `/v1/exams/${exam}/results/preview${query}`, token);
+  const cardsOf = (studentId: string, token: string, query = '') =>
+    api('get', `/v1/students/${studentId}/results${query}`, token);
+  const cards = async (studentId: string, token: string, query = '') =>
+    (
+      succeeded(await cardsOf(studentId, token, query), 200, 'student results').body
+        .data as unknown as { studentId: string; academicYearId: string; results: StudentCard[] }
+    ).results;
   const live = async (token = owner.token) =>
     succeeded(await results(`?sectionId=${sectionA}`, token), 200, 'results').body
       .data as unknown as Result;
@@ -288,7 +315,7 @@ describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
     first = await kit.institution(owner.token, categoryId);
     const second = await kit.institution(owner.token, categoryId);
     const year = await kit.year(owner.token, first);
-    await kit.year(owner.token, second);
+    otherYear = await kit.year(owner.token, second);
     firstAdmin = await fixtures.institutionAdmin(society, [first]);
     secondAdmin = await fixtures.institutionAdmin(society, [second]);
     examId = (
@@ -348,7 +375,7 @@ describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
         },
       );
     await pupil(sectionA, '10', 'Meera');
-    await pupil(sectionA, '1', 'Asha', {
+    const asha = await pupil(sectionA, '1', 'Asha', {
       guardians: [
         {
           firstName: 'Ravi',
@@ -360,8 +387,9 @@ describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
         },
       ],
     });
-    await pupil(sectionA, '2', 'Bala');
-    await pupil(sectionB, '1', 'Chitra');
+    const bala = await pupil(sectionA, '2', 'Bala');
+    const chitra = await pupil(sectionB, '1', 'Chitra');
+    pupils = { asha: asha.id, bala: bala.id, chitra: chitra.id };
     parentToken = (await signInMobile(t, parentEmail)).accessToken;
     const paper = async (subjectId: string, date: string, max: number, pass: number, by: string) =>
       (
@@ -802,6 +830,186 @@ describe('Results: EXM-19 to EXM-22 (API design 10.16)', () => {
       expect((await withdraw(found.id, { reason: 'Wrong' }, secondAdmin.token)).status).toBe(404);
       expect((await withdraw(missing, { reason: 'Wrong' })).status).toBe(404);
       expect((await withdraw(found.id, { reason: 'Wrong' }, firstAdmin.token)).status).toBe(200);
+    });
+  });
+
+  describe('EXM-23 a student’s results', () => {
+    it('shows a parent nothing until the result is published, and an admin the live marks', async () => {
+      await markEverything();
+      expect(await cards(pupils.asha, parentToken)).toEqual([]);
+      const [card] = await cards(pupils.asha, owner.token);
+      expect(card).toMatchObject({
+        exam: { name: 'Term 1', examType: 2 },
+        publishedAt: null,
+        totalObtained: 135.5,
+        totalMax: 150,
+        percentage: 90.33,
+        gradeName: null,
+        isPassed: true,
+      });
+      expect(card!.subjects).toEqual([
+        {
+          subject: 'Mathematics',
+          maxMarks: 100,
+          passingMarks: 35,
+          obtainedMarks: 90.5,
+          isAbsent: false,
+          verifiedBy: null,
+        },
+        {
+          subject: 'Science',
+          maxMarks: 50,
+          passingMarks: 20,
+          obtainedMarks: 45,
+          isAbsent: false,
+          verifiedBy: null,
+        },
+      ]);
+    });
+
+    it('shows a parent the published result of their own child as frozen, without remarks', async () => {
+      await readyToPublish();
+      await published();
+      const res = await cardsOf(pupils.asha, parentToken);
+      const [card] = (
+        succeeded(res, 200, 'parent results').body.data as unknown as { results: StudentCard[] }
+      ).results;
+      expect(card).toMatchObject({
+        exam: { name: 'Term 1' },
+        totalObtained: 135.5,
+        totalMax: 150,
+        percentage: 90.33,
+        gradeName: 'A',
+        isPassed: true,
+      });
+      expect(typeof card!.publishedAt).toBe('string');
+      expect(
+        card!.subjects.map((s) => [s.subject, s.obtainedMarks, s.verifiedBy !== null]),
+      ).toEqual([
+        ['Mathematics', 90.5, true],
+        ['Science', 45, true],
+      ]);
+      expect(JSON.stringify(res.body)).not.toContain('Well done');
+      expect(await cards(pupils.asha, owner.token)).toEqual([card]);
+    });
+
+    it('shows an Absent paper as such and a failed result as failed', async () => {
+      await readyToPublish();
+      await published();
+      const [card] = await cards(pupils.bala, owner.token);
+      expect(card).toMatchObject({
+        totalObtained: 30,
+        percentage: 20,
+        gradeName: null,
+        isPassed: false,
+      });
+      expect(card!.subjects[0]).toMatchObject({ obtainedMarks: null, isAbsent: true });
+    });
+
+    it('keeps the frozen result whatever the grade bands become', async () => {
+      await readyToPublish();
+      await published();
+      const bands = succeeded(
+        await api('get', `/v1/grade-bands?institutionId=${first}`, owner.token),
+        200,
+        'bands',
+      ).body.data as unknown as { id: string; version: number }[];
+      succeeded(
+        await api('patch', `/v1/grade-bands/${bands[0]!.id}`, owner.token, {
+          version: bands[0]!.version,
+          name: 'Top',
+        }),
+        200,
+        'rename band',
+      );
+      expect((await cards(pupils.asha, parentToken))[0]!.gradeName).toBe('A');
+    });
+
+    it('takes a withdrawn result from the parent at once, and shows it to staff as live', async () => {
+      await readyToPublish();
+      const found = await published();
+      succeeded(await withdraw(found.id, { reason: 'Wrong marks' }), 200, 'withdraw');
+      expect(await cards(pupils.asha, parentToken)).toEqual([]);
+      expect((await cards(pupils.asha, owner.token))[0]!.publishedAt).toBeNull();
+      await published();
+      expect((await cards(pupils.asha, parentToken))[0]!.publishedAt).not.toBeNull();
+    });
+
+    it('is 404 for a parent asking after a child who is not theirs, and 403 for a blocked child', async () => {
+      await readyToPublish();
+      await published();
+      expect((await cardsOf(pupils.bala, parentToken)).status).toBe(404);
+      succeeded(
+        await api('post', `/v1/students/${pupils.asha}/block`, owner.token, {}),
+        200,
+        'block',
+      );
+      const refused = await cardsOf(pupils.asha, parentToken);
+      expect([refused.status, refused.body.code]).toEqual([403, 'CHILD_ACCESS_BLOCKED']);
+      succeeded(
+        await api('post', `/v1/students/${pupils.asha}/unblock`, owner.token, {}),
+        200,
+        'unblock',
+      );
+      expect((await cardsOf(pupils.asha, parentToken)).status).toBe(200);
+    });
+
+    it('lets a teacher read a student of their own section, and no other', async () => {
+      await markEverything();
+      expect((await cards(pupils.asha, annaToken))[0]!.totalObtained).toBe(135.5);
+      for (const [token, student] of [
+        [annaToken, pupils.chitra],
+        [benToken, pupils.asha],
+      ] as const) {
+        const refused = await cardsOf(student, token);
+        expect([refused.status, refused.body.code]).toEqual([403, 'NOT_ASSIGNED']);
+      }
+    });
+
+    it('is 404 for another Institution’s admin, an unknown student and a year that is not the school’s', async () => {
+      await markEverything();
+      expect((await cardsOf(pupils.asha, secondAdmin.token)).status).toBe(404);
+      expect((await cardsOf(missing, owner.token)).status).toBe(404);
+      expect((await cardsOf(pupils.asha, owner.token, `?academicYearId=${missing}`)).status).toBe(
+        404,
+      );
+      expect((await cardsOf(pupils.asha, owner.token, `?academicYearId=${otherYear}`)).status).toBe(
+        404,
+      );
+      expect((await cardsOf(pupils.asha, owner.token, '?academicYearId=x')).status).toBe(400);
+    });
+
+    it('answers the same for the current year named or left out', async () => {
+      await markEverything();
+      const implied = succeeded(await cardsOf(pupils.asha, owner.token), 200, 'implied').body
+        .data as unknown as { academicYearId: string };
+      expect(
+        await cards(pupils.asha, owner.token, `?academicYearId=${implied.academicYearId}`),
+      ).toEqual(await cards(pupils.asha, owner.token));
+    });
+
+    it('lets a parent’s database role read only their child’s published rows', async () => {
+      await readyToPublish();
+      const found = await published();
+      const readAs = (childIds: string[]) =>
+        database.transaction(
+          { societyId, institutionIds: [], roleCode: 5, personId: owner.person, childIds },
+          async (tx) =>
+            Number(
+              (
+                await sql<{ n: string }>`
+                  select (select count(*) from published_results where result_publication_id = ${found.id})
+                    + (select count(*) from result_publications where id = ${found.id}) as n`.execute(
+                  tx,
+                )
+              ).rows[0]!.n,
+            ),
+        );
+      expect(await readAs([pupils.asha])).toBe(2);
+      expect(await readAs([pupils.chitra])).toBe(0);
+      expect(await readAs([])).toBe(0);
+      succeeded(await withdraw(found.id, { reason: 'Wrong marks' }), 200, 'withdraw');
+      expect(await readAs([pupils.asha])).toBe(0);
     });
   });
 

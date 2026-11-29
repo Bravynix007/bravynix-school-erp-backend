@@ -23,6 +23,16 @@ describe('ResultPublicationRepository', () => {
     expect(queries[0]!.parameters).toEqual(['exam-1', 'section-1', 1]);
   });
 
+  it('reads the frozen results of an enrolment from the live publications of the year, by exam day', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.publishedOf(tx, 'enrolment-1', 'year-1');
+    expect(queries[0]!.sql).toContain('"r"."student_enrolment_id" = $1');
+    expect(queries[0]!.sql).toContain('"p"."academic_year_id" = $2');
+    expect(queries[0]!.sql).toContain('"p"."publication_status" = $3');
+    expect(queries[0]!.sql).toContain('order by "e"."start_date", "e"."name", "p"."published_at"');
+    expect(queries[0]!.parameters).toEqual(['enrolment-1', 'year-1', 1]);
+  });
+
   it('inserts a publication and its frozen results, writing no result for none', async () => {
     const insert = sqlRecorder([[{ id: 'publication-1' }]]);
     await repository.insert(insert.tx, {

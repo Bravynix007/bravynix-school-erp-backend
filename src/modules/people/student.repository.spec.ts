@@ -324,3 +324,18 @@ describe('StudentRepository.placementSpans', () => {
     expect(parameters).toEqual(['student-1', 1, '2026-11-30', '2026-06-01', '2026-06-01']);
   });
 });
+
+describe('StudentRepository.enrolmentIn', () => {
+  const repository = new StudentRepository();
+
+  it('reads the active enrolment of the student in the year, and nothing when there is none', async () => {
+    const found = recorder([[{ id: 'enrolment-1' }]]);
+    expect(await repository.enrolmentIn(found.tx, 'student-1', 'year-1')).toBe('enrolment-1');
+    expect(found.queries[0]!.sql).toContain(
+      '"student_id" = $1 and "academic_year_id" = $2 and "status" = $3',
+    );
+    expect(found.queries[0]!.parameters).toEqual(['student-1', 'year-1', 1]);
+    const none = recorder();
+    expect(await repository.enrolmentIn(none.tx, 'student-1', 'year-1')).toBeUndefined();
+  });
+});
