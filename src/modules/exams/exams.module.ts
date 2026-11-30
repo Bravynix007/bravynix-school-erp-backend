@@ -12,6 +12,7 @@ import { ExamService } from './exam.service.js';
 import { GradeBandController } from './grade-band.controller.js';
 import { GradeBandRepository } from './grade-band.repository.js';
 import { GradeBandService } from './grade-band.service.js';
+import { MarksSheetAccess } from './marks-sheet.access.js';
 import { MarksSheetListService } from './marks-sheet-list.service.js';
 import { MarksSheetController } from './marks-sheet.controller.js';
 import { MarksSheetNotifier } from './marks-sheet.notifier.js';
@@ -52,6 +53,7 @@ import { SectionResults } from './result-section.js';
     MarksSheetNotifier,
     MarksSheetService,
     MarksSheetListService,
+    MarksSheetAccess,
     SectionResults,
     ResultService,
     ResultPublicationRepository,

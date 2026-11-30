@@ -11,6 +11,7 @@ import {
   StaffDirectory,
   SubjectDirectory,
 } from '../academic-setup/index.js';
+import { MarksSheetAccess } from './marks-sheet.access.js';
 import type { ListMarksSheetsQueryDto } from './marks-sheet.dto.js';
 import { MarksSheetRepository, type MarksSheetListRow } from './marks-sheet.repository.js';
 import {
@@ -30,6 +31,7 @@ export class MarksSheetListService {
     private readonly database: DatabaseService,
     private readonly sheets: MarksSheetRepository,
     private readonly scope: ScopeService,
+    private readonly access: MarksSheetAccess,
     private readonly years: AcademicYearDirectory,
     private readonly subjects: SubjectDirectory,
     private readonly sections: SectionDirectory,
@@ -59,10 +61,7 @@ export class MarksSheetListService {
    * locked or cancelled since). 404 for a sheet the caller does not reach.
    */
   async one(principal: Principal, sheetId: string): Promise<MarksSheetSummary> {
-    const { tenant } = await this.scope.forPrincipal(principal);
-    const sheet = await this.database.transaction(tenant, (tx) => this.sheets.find(tx, sheetId));
-    if (!sheet) throw AppException.notFound();
-    const context = await this.scope.requireInstitution(principal, sheet.institution_id);
+    const context = await this.access.contextOf(principal, sheetId);
     const found = await this.database.transaction(context.tenant, async (tx) => {
       const row = await this.sheets.summaryOf(tx, sheetId);
       return row && { row, names: await this.namesOf(tx, [row]) };

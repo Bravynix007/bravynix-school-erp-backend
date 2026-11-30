@@ -10,6 +10,7 @@ import type {
   SubjectDirectory,
 } from '../academic-setup/index.js';
 import type { MarksSheetListRow, MarksSheetRepository } from './marks-sheet.repository.js';
+import { MarksSheetAccess } from './marks-sheet.access.js';
 import { MarksSheetListService } from './marks-sheet-list.service.js';
 
 const admin = { personId: 'person-1', roleCode: 3, societyId: 'society-1' } as Principal;
@@ -51,12 +52,18 @@ function build() {
     .mockResolvedValue({ tenant } as Awaited<ReturnType<ScopeService['forPrincipal']>>);
   const find = vi.fn<MarksSheetRepository['find']>().mockResolvedValue(row);
   const summaryOf = vi.fn<MarksSheetRepository['summaryOf']>().mockResolvedValue(row);
+  const database = {
+    transaction: (_tenant: TenantContext, work: (tx: Tx) => unknown) => work(tx),
+  } as unknown as DatabaseService;
   const service = new MarksSheetListService(
-    {
-      transaction: (_tenant: TenantContext, work: (tx: Tx) => unknown) => work(tx),
-    } as unknown as DatabaseService,
+    database,
     { list, find, summaryOf } as unknown as MarksSheetRepository,
     { requireInstitution, forPrincipal } as unknown as ScopeService,
+    new MarksSheetAccess(
+      database,
+      { find } as unknown as MarksSheetRepository,
+      { requireInstitution, forPrincipal } as unknown as ScopeService,
+    ),
     { yearToRead } as unknown as AcademicYearDirectory,
     {
       names: vi

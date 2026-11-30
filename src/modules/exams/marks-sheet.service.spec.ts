@@ -16,6 +16,7 @@ import type {
   MarksSheetRepository,
   MarksSheetRow,
 } from './marks-sheet.repository.js';
+import { MarksSheetAccess } from './marks-sheet.access.js';
 import type { MarksSheetNotifier } from './marks-sheet.notifier.js';
 import type { ResultPublicationRepository } from './result-publication.repository.js';
 import { MarksSheetService } from './marks-sheet.service.js';
@@ -180,7 +181,11 @@ function build(
     { placedOn } as unknown as ExamPeople,
     { find: findExam } as unknown as ExamRepository,
     { findLive: findPublication } as unknown as ResultPublicationRepository,
-    { forPrincipal, requireInstitution } as unknown as ScopeService,
+    new MarksSheetAccess(
+      { transaction } as unknown as DatabaseService,
+      { find: findSheet } as unknown as MarksSheetRepository,
+      { forPrincipal, requireInstitution } as unknown as ScopeService,
+    ),
     { tell } as unknown as MarksSheetNotifier,
     { now: () => new Date('2026-08-12T05:00:00.000Z') } as unknown as Clock,
     { ownRecord, names: staffNames } as unknown as StaffDirectory,
