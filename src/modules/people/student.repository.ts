@@ -395,6 +395,22 @@ export class StudentRepository {
     return new Set(rows.map((row) => row.student_id));
   }
 
+  /** The student's active enrolment in the year, if they have one (a student has one per year). */
+  async enrolmentIn(
+    tx: Tx,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<string | undefined> {
+    const row = await tx
+      .selectFrom('student_enrolments')
+      .select('id')
+      .where('student_id', '=', studentId)
+      .where('academic_year_id', '=', academicYearId)
+      .where('status', '=', 1)
+      .executeTakeFirst();
+    return row?.id;
+  }
+
   /** The roll numbers now held in the section in the year: the open placements. */
   async rollNumbersIn(tx: Tx, academicYearId: string, sectionId: string): Promise<string[]> {
     const rows = await tx

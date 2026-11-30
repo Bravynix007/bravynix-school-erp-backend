@@ -86,6 +86,31 @@ export class MarksSheetRepository {
     return (lock ? query.forUpdate() : query).executeTakeFirst();
   }
 
+  /**
+   * The exams and sections in which an enrolment has a mark on a live sheet (Draft, Submitted or Locked) of an active
+   * paper of an active exam in the year, by exam day: what a student's live results are made of.
+   */
+  async markedSections(
+    tx: Tx,
+    enrolmentId: string,
+    academicYearId: string,
+  ): Promise<{ examId: string; sectionId: string }[]> {
+    const rows = await tx
+      .selectFrom('marks_sheet_lines as l')
+      .innerJoin('marks_sheets as s', 's.id', 'l.marks_sheet_id')
+      .innerJoin('exam_papers as p', 'p.id', 's.exam_paper_id')
+      .innerJoin('exams as e', 'e.id', 'p.exam_id')
+      .select(['e.id as examId', 'p.section_id as sectionId'])
+      .distinct()
+      .where('l.student_enrolment_id', '=', enrolmentId)
+      .where('s.sheet_status', '<>', 0)
+      .where('p.status', '=', 1)
+      .where('e.status', '=', 1)
+      .where('e.academic_year_id', '=', academicYearId)
+      .execute();
+    return rows;
+  }
+
   /** The lines of a sheet, by student. */
   linesOf(tx: Tx, sheetId: string): Promise<MarksLineRow[]> {
     return tx

@@ -7,6 +7,23 @@ export type ResultPublicationRow = Selectable<ResultPublicationsTable>;
 export type NewResultPublication = Insertable<ResultPublicationsTable>;
 export type NewPublishedResult = Insertable<PublishedResultsTable>;
 
+/** A published result of one student with the exam and the publication it belongs to: one card of EXM-23. */
+export interface PublishedCardRow {
+  publication_id: string;
+  section_id: string;
+  published_at: Date;
+  exam_id: string;
+  exam_name: string;
+  exam_type: number;
+  start_date: string;
+  total_obtained: string;
+  total_max: number;
+  percentage: string;
+  grade_name: string | null;
+  is_passed: boolean;
+  subject_results: unknown;
+}
+
 /** What a withdrawal writes. */
 export interface Withdrawal {
   withdrawnAt: Date;
@@ -31,6 +48,39 @@ export class ResultPublicationRepository {
       .where('section_id', '=', sectionId)
       .where('publication_status', '=', 1)
       .executeTakeFirst();
+  }
+
+  /**
+   * The frozen results of an enrolment from the live publications of the year, by the day the exam starts. A withdrawn
+   * publication has none: it is no longer a result.
+   */
+  publishedOf(tx: Tx, enrolmentId: string, academicYearId: string): Promise<PublishedCardRow[]> {
+    return tx
+      .selectFrom('published_results as r')
+      .innerJoin('result_publications as p', 'p.id', 'r.result_publication_id')
+      .innerJoin('exams as e', 'e.id', 'p.exam_id')
+      .select([
+        'p.id as publication_id',
+        'p.section_id',
+        'p.published_at',
+        'e.id as exam_id',
+        'e.name as exam_name',
+        'e.exam_type',
+        'e.start_date',
+        'r.total_obtained',
+        'r.total_max',
+        'r.percentage',
+        'r.grade_name',
+        'r.is_passed',
+        'r.subject_results',
+      ])
+      .where('r.student_enrolment_id', '=', enrolmentId)
+      .where('p.academic_year_id', '=', academicYearId)
+      .where('p.publication_status', '=', 1)
+      .orderBy('e.start_date')
+      .orderBy('e.name')
+      .orderBy('p.published_at')
+      .execute();
   }
 
   insert(tx: Tx, values: NewResultPublication): Promise<ResultPublicationRow> {

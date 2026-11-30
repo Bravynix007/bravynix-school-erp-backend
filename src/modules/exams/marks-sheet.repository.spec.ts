@@ -15,6 +15,16 @@ describe('MarksSheetRepository', () => {
     expect(locked.queries[0]!.sql).toMatch(/for update$/);
   });
 
+  it('lists the exams and sections where an enrolment has a mark on a live sheet of the year', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.markedSections(tx, 'enrolment-1', 'year-1');
+    expect(queries[0]!.sql).toContain('select distinct');
+    expect(queries[0]!.sql).toContain('"l"."student_enrolment_id" = $1');
+    expect(queries[0]!.sql).toContain('"s"."sheet_status" <> $2');
+    expect(queries[0]!.sql).toContain('"e"."academic_year_id" = $5');
+    expect(queries[0]!.parameters).toEqual(['enrolment-1', 0, 1, 1, 'year-1']);
+  });
+
   it('lists the lines of a sheet by student', async () => {
     const { tx, queries } = sqlRecorder();
     await repository.linesOf(tx, 'sheet-1');
