@@ -709,16 +709,17 @@ describe('MarksSheetService.cancel', () => {
 
 const owner = principal(1);
 
+const locked = () =>
+  sheet({
+    sheet_status: 3,
+    submitted_at: at,
+    submitted_by: 'person-2',
+    locked_at: at,
+    locked_by: 'person-3',
+  });
+
 describe('MarksSheetService.unlock', () => {
   const reason = 'A mark was entered against the wrong student';
-  const locked = () =>
-    sheet({
-      sheet_status: 3,
-      submitted_at: at,
-      submitted_by: 'person-2',
-      locked_at: at,
-      locked_by: 'person-3',
-    });
 
   it('takes a Locked sheet back to Submitted, clears the verifier, and audits the reason', async () => {
     const t = build({ live: locked() });

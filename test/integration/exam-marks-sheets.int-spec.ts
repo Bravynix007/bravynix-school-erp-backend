@@ -1159,36 +1159,36 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
     });
   });
 
-  describe('EXM-24 unlock', () => {
-    /** A Locked sheet, as the sheet of the paper stands after Submit and Lock. */
-    const lockedSheet = async () => {
-      const draft = await saved({ lines: full() }, annaToken, 201);
-      const id = draft.sheet!.id;
-      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
-      succeeded(await lockIt(id, 2, firstAdmin.token), 200, 'lock');
-      return id;
-    };
-    /** The live publication of the paper's section, written as publishing would. */
-    const publishSection = (status: 0 | 1 = 1) =>
-      asApp(async (tx) => {
-        const { rows } = await sql<{
-          society_id: string;
-          institution_id: string;
-          academic_year_id: string;
-          exam_id: string;
-          section_id: string;
-        }>`select society_id, institution_id, academic_year_id, exam_id, section_id
-             from exam_papers where id = ${paperId}`.execute(tx);
-        const row = rows[0]!;
-        await sql`insert into result_publications (society_id, institution_id, academic_year_id, exam_id,
-                    section_id, publication_status, published_by, withdrawn_at, withdrawn_by, withdraw_reason,
-                    total_students, passed_students)
-                  values (${row.society_id}, ${row.institution_id}, ${row.academic_year_id}, ${row.exam_id},
-                    ${row.section_id}, ${status}, ${owner.person},
-                    ${status === 0 ? sql`now()` : null}, ${status === 0 ? owner.person : null},
-                    ${status === 0 ? 'Republish' : null}, 3, 3)`.execute(tx);
-      });
+  /** A Locked sheet, as the sheet of the paper stands after Submit and Lock. */
+  const lockedSheet = async () => {
+    const draft = await saved({ lines: full() }, annaToken, 201);
+    const id = draft.sheet!.id;
+    succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+    succeeded(await lockIt(id, 2, firstAdmin.token), 200, 'lock');
+    return id;
+  };
+  /** The live publication of the paper's section, written as publishing would. */
+  const publishSection = (status: 0 | 1 = 1) =>
+    asApp(async (tx) => {
+      const { rows } = await sql<{
+        society_id: string;
+        institution_id: string;
+        academic_year_id: string;
+        exam_id: string;
+        section_id: string;
+      }>`select society_id, institution_id, academic_year_id, exam_id, section_id
+           from exam_papers where id = ${paperId}`.execute(tx);
+      const row = rows[0]!;
+      await sql`insert into result_publications (society_id, institution_id, academic_year_id, exam_id,
+                  section_id, publication_status, published_by, withdrawn_at, withdrawn_by, withdraw_reason,
+                  total_students, passed_students)
+                values (${row.society_id}, ${row.institution_id}, ${row.academic_year_id}, ${row.exam_id},
+                  ${row.section_id}, ${status}, ${owner.person},
+                  ${status === 0 ? sql`now()` : null}, ${status === 0 ? owner.person : null},
+                  ${status === 0 ? 'Republish' : null}, 3, 3)`.execute(tx);
+    });
 
+  describe('EXM-24 unlock', () => {
     it('takes a Locked sheet back to Submitted, clears the verifier, audits the reason, and lets it be locked again', async () => {
       const id = await lockedSheet();
       const reason = 'A mark was entered against the wrong student';
