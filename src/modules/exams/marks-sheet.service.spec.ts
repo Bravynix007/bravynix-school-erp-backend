@@ -718,6 +718,12 @@ const locked = () =>
     locked_by: 'person-3',
   });
 
+/** When a mock was first called with the lock flag (its last argument) true. */
+const lockedAt = (mock: { mock: { calls: unknown[][]; invocationCallOrder: number[] } }) =>
+  mock.mock.calls.flatMap((call, index) =>
+    call.at(-1) === true ? [mock.mock.invocationCallOrder[index]!] : [],
+  )[0]!;
+
 describe('MarksSheetService.unlock', () => {
   const reason = 'A mark was entered against the wrong student';
 
@@ -760,12 +766,8 @@ describe('MarksSheetService.unlock', () => {
   it('takes its locks in the order a change of the paper does: the exam, the paper, then the sheet', async () => {
     const t = build({ live: locked() });
     await t.service.unlock(owner, 'sheet-1', { version: 2, reason });
-    const order = (mock: { mock: { calls: unknown[][]; invocationCallOrder: number[] } }) =>
-      mock.mock.calls.flatMap((call, index) =>
-        call.at(-1) === true ? [mock.mock.invocationCallOrder[index]!] : [],
-      )[0]!;
-    expect(order(t.findExam)).toBeLessThan(order(t.findPaper));
-    expect(order(t.findPaper)).toBeLessThan(order(t.findSheet));
+    expect(lockedAt(t.findExam)).toBeLessThan(lockedAt(t.findPaper));
+    expect(lockedAt(t.findPaper)).toBeLessThan(lockedAt(t.findSheet));
   });
 
   it('is 409 RESULT_PUBLISHED while the section’s result is published, changing and auditing nothing', async () => {
