@@ -21,9 +21,11 @@ import { ExamPeople, type ExamStudent } from './exam-people.js';
 import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.js';
 import { ExamPaperService } from './exam-paper.service.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
+import { ResultPublicationRepository } from './result-publication.repository.js';
 import { decimalOf } from './grade-band.rules.js';
 import type {
   CancelMarksSheetDto,
+  UnlockMarksSheetDto,
   SaveMarksSheetDto,
   SaveStudentMarksDto,
 } from './marks-sheet.dto.js';
@@ -94,6 +96,7 @@ export class MarksSheetService {
     private readonly paperService: ExamPaperService,
     private readonly examPeople: ExamPeople,
     private readonly exams: ExamRepository,
+    private readonly publications: ResultPublicationRepository,
     private readonly scope: ScopeService,
     private readonly notifier: MarksSheetNotifier,
     private readonly clock: Clock,
@@ -326,6 +329,42 @@ export class MarksSheetService {
       await this.record(tx, 'marks_sheet.cancelled', updated, {
         before: step.before,
         after: { ...step.after, cancel_reason: body.reason },
+      });
+      return this.shown(tx, paper, updated);
+    });
+  }
+
+  /**
+   * EXM-24: Locked back to Submitted, for a Society Owner who found a mistake after the sheet was verified; the
+   * verifier's stamps are cleared, since the sheet is no longer verified, and the sheet must be locked again. 409
+   * `VERSION_CONFLICT` for a stale version, `INVALID_STATE` for a sheet that is not Locked, and `RESULT_PUBLISHED`
+   * while the section's result of the exam is published, so the frozen result never disagrees with the marks. The exam
+   * is held as publishing holds it, so a publication and an unlock at once have one winner. Audited
+   * `marks_sheet.unlocked` with the reason.
+   */
+  async unlock(
+    principal: Principal,
+    sheetId: string,
+    body: UnlockMarksSheetDto,
+  ): Promise<MarksSheetResource> {
+    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+      if (current.sheet_status !== SheetStatus.Locked) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      await this.exams.find(tx, paper.exam_id, true);
+      if (await this.publications.findLive(tx, paper.exam_id, paper.section_id)) {
+        throw AppException.conflict(ErrorCode.RESULT_PUBLISHED);
+      }
+      const updated = await this.sheets.update(tx, current.id, {
+        sheet_status: SheetStatus.Submitted,
+        locked_at: null,
+        locked_by: null,
+        ...updateStamp(principal.personId),
+      });
+      const step = this.stepOf(current, updated);
+      await this.record(tx, 'marks_sheet.unlocked', updated, {
+        before: { ...step.before, locked_by: current.locked_by },
+        after: { ...step.after, unlock_reason: body.reason },
       });
       return this.shown(tx, paper, updated);
     });

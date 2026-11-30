@@ -145,6 +145,12 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
     reason = 'Wrong paper',
     token = owner.token,
   ) => api('post', `/v1/marks-sheets/${sheetId}/cancel`, token, { version, reason });
+  const unlockIt = (
+    sheetId: string,
+    version: number,
+    reason = 'A mark was entered against the wrong student',
+    token = owner.token,
+  ) => api('post', `/v1/marks-sheets/${sheetId}/unlock`, token, { version, reason });
   const studentMarks = (studentId: string, marks: object[], token = owner.token, exam = examId) =>
     api('put', `/v1/exams/${exam}/students/${studentId}/marks`, token, { marks });
   const list = (query: string, token = owner.token) =>
@@ -1150,6 +1156,164 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       expect((await cancelIt(id, 1, 'Wrong paper', secondAdmin.token)).status).toBe(404);
       expect((await cancelIt(missing, 1)).status).toBe(404);
       expect((await shownAs(owner.token)).sheet).toMatchObject({ sheetStatus: 1 });
+    });
+  });
+
+  describe('EXM-24 unlock', () => {
+    /** A Locked sheet, as the sheet of the paper stands after Submit and Lock. */
+    const lockedSheet = async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      succeeded(await lockIt(id, 2, firstAdmin.token), 200, 'lock');
+      return id;
+    };
+    /** The live publication of the paper's section, written as publishing would. */
+    const publishSection = (status: 0 | 1 = 1) =>
+      asApp(async (tx) => {
+        const { rows } = await sql<{
+          society_id: string;
+          institution_id: string;
+          academic_year_id: string;
+          exam_id: string;
+          section_id: string;
+        }>`select society_id, institution_id, academic_year_id, exam_id, section_id
+             from exam_papers where id = ${paperId}`.execute(tx);
+        const row = rows[0]!;
+        await sql`insert into result_publications (society_id, institution_id, academic_year_id, exam_id,
+                    section_id, publication_status, published_by, withdrawn_at, withdrawn_by, withdraw_reason,
+                    total_students, passed_students)
+                  values (${row.society_id}, ${row.institution_id}, ${row.academic_year_id}, ${row.exam_id},
+                    ${row.section_id}, ${status}, ${owner.person},
+                    ${status === 0 ? sql`now()` : null}, ${status === 0 ? owner.person : null},
+                    ${status === 0 ? 'Republish' : null}, 3, 3)`.execute(tx);
+      });
+
+    it('takes a Locked sheet back to Submitted, clears the verifier, audits the reason, and lets it be locked again', async () => {
+      const id = await lockedSheet();
+      const reason = 'A mark was entered against the wrong student';
+      const done = succeeded(await unlockIt(id, 3, reason), 200, 'unlock').body
+        .data as unknown as Sheet & { sheet: { lockedBy: unknown } };
+      expect(done.sheet).toMatchObject({
+        version: 4,
+        sheetStatus: 2,
+        lockedAt: null,
+        lockedBy: null,
+      });
+      expect(done.sheet).toMatchObject({ submittedBy: { displayName: 'Anna Rao' } });
+      expect(done.lines).toHaveLength(3);
+      expect((await audit(id)).at(-1)).toMatchObject({
+        action: 'marks_sheet.unlocked',
+        institution_id: first,
+        old_values: expect.objectContaining({ sheet_status: 3, locked_by: firstAdmin.person }),
+        new_values: expect.objectContaining({ sheet_status: 2, unlock_reason: reason }),
+      });
+      expect(await sheets(`institutionId=${first}`)).toHaveLength(1);
+      succeeded(await lockIt(id, 4, firstAdmin.token), 200, 'lock again');
+    });
+
+    it('lets the teacher correct the sheet again once it is unlocked', async () => {
+      const id = await lockedSheet();
+      const refused = await save({ version: 3, lines: [mark(enrolments.one, 1)] }, annaToken);
+      expect([refused.status, refused.body.code]).toEqual([409, 'SHEET_NOT_EDITABLE']);
+      succeeded(await unlockIt(id, 3), 200, 'unlock');
+      const corrected = succeeded(
+        await save(
+          {
+            version: 4,
+            lines: [
+              mark(enrolments.one, 41),
+              mark(enrolments.two, null),
+              mark(enrolments.ten, 100),
+            ],
+          },
+          annaToken,
+        ),
+        200,
+        'save',
+      ).body.data as unknown as Sheet;
+      expect(corrected.sheet).toMatchObject({ sheetStatus: 2, version: 5 });
+    });
+
+    it('is 409 RESULT_PUBLISHED while the section’s result is published, and works once it is withdrawn', async () => {
+      const id = await lockedSheet();
+      await publishSection();
+      const blocked = await unlockIt(id, 3);
+      expect([blocked.status, blocked.body.code]).toEqual([409, 'RESULT_PUBLISHED']);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 3, sheetStatus: 3 });
+      expect((await audit(id)).map((row) => row.action)).not.toContain('marks_sheet.unlocked');
+      await asApp((tx) =>
+        sql`update result_publications set publication_status = 0, withdrawn_at = now(),
+              withdrawn_by = ${owner.person}, withdraw_reason = 'Mistake found'
+            where exam_id = ${examId} and publication_status = 1`.execute(tx),
+      );
+      succeeded(await unlockIt(id, 3), 200, 'unlock');
+    });
+
+    it('is not blocked by a publication that was withdrawn', async () => {
+      const id = await lockedSheet();
+      await publishSection(0);
+      succeeded(await unlockIt(id, 3), 200, 'unlock');
+    });
+
+    it('is 409 for a stale version, and for a sheet that is Draft, Submitted or Cancelled', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      for (const version of [1, 2]) {
+        const notLocked = await unlockIt(id, version);
+        expect([notLocked.status, notLocked.body.code]).toEqual([409, 'INVALID_STATE']);
+        if (version === 1) succeeded(await submitIt(id, 1, annaToken), 200, 'submit');
+      }
+      succeeded(await lockIt(id, 2), 200, 'lock');
+      const stale = await unlockIt(id, 2);
+      expect([stale.status, stale.body.code, stale.body.data]).toEqual([
+        409,
+        'VERSION_CONFLICT',
+        { currentVersion: 3 },
+      ]);
+      succeeded(await unlockIt(id, 3), 200, 'unlock');
+      succeeded(await cancelIt(id, 4), 200, 'cancel');
+      const cancelled = await unlockIt(id, 5);
+      expect([cancelled.status, cancelled.body.code]).toEqual([409, 'INVALID_STATE']);
+    });
+
+    it('lets one of two unlocks at once win', async () => {
+      const id = await lockedSheet();
+      const results = await Promise.all([unlockIt(id, 3), unlockIt(id, 3)]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([200, 409]);
+    });
+
+    it('needs a reason of 1 to 500 characters that is not only spaces', async () => {
+      const id = await lockedSheet();
+      for (const body of [
+        { version: 3 },
+        { version: 3, reason: '' },
+        { version: 3, reason: '   ' },
+        { version: 3, reason: 'x'.repeat(501) },
+        { reason: 'Wrong student' },
+      ]) {
+        const res = await api('post', `/v1/marks-sheets/${id}/unlock`, owner.token, body);
+        expect([res.status, res.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      }
+      succeeded(await unlockIt(id, 3, 'x'.repeat(500)), 200, 'unlock');
+    });
+
+    it('is for a Society Owner only: an Admin, a teacher and a parent are refused, and another Society’s Owner finds nothing', async () => {
+      const id = await lockedSheet();
+      expect((await unlockIt(id, 3, undefined, firstAdmin.token)).status).toBe(403);
+      expect((await unlockIt(id, 3, undefined, annaToken)).status).toBe(403);
+      expect((await unlockIt(id, 3, undefined, parentToken)).status).toBe(403);
+      expect((await unlockIt(id, 3, undefined, otherOwner.token)).status).toBe(404);
+      expect((await unlockIt(missing, 3)).status).toBe(404);
+      expect(
+        (
+          await api('post', '/v1/marks-sheets/nope/unlock', owner.token, {
+            version: 3,
+            reason: 'x',
+          })
+        ).status,
+      ).toBe(404);
+      expect((await shownAs(owner.token)).sheet).toMatchObject({ version: 3, sheetStatus: 3 });
     });
   });
 
