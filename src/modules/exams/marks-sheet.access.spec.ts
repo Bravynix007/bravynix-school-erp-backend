@@ -9,8 +9,12 @@ const principal = { personId: 'person-1', roleCode: 3, societyId: 'society-1' } 
 const tenant = { institutionIds: ['inst-1'] } as TenantContext;
 const context: InstitutionContext = { institutionId: 'inst-1', societyId: 'society-1', tenant };
 
-function build(found: Partial<MarksSheetRow> | undefined = { institution_id: 'inst-1' }) {
-  const find = vi.fn<MarksSheetRepository['find']>().mockResolvedValue(found as MarksSheetRow);
+function build(options: { missing?: boolean } = {}) {
+  const find = vi
+    .fn<MarksSheetRepository['find']>()
+    .mockResolvedValue(
+      options.missing ? undefined : ({ institution_id: 'inst-1' } as MarksSheetRow),
+    );
   const forPrincipal = vi
     .fn<ScopeService['forPrincipal']>()
     .mockResolvedValue({ tenant } as Awaited<ReturnType<ScopeService['forPrincipal']>>);
@@ -34,7 +38,7 @@ describe('MarksSheetAccess.contextOf', () => {
   });
 
   it('is 404 for a sheet that is not there, asking nothing of the Institution', async () => {
-    const t = build(undefined);
+    const t = build({ missing: true });
     await expect(t.access.contextOf(principal, 'sheet-1')).rejects.toBeInstanceOf(AppException);
     expect(t.requireInstitution).not.toHaveBeenCalled();
   });
