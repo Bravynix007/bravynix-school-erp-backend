@@ -728,7 +728,12 @@ describe('MarksSheetService.unlock', () => {
     expect(t.update).toHaveBeenCalledWith(
       expect.anything(),
       'sheet-1',
-      expect.objectContaining({ sheet_status: 2, locked_at: null, locked_by: null }),
+      expect.objectContaining({
+        sheet_status: 2,
+        locked_at: null,
+        locked_by: null,
+        updated_by: 'person-1',
+      }),
     );
     expect(t.record).toHaveBeenCalledWith(
       expect.anything(),
@@ -750,6 +755,17 @@ describe('MarksSheetService.unlock', () => {
     expect(t.findExam.mock.invocationCallOrder[0]).toBeLessThan(
       t.findPublication.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it('takes its locks in the order a change of the paper does: the exam, the paper, then the sheet', async () => {
+    const t = build({ live: locked() });
+    await t.service.unlock(owner, 'sheet-1', { version: 2, reason });
+    const order = (mock: { mock: { calls: unknown[][]; invocationCallOrder: number[] } }) =>
+      mock.mock.calls.flatMap((call, index) =>
+        call.at(-1) === true ? [mock.mock.invocationCallOrder[index]!] : [],
+      )[0]!;
+    expect(order(t.findExam)).toBeLessThan(order(t.findPaper));
+    expect(order(t.findPaper)).toBeLessThan(order(t.findSheet));
   });
 
   it('is 409 RESULT_PUBLISHED while the section’s result is published, changing and auditing nothing', async () => {

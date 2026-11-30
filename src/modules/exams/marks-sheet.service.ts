@@ -5,6 +5,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { authorIdsOf } from '../../common/http/author-stamps.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { Clock } from '../../common/time/clock.js';
+import type { VersionedNonBlankReasonDto } from '../../common/validation/reason.dto.js';
 import type { VersionDto } from '../../common/validation/version.dto.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
@@ -23,12 +24,7 @@ import { ExamPaperService } from './exam-paper.service.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { ResultPublicationRepository } from './result-publication.repository.js';
 import { decimalOf } from './grade-band.rules.js';
-import type {
-  CancelMarksSheetDto,
-  UnlockMarksSheetDto,
-  SaveMarksSheetDto,
-  SaveStudentMarksDto,
-} from './marks-sheet.dto.js';
+import type { SaveMarksSheetDto, SaveStudentMarksDto } from './marks-sheet.dto.js';
 import {
   MarksSheetRepository,
   type MarksLineRow,
@@ -254,7 +250,7 @@ export class MarksSheetService {
     sheetId: string,
     body: VersionDto,
   ): Promise<MarksSheetResource> {
-    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+    return this.moved(principal, sheetId, body.version, {}, async (tx, paper, current) => {
       if (current.sheet_status !== SheetStatus.Draft) {
         throw AppException.conflict(ErrorCode.INVALID_STATE);
       }
@@ -285,7 +281,7 @@ export class MarksSheetService {
    * asks for, since the sheet is final from here. Audited `marks_sheet.locked`.
    */
   async lock(principal: Principal, sheetId: string, body: VersionDto): Promise<MarksSheetResource> {
-    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+    return this.moved(principal, sheetId, body.version, {}, async (tx, paper, current) => {
       if (current.sheet_status !== SheetStatus.Submitted) {
         throw AppException.conflict(ErrorCode.INVALID_STATE);
       }
@@ -309,9 +305,9 @@ export class MarksSheetService {
   async cancel(
     principal: Principal,
     sheetId: string,
-    body: CancelMarksSheetDto,
+    body: VersionedNonBlankReasonDto,
   ): Promise<MarksSheetResource> {
-    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
+    return this.moved(principal, sheetId, body.version, {}, async (tx, paper, current) => {
       if (
         current.sheet_status !== SheetStatus.Draft &&
         current.sheet_status !== SheetStatus.Submitted
@@ -345,45 +341,57 @@ export class MarksSheetService {
   async unlock(
     principal: Principal,
     sheetId: string,
-    body: UnlockMarksSheetDto,
+    body: VersionedNonBlankReasonDto,
   ): Promise<MarksSheetResource> {
-    return this.moved(principal, sheetId, body.version, async (tx, paper, current) => {
-      if (current.sheet_status !== SheetStatus.Locked) {
-        throw AppException.conflict(ErrorCode.INVALID_STATE);
-      }
-      await this.exams.find(tx, paper.exam_id, true);
-      if (await this.publications.findLive(tx, paper.exam_id, paper.section_id)) {
-        throw AppException.conflict(ErrorCode.RESULT_PUBLISHED);
-      }
-      const updated = await this.sheets.update(tx, current.id, {
-        sheet_status: SheetStatus.Submitted,
-        locked_at: null,
-        locked_by: null,
-        ...updateStamp(principal.personId),
-      });
-      const step = this.stepOf(current, updated);
-      await this.record(tx, 'marks_sheet.unlocked', updated, {
-        before: { ...step.before, locked_by: current.locked_by },
-        after: { ...step.after, unlock_reason: body.reason },
-      });
-      return this.shown(tx, paper, updated);
-    });
+    // The exam is held first, as a change of the paper holds it (EXM-07, EXM-08), so the two never wait on each other.
+    return this.moved(
+      principal,
+      sheetId,
+      body.version,
+      { holdExam: true },
+      async (tx, paper, current) => {
+        if (current.sheet_status !== SheetStatus.Locked) {
+          throw AppException.conflict(ErrorCode.INVALID_STATE);
+        }
+        if (await this.publications.findLive(tx, paper.exam_id, paper.section_id)) {
+          throw AppException.conflict(ErrorCode.RESULT_PUBLISHED);
+        }
+        const updated = await this.sheets.update(tx, current.id, {
+          sheet_status: SheetStatus.Submitted,
+          locked_at: null,
+          locked_by: null,
+          ...updateStamp(principal.personId),
+        });
+        const step = this.stepOf(current, updated);
+        await this.record(tx, 'marks_sheet.unlocked', updated, {
+          before: { ...step.before, locked_by: current.locked_by },
+          after: { ...step.after, unlock_reason: body.reason },
+        });
+        return this.shown(tx, paper, updated);
+      },
+    );
   }
 
   /**
    * A step in a sheet's life, named by the sheet's ID alone: the paper is held first, then the sheet, as a save takes
-   * them, and a stale `version` is refused before the step looks at the state.
+   * them (the exam before both when the step is one that publishing also holds it for, DDD 13.3), and a stale `version`
+   * is refused before the step looks at the state.
    */
   private async moved(
     principal: Principal,
     sheetId: string,
     version: number,
+    options: { holdExam?: boolean },
     step: (tx: Tx, paper: ExamPaperRow, current: MarksSheetRow) => Promise<ShownSheet>,
   ): Promise<MarksSheetResource> {
     const context = await this.contextOfSheet(principal, sheetId);
     const found = await this.database.transaction(context.tenant, async (tx) => {
       const unlocked = await this.sheets.find(tx, sheetId);
       if (!unlocked) throw AppException.notFound();
+      if (options.holdExam) {
+        const unheld = await this.activePaper(tx, unlocked.exam_paper_id);
+        await this.exams.find(tx, unheld.exam_id, true);
+      }
       const paper = await this.activePaper(tx, unlocked.exam_paper_id, true);
       await this.requireMarker(tx, principal, paper);
       const current = await this.sheets.find(tx, sheetId, true);

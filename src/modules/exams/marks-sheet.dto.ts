@@ -129,28 +129,6 @@ export class ListMarksSheetsQueryDto {
   examId?: string;
 }
 
-/** EXM-16 body (API design 10.15): the version read and why the sheet is cancelled, 1 to 500 characters. */
-export class CancelMarksSheetDto extends VersionDto {
-  @ApiProperty({ minLength: 1, maxLength: 500, example: 'Marks were entered on the wrong paper' })
-  @IsString()
-  @Length(1, 500)
-  @NotBlank()
-  reason!: string;
-}
-
-/** EXM-24 body (API design 10.15): the version read and why the Locked sheet is unlocked, 1 to 500 characters. */
-export class UnlockMarksSheetDto extends VersionDto {
-  @ApiProperty({
-    minLength: 1,
-    maxLength: 500,
-    example: 'A mark was entered against the wrong student',
-  })
-  @IsString()
-  @Length(1, 500)
-  @NotBlank()
-  reason!: string;
-}
-
 /** The most papers one student's marks name: an exam has far fewer. */
 export const MAX_STUDENT_MARKS = 50;
 

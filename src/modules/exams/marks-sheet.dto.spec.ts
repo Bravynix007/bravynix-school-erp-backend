@@ -1,8 +1,6 @@
 import { createValidationPipe } from '../../common/validation/validation.js';
 import { body, problems } from '../../../test/support/dto-validation.js';
 import {
-  CancelMarksSheetDto,
-  UnlockMarksSheetDto,
   ListMarksSheetsQueryDto,
   SaveMarksSheetDto,
   SaveStudentMarksDto,
@@ -86,56 +84,6 @@ describe('ListMarksSheetsQueryDto', () => {
     }
     expect(await problems(query({ institutionId: 'nope' }))).not.toEqual([]);
     expect(await problems(query({ institutionId: uuid, examId: 'nope' }))).not.toEqual([]);
-  });
-});
-
-describe('CancelMarksSheetDto', () => {
-  it('takes a version and a reason of 1 to 500 characters', async () => {
-    expect(
-      await problems(body(CancelMarksSheetDto, { version: 2, reason: 'Wrong paper' })),
-    ).toEqual([]);
-    expect(
-      await problems(body(CancelMarksSheetDto, { version: 2, reason: 'x'.repeat(500) })),
-    ).toEqual([]);
-  });
-
-  it('refuses no reason, an empty, a blank or too long one, and no or a bad version', async () => {
-    for (const value of [
-      { version: 2 },
-      { version: 2, reason: '' },
-      { version: 2, reason: '   ' },
-      { version: 2, reason: 'x'.repeat(501) },
-      { version: 2, reason: 5 },
-      { reason: 'Wrong paper' },
-      { version: '2', reason: 'Wrong paper' },
-    ]) {
-      expect(await problems(body(CancelMarksSheetDto, value))).not.toEqual([]);
-    }
-  });
-});
-
-describe('UnlockMarksSheetDto', () => {
-  it('takes a version and a reason of 1 to 500 characters', async () => {
-    expect(
-      await problems(body(UnlockMarksSheetDto, { version: 2, reason: 'Wrong student' })),
-    ).toEqual([]);
-    expect(
-      await problems(body(UnlockMarksSheetDto, { version: 2, reason: 'x'.repeat(500) })),
-    ).toEqual([]);
-  });
-
-  it('refuses no reason, an empty, a blank or too long one, and no or a bad version', async () => {
-    for (const value of [
-      { version: 2 },
-      { version: 2, reason: '' },
-      { version: 2, reason: '   ' },
-      { version: 2, reason: 'x'.repeat(501) },
-      { version: 2, reason: 5 },
-      { reason: 'Wrong student' },
-      { version: '2', reason: 'Wrong student' },
-    ]) {
-      expect(await problems(body(UnlockMarksSheetDto, value))).not.toEqual([]);
-    }
   });
 });
 

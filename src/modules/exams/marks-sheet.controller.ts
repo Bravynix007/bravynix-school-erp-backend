@@ -6,11 +6,10 @@ import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
+import { VersionedNonBlankReasonDto } from '../../common/validation/reason.dto.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
 import { MarksSheetListService } from './marks-sheet-list.service.js';
 import {
-  CancelMarksSheetDto,
-  UnlockMarksSheetDto,
   ListMarksSheetsQueryDto,
   SaveMarksSheetDto,
   SaveStudentMarksDto,
@@ -119,7 +118,7 @@ export class MarksSheetController {
   cancel(
     @CurrentPrincipal() principal: Principal,
     @Param('sheetId', UuidParamPipe) sheetId: string,
-    @Body() body: CancelMarksSheetDto,
+    @Body() body: VersionedNonBlankReasonDto,
   ): Promise<MarksSheetResource> {
     return this.sheets.cancel(principal, sheetId, body);
   }
@@ -134,7 +133,7 @@ export class MarksSheetController {
   unlock(
     @CurrentPrincipal() principal: Principal,
     @Param('sheetId', UuidParamPipe) sheetId: string,
-    @Body() body: UnlockMarksSheetDto,
+    @Body() body: VersionedNonBlankReasonDto,
   ): Promise<MarksSheetResource> {
     return this.sheets.unlock(principal, sheetId, body);
   }
