@@ -3,7 +3,7 @@ import { ChildContexts } from '../../platform/tenancy/index.js';
 import { AttendanceModule, SectionRoster, StudentAttendanceAccess } from '../attendance/index.js';
 import { DiaryPeople } from '../diary/index.js';
 import { EventPeople } from '../events/index.js';
-import { ExamPeople } from '../exams/index.js';
+import { ExamPeople, StudentResultAccess } from '../exams/index.js';
 import { TimetableChildren, TimetableStaff } from '../timetable/index.js';
 import {
   AcademicSetupModule,
@@ -45,6 +45,7 @@ import { PeopleStaffDirectory } from './people-staff-directory.js';
 import { PeopleStudentAttendance } from './people-student-attendance.js';
 import { PeopleSectionRoster } from './people-section-roster.js';
 import { PeopleExamPeople } from './people-exam-people.js';
+import { PeopleStudentResults } from './people-student-results.js';
 import { PeopleTimetableStaff } from './people-timetable-staff.js';
 import { PeopleSectionStudents } from './people-section-students.js';
 import { PeopleTeachingStaff } from './people-teaching-staff.js';
@@ -59,6 +60,7 @@ import { StaffService } from './staff.service.js';
 import { StudentClassroomService } from './student-classroom.service.js';
 import { ChildAccess } from './child-access.js';
 import { StudentContext } from './student-context.js';
+import { StudentReadAccess } from './student-read-access.js';
 import { StudentIdentityController } from './student-identity.controller.js';
 import { StudentIdentityRepository } from './student-identity.repository.js';
 import { StudentIdentityService } from './student-identity.service.js';
@@ -141,8 +143,11 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     { provide: TimetableStaff, useExisting: PeopleTimetableStaff },
     PeopleExamPeople,
     { provide: ExamPeople, useExisting: PeopleExamPeople },
+    PeopleStudentResults,
+    { provide: StudentResultAccess, useExisting: PeopleStudentResults },
     PeopleSectionRoster,
     { provide: SectionRoster, useExisting: PeopleSectionRoster },
+    StudentReadAccess,
     PeopleStudentAttendance,
     { provide: StudentAttendanceAccess, useExisting: PeopleStudentAttendance },
     PeopleStaffDirectory,
@@ -158,6 +163,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     TimetableChildren,
     TimetableStaff,
     ExamPeople,
+    StudentResultAccess,
     SectionRoster,
     StudentAttendanceAccess,
     StaffDirectory,
