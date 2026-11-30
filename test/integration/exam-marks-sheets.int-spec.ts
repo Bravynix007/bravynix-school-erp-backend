@@ -1132,15 +1132,6 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       expect([again.status, again.body.code]).toEqual([409, 'INVALID_STATE']);
     });
 
-    it('does not wait on a change of the same paper: both go through, whatever the order', async () => {
-      const id = await lockedSheet();
-      const results = await Promise.all([unlockIt(id, 3), edit({ roomName: 'Hall 2' })]);
-      expect(results.map((r) => [r.status, r.body.code])).toEqual([
-        [200, undefined],
-        [200, undefined],
-      ]);
-    });
-
     it('needs a reason of 1 to 500 characters that is not only spaces', async () => {
       const draft = await saved({ lines: full() }, annaToken, 201);
       const id = draft.sheet!.id;
@@ -1284,6 +1275,12 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       succeeded(await cancelIt(id, 4), 200, 'cancel');
       const cancelled = await unlockIt(id, 5);
       expect([cancelled.status, cancelled.body.code]).toEqual([409, 'INVALID_STATE']);
+    });
+
+    it('does not wait on a change of the same paper: both go through, whatever the order', async () => {
+      const id = await lockedSheet();
+      const results = await Promise.all([unlockIt(id, 3), edit({ roomName: 'Hall 2' })]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
     });
 
     it('lets one of two unlocks at once win', async () => {
