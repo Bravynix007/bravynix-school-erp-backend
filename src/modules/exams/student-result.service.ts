@@ -29,10 +29,11 @@ interface LiveResult {
 }
 
 /**
- * EXM-23 (API design 10.16): a student's results in an academic year, one card per exam. A parent reads the published
- * results of their own child only, as they were frozen, and a withdrawn publication is no longer there. An Owner or an
- * Admin of the Institution, and a teacher for a student of their own sections, also read the results that are only live
- * (marks entered, not yet published). Who may read a student is People's to say (`StudentResultAccess`).
+ * EXM-23 (API design 10.16): a student's results in an academic year, one card per exam, and the years to choose
+ * among. A parent reads the published results of their own child only, as they were frozen, and a withdrawn
+ * publication is no longer there. An Owner or an Admin of the Institution, and a teacher for a student of their own
+ * sections, also read the results that are only live (marks entered, not yet published). Who may read a student is
+ * People's to say (`StudentResultAccess`).
  */
 @Injectable()
 export class StudentResultService {
@@ -62,11 +63,13 @@ export class StudentResultService {
     const parent = principal.roleCode === RoleCode.StudentParent;
     const found = await this.database.transaction(context.tenant, async (tx) => {
       const yearId = await this.years.yearToRead(tx, context.institutionId, query.academicYearId);
+      const choices = await this.years.choices(tx, context.institutionId);
       const enrolmentId = await this.access.enrolmentIn(tx, studentId, yearId);
-      if (enrolmentId === undefined) return { yearId, published: [], live: [] };
+      if (enrolmentId === undefined) return { yearId, choices, published: [], live: [] };
       const published = await this.publications.publishedOf(tx, enrolmentId, yearId);
       return {
         yearId,
+        choices,
         published,
         live: parent
           ? []
@@ -83,7 +86,12 @@ export class StudentResultService {
       ...found.published.map(publishedCard),
       ...found.live.map(({ exam, student, papers }) => liveCard(exam, student, papers, verifiers)),
     ];
-    return { studentId, academicYearId: found.yearId, results: orderedCards(cards) };
+    return {
+      studentId,
+      academicYearId: found.yearId,
+      years: found.choices,
+      results: orderedCards(cards),
+    };
   }
 
   /** The student's results that are not published: marks in a section of an exam with no live publication. */

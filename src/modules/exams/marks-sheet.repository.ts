@@ -38,6 +38,25 @@ export class MarksSheetRepository {
     tx: Tx,
     filter: { academicYearId: string; sheetStatus: number; examId?: string },
   ): Promise<MarksSheetListRow[]> {
+    return this.summaries(tx)
+      .where('s.academic_year_id', '=', filter.academicYearId)
+      .where('s.sheet_status', '=', filter.sheetStatus)
+      .$if(filter.examId !== undefined, (query) => query.where('e.id', '=', filter.examId!))
+      .orderBy('s.submitted_at')
+      .orderBy('p.exam_date')
+      .orderBy('s.id')
+      .execute() as Promise<MarksSheetListRow[]>;
+  }
+
+  /** One sheet of any state, a Cancelled one too, as a list shows it; `undefined` when its paper or exam is removed. */
+  summaryOf(tx: Tx, id: string): Promise<MarksSheetListRow | undefined> {
+    return this.summaries(tx).where('s.id', '=', id).executeTakeFirst() as Promise<
+      MarksSheetListRow | undefined
+    >;
+  }
+
+  /** The sheets with their paper and exam and the count of their lines, of the active papers of active exams. */
+  private summaries(tx: Tx) {
     return tx
       .selectFrom('marks_sheets as s')
       .innerJoin('exam_papers as p', 'p.id', 's.exam_paper_id')
@@ -65,15 +84,8 @@ export class MarksSheetRepository {
           .where('l.is_absent', '=', true)
           .as('absent_count'),
       ])
-      .where('s.academic_year_id', '=', filter.academicYearId)
-      .where('s.sheet_status', '=', filter.sheetStatus)
       .where('p.status', '=', 1)
-      .where('e.status', '=', 1)
-      .$if(filter.examId !== undefined, (query) => query.where('e.id', '=', filter.examId!))
-      .orderBy('s.submitted_at')
-      .orderBy('p.exam_date')
-      .orderBy('s.id')
-      .execute() as Promise<MarksSheetListRow[]>;
+      .where('e.status', '=', 1);
   }
 
   /** The paper's live sheet (Draft, Submitted or Locked; a Cancelled one frees the paper), `forUpdate` when it is to change. */

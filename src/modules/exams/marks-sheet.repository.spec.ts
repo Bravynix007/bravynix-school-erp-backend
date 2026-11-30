@@ -99,12 +99,12 @@ describe('MarksSheetRepository.find and list', () => {
     const { tx, queries } = sqlRecorder();
     await repository.list(tx, { academicYearId: 'year-1', sheetStatus: 2 });
     const { sql, parameters } = queries[0]!;
-    expect(sql).toContain('"s"."academic_year_id" = $2');
-    expect(sql).toContain('"s"."sheet_status" = $3');
-    expect(sql).toContain('"p"."status" = $4');
-    expect(sql).toContain('"e"."status" = $5');
+    expect(sql).toContain('"p"."status" = $2');
+    expect(sql).toContain('"e"."status" = $3');
+    expect(sql).toContain('"s"."academic_year_id" = $4');
+    expect(sql).toContain('"s"."sheet_status" = $5');
     expect(sql).not.toContain('"e"."id" = $6');
-    expect(parameters).toEqual([true, 'year-1', 2, 1, 1]);
+    expect(parameters).toEqual([true, 1, 1, 'year-1', 2]);
     expect(sql).toMatch(/order by "s"."submitted_at", "p"."exam_date", "s"."id"$/);
     expect(sql).toContain('"line_count"');
     expect(sql).toContain('"absent_count"');
@@ -114,6 +114,18 @@ describe('MarksSheetRepository.find and list', () => {
     const { tx, queries } = sqlRecorder();
     await repository.list(tx, { academicYearId: 'year-1', sheetStatus: 1, examId: 'exam-1' });
     expect(queries[0]!.sql).toContain('"e"."id" = $6');
-    expect(queries[0]!.parameters).toEqual([true, 'year-1', 1, 1, 1, 'exam-1']);
+    expect(queries[0]!.parameters).toEqual([true, 1, 1, 'year-1', 1, 'exam-1']);
+  });
+
+  it('reads one sheet of any state, still of an active paper of an active exam', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.summaryOf(tx, 'sheet-1');
+    const { sql, parameters } = queries[0]!;
+    expect(sql).toContain('"s"."id" = $4');
+    expect(sql).not.toContain('"s"."sheet_status"');
+    expect(sql).toContain('"p"."status" = $2');
+    expect(sql).toContain('"e"."status" = $3');
+    expect(parameters).toEqual([true, 1, 1, 'sheet-1']);
+    expect(sql).toContain('"line_count"');
   });
 });

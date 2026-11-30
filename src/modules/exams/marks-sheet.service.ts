@@ -16,7 +16,6 @@ import {
   type Tx,
 } from '../../platform/database/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
-import { ScopeService, type InstitutionContext } from '../../platform/tenancy/index.js';
 import { StaffDirectory } from '../academic-setup/index.js';
 import { ExamPeople, type ExamStudent } from './exam-people.js';
 import { ExamPaperRepository, type ExamPaperRow } from './exam-paper.repository.js';
@@ -24,6 +23,7 @@ import { ExamPaperService } from './exam-paper.service.js';
 import { ExamRepository, type ExamRow } from './exam.repository.js';
 import { ResultPublicationRepository } from './result-publication.repository.js';
 import { decimalOf } from './grade-band.rules.js';
+import { MarksSheetAccess } from './marks-sheet.access.js';
 import type { SaveMarksSheetDto, SaveStudentMarksDto } from './marks-sheet.dto.js';
 import {
   MarksSheetRepository,
@@ -93,7 +93,7 @@ export class MarksSheetService {
     private readonly examPeople: ExamPeople,
     private readonly exams: ExamRepository,
     private readonly publications: ResultPublicationRepository,
-    private readonly scope: ScopeService,
+    private readonly access: MarksSheetAccess,
     private readonly notifier: MarksSheetNotifier,
     private readonly clock: Clock,
     private readonly staff: StaffDirectory,
@@ -395,7 +395,7 @@ export class MarksSheetService {
     options: { holdExam?: boolean },
     step: (tx: Tx, paper: ExamPaperRow, current: MarksSheetRow) => Promise<ShownSheet>,
   ): Promise<MarksSheetResource> {
-    const context = await this.contextOfSheet(principal, sheetId);
+    const context = await this.access.contextOf(principal, sheetId);
     const found = await this.database.transaction(context.tenant, async (tx) => {
       const unlocked = await this.sheets.find(tx, sheetId);
       if (!unlocked) throw AppException.notFound();
@@ -576,14 +576,6 @@ export class MarksSheetService {
     const exam = await this.exams.find(tx, paper.exam_id);
     if (!exam) throw AppException.notFound();
     return exam;
-  }
-
-  /** The Institution of a sheet named by its ID alone, which the caller must reach (404 otherwise). */
-  private async contextOfSheet(principal: Principal, sheetId: string): Promise<InstitutionContext> {
-    const { tenant } = await this.scope.forPrincipal(principal);
-    const found = await this.database.transaction(tenant, (tx) => this.sheets.find(tx, sheetId));
-    if (!found) throw AppException.notFound();
-    return this.scope.requireInstitution(principal, found.institution_id);
   }
 
   /** The paper, active (404 otherwise), `forUpdate` when it is to be held. */
