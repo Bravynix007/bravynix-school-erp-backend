@@ -914,6 +914,20 @@ describe('MarksSheetService.saveStudent', () => {
       expect(cleared.saved.marks[0]!.remarks).toBeNull();
     });
 
+    it('is kept as sent with the first mark of a paper that has no sheet yet', async () => {
+      const t = twoPapers({ live: sheet(), lines: held });
+      const saved = await t.service.saveStudent(
+        admin,
+        'exam-1',
+        's-e1',
+        asked([one('paper-2', 40, 'x')]),
+      );
+      expect(t.saveLines.mock.calls[0]![1]).toEqual([
+        expect.objectContaining({ student_enrolment_id: 'e1', obtained_marks: 40, remarks: 'x' }),
+      ]);
+      expect(saved.marks[0]!.remarks).toBe('x');
+    });
+
     it('is nothing on a paper that has no sheet yet, and a mark that changes nothing writes nothing', async () => {
       const t = twoPapers({ live: sheet(), lines: held });
       const saved = await t.service.saveStudent(
