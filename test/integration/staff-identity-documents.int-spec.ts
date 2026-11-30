@@ -660,7 +660,8 @@ describe('a staff member’s Aadhaar number and documents', () => {
       const own = await profile(ana, teacher);
       expect(own.status).toBe(200);
       expect(own.body.data).not.toHaveProperty('aadhaarMasked');
-      expect(JSON.stringify(own.body)).not.toContain('0124');
+      // The body carries random UUIDs that can hold any digits, so it is the name of the field that is looked for.
+      expect(JSON.stringify(own.body)).not.toMatch(/aadhaar/i);
     });
   });
 
