@@ -1,3 +1,4 @@
+import { AppException } from '../../common/http/app-exception.js';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
 import type { PersonDirectory } from '../../platform/identity/index.js';
@@ -45,12 +46,17 @@ function build() {
   const list = vi.fn<MarksSheetRepository['list']>().mockResolvedValue([row]);
   const yearToRead = vi.fn<AcademicYearDirectory['yearToRead']>().mockResolvedValue('year-1');
   const requireInstitution = vi.fn<ScopeService['requireInstitution']>().mockResolvedValue(context);
+  const forPrincipal = vi
+    .fn<ScopeService['forPrincipal']>()
+    .mockResolvedValue({ tenant } as Awaited<ReturnType<ScopeService['forPrincipal']>>);
+  const find = vi.fn<MarksSheetRepository['find']>().mockResolvedValue(row);
+  const summaryOf = vi.fn<MarksSheetRepository['summaryOf']>().mockResolvedValue(row);
   const service = new MarksSheetListService(
     {
       transaction: (_tenant: TenantContext, work: (tx: Tx) => unknown) => work(tx),
     } as unknown as DatabaseService,
-    { list } as unknown as MarksSheetRepository,
-    { requireInstitution } as unknown as ScopeService,
+    { list, find, summaryOf } as unknown as MarksSheetRepository,
+    { requireInstitution, forPrincipal } as unknown as ScopeService,
     { yearToRead } as unknown as AcademicYearDirectory,
     {
       names: vi
@@ -75,7 +81,7 @@ function build() {
         ),
     } as unknown as PersonDirectory,
   );
-  return { service, list, yearToRead, requireInstitution };
+  return { service, list, find, summaryOf, yearToRead, requireInstitution, forPrincipal };
 }
 
 describe('MarksSheetListService.list', () => {
@@ -129,5 +135,41 @@ describe('MarksSheetListService.list', () => {
       sheetStatus: 3,
       examId: 'exam-1',
     });
+  });
+});
+
+describe('MarksSheetListService.one', () => {
+  it('shows one sheet of any state as a list shows it, after checking its Institution is in reach', async () => {
+    const t = build();
+    t.summaryOf.mockResolvedValue({ ...row, sheet_status: 3 });
+    const sheet = await t.service.one(admin, 'sheet-1');
+    expect(t.requireInstitution).toHaveBeenCalledWith(admin, 'inst-1');
+    expect(t.summaryOf).toHaveBeenCalledWith(expect.anything(), 'sheet-1');
+    expect(sheet).toMatchObject({
+      id: 'sheet-1',
+      sheetStatus: 3,
+      paper: { id: 'paper-1', subject: { name: 'Mathematics' } },
+      exam: { name: 'Unit Test 1' },
+    });
+  });
+
+  it('is 404 for a sheet that does not exist, and reads no Institution then', async () => {
+    const t = build();
+    t.find.mockResolvedValue(undefined);
+    await expect(t.service.one(admin, 'sheet-1')).rejects.toBeInstanceOf(AppException);
+    expect(t.requireInstitution).not.toHaveBeenCalled();
+  });
+
+  it('is 404 for a sheet whose Institution is out of reach', async () => {
+    const t = build();
+    t.requireInstitution.mockRejectedValue(AppException.notFound());
+    await expect(t.service.one(admin, 'sheet-1')).rejects.toBeInstanceOf(AppException);
+    expect(t.summaryOf).not.toHaveBeenCalled();
+  });
+
+  it('is 404 for a sheet whose paper or exam was removed', async () => {
+    const t = build();
+    t.summaryOf.mockResolvedValue(undefined);
+    await expect(t.service.one(admin, 'sheet-1')).rejects.toBeInstanceOf(AppException);
   });
 });

@@ -132,6 +132,14 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
       succeeded(await cardsOf(studentId, token, query), 200, 'student results').body
         .data as unknown as { studentId: string; academicYearId: string; results: StudentCard[] }
     ).results;
+  const yearsOf = async (studentId: string, token: string, query = '') =>
+    (
+      succeeded(await cardsOf(studentId, token, query), 200, 'student results').body
+        .data as unknown as {
+        academicYearId: string;
+        years: { id: string; name: string; isCurrent: boolean }[];
+      }
+    ).years;
   const live = async (token = owner.token) =>
     succeeded(await results(`?sectionId=${sectionA}`, token), 200, 'results').body
       .data as unknown as Result;
@@ -1021,6 +1029,37 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
         404,
       );
       expect((await cardsOf(pupils.asha, owner.token, '?academicYearId=x')).status).toBe(400);
+    });
+
+    it('offers a parent every year of the child’s Institution, so they can go back through them', async () => {
+      const earlier = await kit.year(owner.token, first, {
+        name: '2025-2026',
+        startDate: '2025-06-01',
+        endDate: '2026-03-31',
+      });
+      try {
+        const offered = await yearsOf(pupils.asha, parentToken);
+        expect(offered.map((year) => [year.name, year.isCurrent])).toEqual([
+          ['2026-2027', true],
+          ['2025-2026', false],
+        ]);
+        // Each offered year can be read, and a year with no enrolment has no result.
+        for (const year of offered) {
+          expect(
+            (await cardsOf(pupils.asha, parentToken, `?academicYearId=${year.id}`)).status,
+          ).toBe(200);
+        }
+        expect(await cards(pupils.asha, parentToken, `?academicYearId=${earlier}`)).toEqual([]);
+        // The staff are offered the same years, and a year of another Institution is still 404.
+        expect(await yearsOf(pupils.asha, owner.token, `?academicYearId=${earlier}`)).toEqual(
+          offered,
+        );
+        expect(
+          (await cardsOf(pupils.asha, parentToken, `?academicYearId=${otherYear}`)).status,
+        ).toBe(404);
+      } finally {
+        succeeded(await api('delete', `/v1/academic-years/${earlier}`, owner.token), 200, 'delete');
+      }
     });
 
     it('answers the same for the current year named or left out', async () => {

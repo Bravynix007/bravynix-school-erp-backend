@@ -155,6 +155,8 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
     api('put', `/v1/exams/${exam}/students/${studentId}/marks`, token, { marks });
   const list = (query: string, token = owner.token) =>
     api('get', `/v1/marks-sheets?${query}`, token);
+  const one = (sheetId: string, token = owner.token) =>
+    api('get', `/v1/marks-sheets/${sheetId}`, token);
   const sheets = async (query: string, token = owner.token) =>
     succeeded(await list(query, token), 200, 'marks sheets').body.data as unknown as {
       id: string;
@@ -981,6 +983,55 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       }
       expect((await list(`institutionId=${first}&academicYearId=${missing}`)).status).toBe(404);
       expect((await list(`institutionId=${first}&academicYearId=${secondYear}`)).status).toBe(404);
+    });
+  });
+
+  describe('EXM-25 one sheet', () => {
+    it('shows a sheet by its ID in any state, a Cancelled one too, as a list shows it', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      const shown = succeeded(await one(id), 200, 'sheet').body.data as unknown as {
+        id: string;
+        sheetStatus: number;
+        paper: { id: string; subject: { name: string } };
+        studentCount: number;
+      };
+      expect([shown.id, shown.sheetStatus, shown.paper.id, shown.paper.subject.name]).toEqual([
+        id,
+        1,
+        paperId,
+        'Mathematics',
+      ]);
+      expect(shown.studentCount).toBe(3);
+      await lock(id);
+      expect(
+        (succeeded(await one(id), 200, 'locked').body.data as unknown as { sheetStatus: number })
+          .sheetStatus,
+      ).toBe(3);
+    });
+
+    it('still shows a sheet cancelled since, so a notice about it opens', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      await cancel(draft.sheet!.id);
+      expect(
+        (
+          succeeded(await one(draft.sheet!.id), 200, 'cancelled').body.data as unknown as {
+            sheetStatus: number;
+          }
+        ).sheetStatus,
+      ).toBe(0);
+    });
+
+    it('is open to an Owner and to an Admin of the Institution, and to no one else', async () => {
+      const draft = await saved({ lines: full() }, annaToken, 201);
+      const id = draft.sheet!.id;
+      expect((await one(id, firstAdmin.token)).status).toBe(200);
+      expect((await one(id, annaToken)).status).toBe(403);
+      expect((await one(id, parentToken)).status).toBe(403);
+      expect((await one(id, secondAdmin.token)).status).toBe(404);
+      expect((await one(id, otherOwner.token)).status).toBe(404);
+      expect((await one(missing)).status).toBe(404);
+      expect((await one('nope')).status).toBe(404);
     });
   });
 

@@ -96,6 +96,20 @@ export class MarksSheetController {
   @Policy({
     roles: ADMINS,
     scope: 'institution',
+    operationId: 'EXM-25',
+    rule: 'One marks sheet by its ID, in any state, as a list shows it with its paper (a notice about a sheet names it by ID); an Owner or an Admin of its Institution; 404 for a sheet out of reach or whose paper or exam is removed',
+  })
+  @Get('marks-sheets/:sheetId')
+  sheet(
+    @CurrentPrincipal() principal: Principal,
+    @Param('sheetId', UuidParamPipe) sheetId: string,
+  ): Promise<MarksSheetSummary> {
+    return this.list.one(principal, sheetId);
+  }
+
+  @Policy({
+    roles: ADMINS,
+    scope: 'institution',
     operationId: 'EXM-15',
     rule: 'Locks a Submitted marks sheet, which makes it final; the admin who locks it is “Verified By”; versioned (409 VERSION_CONFLICT), 409 INVALID_STATE for a sheet that is not Submitted; audited',
   })

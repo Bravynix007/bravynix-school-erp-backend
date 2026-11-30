@@ -34,6 +34,10 @@ const published = {
   is_passed: true,
   subject_results: [],
 } satisfies PublishedCardRow;
+const yearChoices = [
+  { id: 'year-1', name: '2026-27', isCurrent: true },
+  { id: 'year-0', name: '2025-26', isCurrent: false },
+];
 const result: SectionResult = {
   papers: [
     {
@@ -79,6 +83,7 @@ function build(
     .fn<StudentResultAccess['enrolmentIn']>()
     .mockResolvedValue('enrolment' in options ? options.enrolment : 'enrolment-1');
   const yearToRead = vi.fn<AcademicYearDirectory['yearToRead']>().mockResolvedValue('year-1');
+  const choices = vi.fn<AcademicYearDirectory['choices']>().mockResolvedValue(yearChoices);
   const publishedOf = vi
     .fn<ResultPublicationRepository['publishedOf']>()
     .mockResolvedValue(options.published ?? []);
@@ -99,10 +104,20 @@ function build(
     { markedSections } as unknown as MarksSheetRepository,
     { find } as unknown as ExamRepository,
     { of } as unknown as SectionResults,
-    { yearToRead } as unknown as AcademicYearDirectory,
+    { yearToRead, choices } as unknown as AcademicYearDirectory,
     { describe } as unknown as PersonDirectory,
   );
-  return { service, contextOf, enrolmentIn, yearToRead, publishedOf, markedSections, of, describe };
+  return {
+    service,
+    contextOf,
+    enrolmentIn,
+    yearToRead,
+    choices,
+    publishedOf,
+    markedSections,
+    of,
+    describe,
+  };
 }
 
 describe('StudentResultService.read', () => {
@@ -117,6 +132,8 @@ describe('StudentResultService.read', () => {
     expect(shown.studentId).toBe('student-1');
     expect(shown.academicYearId).toBe('year-1');
     expect(shown.results.map((card) => card.exam.name)).toEqual(['Term 1']);
+    expect(shown.years).toEqual(yearChoices);
+    expect(t.choices).toHaveBeenCalledWith(expect.anything(), 'inst-1');
     expect(t.markedSections).not.toHaveBeenCalled();
     expect(t.of).not.toHaveBeenCalled();
   });
@@ -154,6 +171,7 @@ describe('StudentResultService.read', () => {
     const t = build({ enrolment: undefined });
     const shown = await t.service.read(principal(3), 'student-1', {});
     expect(shown.results).toEqual([]);
+    expect(shown.years).toEqual(yearChoices);
     expect(t.publishedOf).not.toHaveBeenCalled();
   });
 
