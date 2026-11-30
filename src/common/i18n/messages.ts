@@ -126,6 +126,8 @@ const en: Catalogue = {
   // Results (API design 10.16)
   ALREADY_PUBLISHED:
     'This result is already published for the section; withdraw it to publish again',
+  RESULT_PUBLISHED:
+    'The section’s result is published from these marks; withdraw it before unlocking the sheet',
   SHEETS_NOT_LOCKED:
     'Every marks sheet of the section must be locked before its result is published',
   NO_GRADE_BANDS: 'Add the Institution’s grade bands before publishing a result',

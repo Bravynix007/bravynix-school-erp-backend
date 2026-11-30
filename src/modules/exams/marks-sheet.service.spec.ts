@@ -17,6 +17,7 @@ import type {
   MarksSheetRow,
 } from './marks-sheet.repository.js';
 import type { MarksSheetNotifier } from './marks-sheet.notifier.js';
+import type { ResultPublicationRepository } from './result-publication.repository.js';
 import { MarksSheetService } from './marks-sheet.service.js';
 
 const principal = (roleCode: number) =>
@@ -111,6 +112,7 @@ function build(
     lines?: MarksLineRow[];
     roster?: string[];
     own?: { staffMemberId: string; homeInstitutionId: string } | null;
+    published?: boolean;
   } = {},
 ) {
   const tx = {} as Tx;
@@ -151,6 +153,9 @@ function build(
   const findExam = vi
     .fn<ExamRepository['find']>()
     .mockResolvedValue({ id: 'exam-1', name: 'Unit Test 1' } as ExamRow);
+  const findPublication = vi
+    .fn<ResultPublicationRepository['findLive']>()
+    .mockResolvedValue(options.published ? ({ id: 'pub-1' } as never) : undefined);
   const forPrincipal = vi
     .fn<ScopeService['forPrincipal']>()
     .mockResolvedValue({ tenant, societyId: 'society-1' } as Awaited<
@@ -174,6 +179,7 @@ function build(
     { contextOfPaper, contextOfExam } as unknown as ExamPaperService,
     { placedOn } as unknown as ExamPeople,
     { find: findExam } as unknown as ExamRepository,
+    { findLive: findPublication } as unknown as ResultPublicationRepository,
     { forPrincipal, requireInstitution } as unknown as ScopeService,
     { tell } as unknown as MarksSheetNotifier,
     { now: () => new Date('2026-08-12T05:00:00.000Z') } as unknown as Clock,
@@ -187,6 +193,8 @@ function build(
     service,
     findPaper,
     findLive,
+    findExam,
+    findPublication,
     findSheet,
     requireInstitution,
     tell,
@@ -696,6 +704,112 @@ describe('MarksSheetService.cancel', () => {
       ).toMatchObject({ status: 409, code: 'INVALID_STATE' });
       expect(t.update).not.toHaveBeenCalled();
     }
+  });
+});
+
+const owner = principal(1);
+
+const locked = () =>
+  sheet({
+    sheet_status: 3,
+    submitted_at: at,
+    submitted_by: 'person-2',
+    locked_at: at,
+    locked_by: 'person-3',
+  });
+
+/** When a mock was first called with the lock flag (its last argument) true. */
+const lockedAt = (mock: { mock: { calls: unknown[][]; invocationCallOrder: number[] } }) =>
+  mock.mock.calls.flatMap((call, index) =>
+    call.at(-1) === true ? [mock.mock.invocationCallOrder[index]!] : [],
+  )[0]!;
+
+describe('MarksSheetService.unlock', () => {
+  const reason = 'A mark was entered against the wrong student';
+
+  it('takes a Locked sheet back to Submitted, clears the verifier, and audits the reason', async () => {
+    const t = build({ live: locked() });
+    t.update.mockResolvedValueOnce(sheet({ sheet_status: 2, version: 3, submitted_at: at }));
+    await t.service.unlock(owner, 'sheet-1', { version: 2, reason });
+    expect(t.update).toHaveBeenCalledWith(
+      expect.anything(),
+      'sheet-1',
+      expect.objectContaining({
+        sheet_status: 2,
+        locked_at: null,
+        locked_by: null,
+        updated_by: 'person-1',
+      }),
+    );
+    expect(t.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        action: 'marks_sheet.unlocked',
+        before: expect.objectContaining({ sheet_status: 3, locked_by: 'person-3' }),
+        after: expect.objectContaining({ sheet_status: 2, unlock_reason: reason }),
+      }),
+    );
+    expect(t.removeLines).not.toHaveBeenCalled();
+    expect(t.tell).not.toHaveBeenCalled();
+  });
+
+  it('holds the exam as publishing does, before it looks for a live publication', async () => {
+    const t = build({ live: locked() });
+    await t.service.unlock(owner, 'sheet-1', { version: 2, reason });
+    expect(t.findExam).toHaveBeenCalledWith(expect.anything(), 'exam-1', true);
+    expect(t.findPublication).toHaveBeenCalledWith(expect.anything(), 'exam-1', 'section-1');
+    expect(t.findExam.mock.invocationCallOrder[0]).toBeLessThan(
+      t.findPublication.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('takes its locks in the order a change of the paper does: the exam, the paper, then the sheet', async () => {
+    const t = build({ live: locked() });
+    await t.service.unlock(owner, 'sheet-1', { version: 2, reason });
+    expect(lockedAt(t.findExam)).toBeLessThan(lockedAt(t.findPaper));
+    expect(lockedAt(t.findPaper)).toBeLessThan(lockedAt(t.findSheet));
+  });
+
+  it('is 409 RESULT_PUBLISHED while the section’s result is published, changing and auditing nothing', async () => {
+    const t = build({ live: locked(), published: true });
+    expect(await refusal(t.service.unlock(owner, 'sheet-1', { version: 2, reason }))).toMatchObject(
+      { status: 409, code: 'RESULT_PUBLISHED' },
+    );
+    expect(t.update).not.toHaveBeenCalled();
+    expect(t.record).not.toHaveBeenCalled();
+  });
+
+  it('is 409 for a stale version first, then for a sheet that is not Locked', async () => {
+    expect(
+      await refusal(
+        build({ live: locked(), published: true }).service.unlock(owner, 'sheet-1', {
+          version: 1,
+          reason,
+        }),
+      ),
+    ).toMatchObject({ status: 409, code: 'VERSION_CONFLICT' });
+    for (const sheetStatus of [0, 1, 2]) {
+      const t = build({ live: sheet({ sheet_status: sheetStatus }), published: true });
+      expect(
+        await refusal(t.service.unlock(owner, 'sheet-1', { version: 2, reason })),
+      ).toMatchObject({ status: 409, code: 'INVALID_STATE' });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.findPublication).not.toHaveBeenCalled();
+    }
+  });
+
+  it('is 404 for a sheet out of reach, and for one whose paper was removed', async () => {
+    expect(
+      await refusal(build({ live: null }).service.unlock(owner, 'sheet-1', { version: 2, reason })),
+    ).toMatchObject({ status: 404 });
+    expect(
+      await refusal(
+        build({ live: locked(), paper: paper({ status: 0 }) }).service.unlock(owner, 'sheet-1', {
+          version: 2,
+          reason,
+        }),
+      ),
+    ).toMatchObject({ status: 404 });
   });
 });
 

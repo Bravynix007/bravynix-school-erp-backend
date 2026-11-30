@@ -6,10 +6,10 @@ import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
+import { VersionedNonBlankReasonDto } from '../../common/validation/reason.dto.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
 import { MarksSheetListService } from './marks-sheet-list.service.js';
 import {
-  CancelMarksSheetDto,
   ListMarksSheetsQueryDto,
   SaveMarksSheetDto,
   SaveStudentMarksDto,
@@ -22,6 +22,7 @@ import type {
 import { MarksSheetService } from './marks-sheet.service.js';
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
+const OWNERS = [RoleCode.SocietyOwner];
 const MARKERS = [...ADMINS, RoleCode.TeacherStaff];
 
 /** EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 and 10.15): the marks of a paper (PRD 7.11 steps 5 and 6). */
@@ -117,9 +118,24 @@ export class MarksSheetController {
   cancel(
     @CurrentPrincipal() principal: Principal,
     @Param('sheetId', UuidParamPipe) sheetId: string,
-    @Body() body: CancelMarksSheetDto,
+    @Body() body: VersionedNonBlankReasonDto,
   ): Promise<MarksSheetResource> {
     return this.sheets.cancel(principal, sheetId, body);
+  }
+
+  @Policy({
+    roles: OWNERS,
+    scope: 'institution',
+    operationId: 'EXM-24',
+    rule: 'Unlocks a Locked marks sheet back to Submitted with a reason (1 to 500 characters), to fix a mistake found after verification; a Society Owner only (403 for anyone else); versioned (409 VERSION_CONFLICT), 409 INVALID_STATE for a sheet that is not Locked, 409 RESULT_PUBLISHED while the section’s result of the exam is published (withdraw it first); the verifier’s stamps are cleared; audited with the reason',
+  })
+  @Post('marks-sheets/:sheetId/unlock')
+  unlock(
+    @CurrentPrincipal() principal: Principal,
+    @Param('sheetId', UuidParamPipe) sheetId: string,
+    @Body() body: VersionedNonBlankReasonDto,
+  ): Promise<MarksSheetResource> {
+    return this.sheets.unlock(principal, sheetId, body);
   }
 
   @Policy({
