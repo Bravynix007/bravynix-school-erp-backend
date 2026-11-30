@@ -10,6 +10,13 @@ export interface YearSpan {
   endDate: string;
 }
 
+/** A year as a screen offers it to be chosen. */
+export interface YearChoice {
+  id: string;
+  name: string;
+  isCurrent: boolean;
+}
+
 /**
  * What the Academic setup module tells other modules about an Institution's academic years. The `academic_years`
  * table stays private to it (SDD 9.3 rule 1). It reads under the caller's row-level security.
@@ -55,6 +62,12 @@ export class AcademicYearDirectory {
   ): Promise<(YearSpan & { id: string }) | undefined> {
     const year = await this.years.overlapping(tx, institutionId, from, to);
     return year && { id: year.id, startDate: year.start_date, endDate: year.end_date };
+  }
+
+  /** The active years of the Institution, the one that starts latest first, for a screen that offers them to choose. */
+  async choices(tx: Tx, institutionId: string): Promise<YearChoice[]> {
+    const rows = await this.years.active(tx, institutionId);
+    return rows.map((row) => ({ id: row.id, name: row.name, isCurrent: row.is_current }));
   }
 
   /** The current academic year of the Institution, or `null` when none is set. */

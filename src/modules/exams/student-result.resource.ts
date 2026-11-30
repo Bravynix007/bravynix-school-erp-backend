@@ -1,3 +1,4 @@
+import type { YearChoice } from '../academic-setup/index.js';
 import { decimalOf } from './grade-band.rules.js';
 import type { PublishedCardRow } from './result-publication.repository.js';
 import { frozenSubjects, type FrozenSubject } from './result-publication.rules.js';
@@ -30,10 +31,14 @@ export interface StudentResultCard {
   subjects: ResultSubjectResource[];
 }
 
-/** EXM-23: a student's results in an academic year, one card per exam, by the day the exam starts. */
+/**
+ * EXM-23: a student's results in an academic year, one card per exam, by the day the exam starts, and the years of the
+ * student's Institution to choose among (the latest start first), so a parent can go back through every year.
+ */
 export interface StudentResultsResource {
   studentId: string;
   academicYearId: string;
+  years: YearChoice[];
   results: StudentResultCard[];
 }
 

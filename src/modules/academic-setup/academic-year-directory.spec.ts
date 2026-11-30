@@ -10,15 +10,18 @@ const build = (found?: AcademicYearRow) => {
   const find = vi.fn<AcademicYearRepository['find']>().mockResolvedValue(found);
   const currentOf = vi.fn<AcademicYearRepository['currentOf']>().mockResolvedValue(found);
   const overlapping = vi.fn<AcademicYearRepository['overlapping']>().mockResolvedValue(found);
+  const active = vi.fn<AcademicYearRepository['active']>().mockResolvedValue(found ? [found] : []);
   return {
     directory: new AcademicYearDirectory({
       find,
       currentOf,
       overlapping,
+      active,
     } as unknown as AcademicYearRepository),
     find,
     currentOf,
     overlapping,
+    active,
   };
 };
 
@@ -77,6 +80,17 @@ describe('AcademicYearDirectory', () => {
         code: 'REFERENCE_INACTIVE',
         options: { errors: [{ field: 'academicYearId', code: 'REFERENCE_INACTIVE' }] },
       });
+    });
+  });
+
+  describe('choices', () => {
+    it('lists the active years of the Institution with the one that is current, as a screen offers them', async () => {
+      const t = build(year({ id: 'year-9', name: '2026-2027', is_current: true }));
+      expect(await t.directory.choices(tx, 'institution-1')).toEqual([
+        { id: 'year-9', name: '2026-2027', isCurrent: true },
+      ]);
+      expect(t.active).toHaveBeenCalledWith(tx, 'institution-1');
+      expect(await build().directory.choices(tx, 'institution-1')).toEqual([]);
     });
   });
 
