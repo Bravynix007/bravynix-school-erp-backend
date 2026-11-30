@@ -175,7 +175,7 @@ export class MarksSheetService {
       examPaperId: mark.examPaperId,
       isAbsent: mark.isAbsent,
       obtainedMarks: mark.obtainedMarks,
-      remarks: mark.remarks ?? null,
+      remarks: mark.remarks,
     }));
     requireStudentMarksShape(wanted);
     const context = await this.paperService.contextOfExam(principal, examId);
@@ -199,13 +199,12 @@ export class MarksSheetService {
       const saved: StudentMarksResource['marks'] = [];
       for (const mark of wanted) {
         const paper = papers.get(mark.examPaperId)!;
-        const line: SheetLine = {
+        const { sheet, line } = await this.saveOneLine(tx, principal, paper, {
           studentEnrolmentId: enrolments.get(mark.examPaperId)!,
           isAbsent: mark.isAbsent,
           obtainedMarks: mark.obtainedMarks,
           remarks: mark.remarks,
-        };
-        const sheet = await this.saveOneLine(tx, principal, paper, line);
+        });
         saved.push({
           examPaperId: paper.id,
           marksSheet: { id: sheet.id, version: sheet.version, sheetStatus: sheet.sheet_status },
@@ -219,24 +218,36 @@ export class MarksSheetService {
     return { examId, studentId, marks };
   }
 
-  /** One line of a student on the paper's live sheet: the Draft is created for a paper with none, a Locked sheet never changes. */
+  /**
+   * One line of a student on the paper's live sheet: the Draft is created for a paper with none, a Locked sheet never
+   * changes. A line that leaves `remarks` out keeps the remark the student's line holds, and `null` clears it; the line
+   * as saved comes back with the sheet.
+   */
   private async saveOneLine(
     tx: Tx,
     principal: Principal,
     paper: ExamPaperRow,
-    line: SheetLine,
-  ): Promise<MarksSheetRow> {
+    asked: Omit<SheetLine, 'remarks'> & { remarks?: string | null },
+  ): Promise<{ sheet: MarksSheetRow; line: SheetLine }> {
     const current = await this.sheets.findLive(tx, paper.id, true);
-    if (!current) return this.create(tx, principal, paper, [line]);
+    if (!current) {
+      const line = { ...asked, remarks: asked.remarks ?? null };
+      return { sheet: await this.create(tx, principal, paper, [line]), line };
+    }
     if (current.sheet_status === SheetStatus.Locked) {
       throw AppException.conflict(ErrorCode.SHEET_NOT_EDITABLE);
     }
     const stored = (await this.sheets.linesOf(tx, current.id)).map(lineOf);
+    const held = stored.find((other) => other.studentEnrolmentId === asked.studentEnrolmentId);
+    const line = {
+      ...asked,
+      remarks: asked.remarks === undefined ? (held?.remarks ?? null) : asked.remarks,
+    };
     const wanted = [
-      ...stored.filter((other) => other.studentEnrolmentId !== line.studentEnrolmentId),
+      ...stored.filter((other) => other.studentEnrolmentId !== asked.studentEnrolmentId),
       line,
     ];
-    return this.change(tx, principal, paper, current, wanted);
+    return { sheet: await this.change(tx, principal, paper, current, wanted), line };
   }
 
   /**
