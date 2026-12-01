@@ -18,6 +18,7 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateIf,
   ValidateNested,
 } from 'class-validator';
 import { PageQueryDto } from '../../common/pagination/pagination.js';
@@ -366,6 +367,19 @@ export class SetStaffSubjectsDto {
   @ArrayUnique()
   @IsUUID('all', { each: true })
   subjectIds!: string[];
+}
+
+/** STF-16: the photo of a staff member; `null` takes it off. */
+export class SetStaffPhotoDto {
+  @ApiProperty({
+    format: 'uuid',
+    nullable: true,
+    description: 'A Ready file of purpose 4 in the home Institution; `null` takes the photo off',
+  })
+  @LowerCaseUuid()
+  @ValidateIf((_dto, value: unknown) => value !== null)
+  @IsUUID()
+  photoFileId!: string | null;
 }
 
 /** STF-10: the whole list of extra Institutions, besides the home one; an empty list clears it. */

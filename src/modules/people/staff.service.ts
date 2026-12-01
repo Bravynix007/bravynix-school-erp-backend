@@ -38,6 +38,7 @@ import {
   type EmergencyContactDto,
   type ListStaffQueryDto,
   type SetStaffInstitutionsDto,
+  type SetStaffPhotoDto,
   type SetStaffSubjectsDto,
   type UpdateStaffDto,
 } from './staff.dto.js';
@@ -634,6 +635,47 @@ export class StaffService {
       });
       return this.resourceOf(tx, current);
     });
+  }
+
+  /**
+   * STF-16: sets or takes off the photo of an active staff member, for the Owners and Admins of their home Institution
+   * and for the staff member themselves (API design 15.2, purpose 4). The photo is a Ready file of purpose 4 in the home
+   * Institution that no other record holds (400 `INVALID_VALUE`); the photo it replaces is swept once nothing points at
+   * it (DDD 16.4). The same photo again writes nothing. Audited `staff.updated`; `version` moves, as for any change of
+   * the record. 404 for a deactivated record, and for a teacher, any record but their own.
+   */
+  async setPhoto(principal: Principal, id: string, body: SetStaffPhotoDto): Promise<StaffResource> {
+    const context = await this.context.of(principal, id);
+    const withIdentity = principal.roleCode !== RoleCode.TeacherStaff;
+    return this.database
+      .transaction(context.tenant, async (tx) => {
+        const current = await this.context.lockedActive(tx, id);
+        const [educations, contacts] = await this.lists(tx, id);
+        if (current.photo_file_id === body.photoFileId) {
+          return this.resourceIn(tx, current, educations, contacts, withIdentity);
+        }
+        await this.requireReferences(
+          tx,
+          { photoFileId: body.photoFileId },
+          { institutionId: current.home_institution_id },
+        );
+        const row = await this.staff.update(tx, id, {
+          photo_file_id: body.photoFileId,
+          ...updateStamp(principal.personId),
+        });
+        await this.audit.record(tx, {
+          action: 'staff.updated',
+          institutionId: row.home_institution_id,
+          entityType: 'staff_member',
+          entityId: id,
+          before: { photoFileId: current.photo_file_id },
+          after: { photoFileId: row.photo_file_id },
+        });
+        return this.resourceIn(tx, row, educations, contacts, withIdentity);
+      })
+      .catch((error: unknown) => {
+        throw translate(error);
+      });
   }
 
   /**

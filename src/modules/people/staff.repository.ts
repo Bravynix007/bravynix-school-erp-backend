@@ -144,6 +144,18 @@ export class StaffRepository {
     return row !== undefined;
   }
 
+  /** Is the file the photo of this person's own active record? */
+  async isOwnPhoto(tx: Tx, fileId: string, userId: string): Promise<boolean> {
+    const row = await tx
+      .selectFrom('staff_members')
+      .select('id')
+      .where('photo_file_id', '=', fileId)
+      .where('user_id', '=', userId)
+      .where('status', '=', 1)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** The home Institutions of the active records in the caller's Society, each once. */
   async activeHomeIds(tx: Tx): Promise<string[]> {
     const rows = await tx

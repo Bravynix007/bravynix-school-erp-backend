@@ -40,7 +40,9 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
     (_name, purpose, types, audited, keepsName, days) => {
       expect(PURPOSES[purpose]).toEqual({
         contentTypes: types,
-        uploadRoles: ADMINS,
+        // The staff member uploads their own photo (API design 15.2).
+        uploadRoles:
+          purpose === FilePurpose.StaffPhoto ? [...ADMINS, RoleCode.TeacherStaff] : ADMINS,
         auditedDownload: audited,
         keepsName,
         isPublic: purpose === FilePurpose.EventImage,

@@ -10,7 +10,7 @@ export interface FileToOpen {
 /**
  * Who, besides the Owners and Admins of its Institution, may open a file (API design 15.2). Files knows no record, so
  * the module that owns a purpose answers for it (SDD 9.3 rule 7): People says whether a staff member may open the
- * file of one of their own documents. A purpose nobody answers for is refused, and a refusal is a 404, as for any
+ * file of one of their own documents, their own photo or the photo of a student they teach. A purpose nobody answers for is refused, and a refusal is a 404, as for any
  * file the caller does not reach. The call runs in the caller's transaction, under row-level security.
  *
  * A parent has no Institution scope, so People also names the child a file belongs to (`parentTenant`): the tenant

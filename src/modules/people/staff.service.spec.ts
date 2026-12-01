@@ -629,6 +629,65 @@ describe('StaffService', () => {
     });
   });
 
+  describe('setPhoto (STF-16)', () => {
+    const teacher = { ...owner, personId: 'user-1', roleCode: 4 } as Principal;
+
+    it('links a Ready photo of the home Institution, with the stamp, and audits before and after', async () => {
+      const t = build(staff({ photo_file_id: null }));
+      await t.service.setPhoto(owner, 'staff-1', { photoFileId: 'file-1' });
+      expect(t.requireReady.mock.calls[0]![1]).toBe('file-1');
+      expect(t.requireReady.mock.calls[0]![2]).toEqual({
+        purpose: 4,
+        institutionId: 'institution-1',
+      });
+      expect(t.update.mock.calls[0]![2]).toMatchObject({
+        photo_file_id: 'file-1',
+        updated_by: 'owner-1',
+      });
+      expect(t.record.mock.calls[0]![1]).toMatchObject({
+        action: 'staff.updated',
+        entityId: 'staff-1',
+        before: { photoFileId: null },
+        after: { photoFileId: 'file-1' },
+      });
+    });
+
+    it('takes the photo off without checking a file', async () => {
+      const t = build(staff({ photo_file_id: 'file-1' }));
+      await t.service.setPhoto(owner, 'staff-1', { photoFileId: null });
+      expect(t.requireReady).not.toHaveBeenCalled();
+      expect(t.update.mock.calls[0]![2]).toMatchObject({ photo_file_id: null });
+    });
+
+    it('writes and audits nothing for the photo the record already has', async () => {
+      const t = build(staff({ photo_file_id: 'file-1' }));
+      await t.service.setPhoto(owner, 'staff-1', { photoFileId: 'file-1' });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.record).not.toHaveBeenCalled();
+    });
+
+    it('lets a teacher change their own photo, answered without the Aadhaar key', async () => {
+      const t = build();
+      const profile = await t.service.setPhoto(teacher, 'staff-1', { photoFileId: 'file-1' });
+      expect(profile).not.toHaveProperty('aadhaarMasked');
+      expect(t.update).toHaveBeenCalledTimes(1);
+    });
+
+    it('is 404 for a teacher on another person’s record, and for a deactivated record', async () => {
+      const other = { ...teacher, personId: 'user-9' } as Principal;
+      const t = build();
+      expect(
+        await fail(t.service.setPhoto(other, 'staff-1', { photoFileId: 'file-1' })),
+      ).toMatchObject({ status: 404 });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(
+        await fail(
+          build(staff({ status: 0 })).service.setPhoto(owner, 'staff-1', { photoFileId: null }),
+        ),
+      ).toMatchObject({ status: 404 });
+    });
+  });
+
   describe('deactivate (STF-05)', () => {
     it('marks the record, ends the staff sessions in the Society, and audits the count', async () => {
       const t = build();
