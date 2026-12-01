@@ -63,7 +63,8 @@ describe('a notice reaches its receivers', () => {
   let outsider: SignedInPerson;
   let sent: PushMessage[][];
 
-  const occurredAt = new Date(Date.now() - 3_600_000);
+  // Now and not an hour ago: in the first hour of a month that is last month, which has no partition in a fresh database.
+  const occurredAt = new Date();
 
   const notice = (fields: Partial<Notice> = {}): Notice => ({
     societyId,
