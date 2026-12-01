@@ -227,6 +227,27 @@ describe('FeeAccountEditService.setConcession', () => {
     ]);
   });
 
+  it('refuses a total one paisa below what was paid, and takes a total equal to it', async () => {
+    const paid = { account: account({ paid_amount: '900.00' }) };
+    const below = await refusal(
+      build(paid).service.setConcession(principal, 'acc-1', {
+        version: 3,
+        additionalConcessionAmount: '100.01',
+      }),
+    );
+    expect([below.status, below.code]).toEqual([422, 'WOULD_OVERPAY']);
+    const t = build(paid);
+    await t.service.setConcession(principal, 'acc-1', {
+      version: 3,
+      additionalConcessionAmount: '100.00',
+    });
+    expect(t.update).toHaveBeenCalledWith(
+      tx,
+      'acc-1',
+      expect.objectContaining({ total_payable_amount: '900.00' }),
+    );
+  });
+
   it('refuses a stale version, an account that is gone or closed, a structure that is gone, and a closed year', async () => {
     const body = { version: 3, additionalConcessionAmount: '1.00' };
     const stale = await refusal(
@@ -403,6 +424,29 @@ describe('FeeAccountEditService.setInstalments', () => {
     expect(t.upsertInstalments.mock.calls[0]![1].map((entry) => entry.amount_paid)).toEqual([
       '300.00',
       '100.00',
+    ]);
+  });
+
+  it('writes the paid share of an instalment whose amount stayed as it was but whose share moved', async () => {
+    const t = build({
+      account: account({ total_payable_amount: '150.00', paid_amount: '70.00' }),
+      instalments: [
+        instalment(1, '50.00', '50.00', true),
+        instalment(2, '50.00', '20.00', true),
+        instalment(3, '50.00', '0.00', true),
+      ],
+    });
+    await t.service.setInstalments(principal, 'acc-1', amountsBody('60.00', '50.00', '40.00'));
+    expect(
+      t.upsertInstalments.mock.calls[0]![1].map((entry) => [
+        entry.instalment_no,
+        entry.amount_due,
+        entry.amount_paid,
+      ]),
+    ).toEqual([
+      [1, '60.00', '60.00'],
+      [2, '50.00', '10.00'],
+      [3, '40.00', '0.00'],
     ]);
   });
 

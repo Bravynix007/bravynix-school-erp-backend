@@ -325,6 +325,8 @@ export class FeeAccountEditService {
         };
       }),
     );
+    const lines = await this.accounts.breakdown(tx, account.id);
+    const instalments = await this.accounts.instalments(tx, [account.id]);
     await this.audit.record(tx, {
       action,
       institutionId: account.institution_id,
@@ -332,17 +334,9 @@ export class FeeAccountEditService {
       entityType: 'fee_account',
       entityId: account.id,
       before: auditView(account, held.lines, held.instalments),
-      after: auditView(
-        updated,
-        await this.accounts.breakdown(tx, account.id),
-        await this.accounts.instalments(tx, [account.id]),
-      ),
+      after: auditView(updated, lines, instalments),
     });
-    return {
-      account: updated,
-      lines: await this.accounts.breakdown(tx, account.id),
-      instalments: await this.accounts.instalments(tx, [account.id]),
-    };
+    return { account: updated, lines, instalments };
   }
 }
 
@@ -359,7 +353,12 @@ function linesOf(lines: readonly BreakdownLine[]): LineFigures[] {
 function exceeds(field: string, max: bigint): AppException {
   return new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.DISCOUNT_EXCEEDS_TOTAL, {
     errors: [
-      { field, code: 'MAX', message: `At most ${fromCents(max)}`, params: { max: fromCents(max) } },
+      {
+        field,
+        code: ErrorCode.DISCOUNT_EXCEEDS_TOTAL,
+        message: `At most ${fromCents(max)}`,
+        params: { max: fromCents(max) },
+      },
     ],
   });
 }
