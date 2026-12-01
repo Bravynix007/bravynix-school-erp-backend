@@ -43,8 +43,8 @@ export class FeeAccountSync {
    * extra concession stays up to what the new total allows; the amounts an admin set on instalments stay while the
    * plan has the same number of them and the structure is the same. What a student has paid fills the oldest
    * instalment first. Each account that already existed and changes is audited, with what it held before and after,
-   * in the same transaction (`fee_account.rebilled`). 422 `WOULD_OVERPAY` (with `studentEnrolmentIds`) when the new total is less than a student has
-   * paid, and nothing is written. Answers how many accounts were written.
+   * in the same transaction (`fee_account.rebilled`). 422 `WOULD_OVERPAY` (with `studentEnrolmentIds`) when the new
+   * total is less than a student has paid, and nothing is written. Answers how many accounts were written.
    */
   async bill(
     tx: Tx,
@@ -181,6 +181,20 @@ export class FeeAccountSync {
     return created.length + updates.length;
   }
 
+  /**
+   * Closes these accounts (their enrolment was cancelled, or no structure bills them now), each audited like any other
+   * change to an account. A closed account keeps its lines, instalments and receipts. Answers how many were closed.
+   */
+  async close(tx: Tx, accounts: readonly FeeAccountRow[]): Promise<number> {
+    const open = accounts.filter((account) => account.account_status === 1);
+    for (const account of open) {
+      const changes = { account_status: 0, ...updateStamp() };
+      await this.accounts.update(tx, account.id, changes);
+      await this.auditRebilled(tx, account, changes);
+    }
+    return open.length;
+  }
+
   /** One audit entry for an account that was billed again, unless the figures it keeps are the same. */
   private async auditRebilled(
     tx: Tx,
@@ -202,12 +216,17 @@ export class FeeAccountSync {
   }
 }
 
-/** What the audit log keeps of an account that is billed again: its structure, its total and its concession. */
+/**
+ * What the audit log keeps of an account that is billed again: its structure, its lines' total and discounts, its
+ * total payable and its concession.
+ */
 function rebilledView(
   account: Pick<
     FeeAccountRow,
     | 'student_enrolment_id'
     | 'fee_structure_id'
+    | 'base_amount'
+    | 'category_discount_amount'
     | 'total_payable_amount'
     | 'additional_concession_amount'
     | 'account_status'
@@ -216,6 +235,8 @@ function rebilledView(
   return {
     student_enrolment_id: account.student_enrolment_id,
     fee_structure_id: account.fee_structure_id,
+    base_amount: account.base_amount,
+    category_discount_amount: account.category_discount_amount,
     total_payable_amount: account.total_payable_amount,
     additional_concession_amount: account.additional_concession_amount,
     account_status: account.account_status,

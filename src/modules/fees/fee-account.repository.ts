@@ -39,12 +39,13 @@ export class FeeAccountRepository {
       .execute();
   }
 
-  /** The accounts that bill through a structure, locked in ID order. */
-  ofStructure(tx: Tx, feeStructureId: string): Promise<FeeAccountRow[]> {
+  /** The accounts that bill through a structure (the open ones only, when asked), locked in ID order. */
+  ofStructure(tx: Tx, feeStructureId: string, openOnly = false): Promise<FeeAccountRow[]> {
     return tx
       .selectFrom('student_fee_accounts')
       .selectAll()
       .where('fee_structure_id', '=', feeStructureId)
+      .$if(openOnly, (query) => query.where('account_status', '=', 1))
       .orderBy('id')
       .forUpdate()
       .execute();

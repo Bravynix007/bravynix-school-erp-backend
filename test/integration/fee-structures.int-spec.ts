@@ -45,6 +45,32 @@ const categories = (...rows: [string, string, string?][]) =>
     displayOrder,
   }));
 
+/** The categories of a structure as an edit sends them back, with these changes by name. */
+const sentBack = (
+  structure: Structure,
+  changes: Record<string, object | null> = {},
+  extra: object[] = [],
+) => [
+  ...structure.categories.flatMap((category, displayOrder) => {
+    const change = changes[category.categoryName];
+    if (change === null) return [];
+    return [
+      {
+        id: category.id,
+        categoryName: category.categoryName,
+        amount: category.amount,
+        discountAmount: category.discountAmount,
+        displayOrder,
+        ...change,
+      },
+    ];
+  }),
+  ...extra,
+];
+
+const idOf = (structure: Structure, name: string) =>
+  structure.categories.find((category) => category.categoryName === name)!.id;
+
 const parentEmail = `${Math.random().toString(36).slice(2)}@parent.test`;
 const guardian = {
   firstName: 'Ravi',
@@ -55,7 +81,7 @@ const guardian = {
   isEmergencyContact: true,
 };
 
-describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
+describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let database: DatabaseService;
@@ -108,6 +134,14 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
     succeeded(res, 201, 'fee structure').body.data as unknown as Structure;
   const applying = (query: string, token = owner.token) =>
     api('get', `/v1/fee-structures?${query}`, token);
+  const edit = (id: string, fields: object, token = owner.token) =>
+    api('patch', `/v1/fee-structures/${id}`, token, fields);
+  const remove = (id: string, token = owner.token) =>
+    api('delete', `/v1/fee-structures/${id}`, token);
+  const stored = (id: string) =>
+    database.transaction(asOwner(), (tx) =>
+      tx.selectFrom('fee_structures').selectAll().where('id', '=', id).executeTakeFirstOrThrow(),
+    );
   const asOwner = () => ({
     societyId: societyA,
     institutionIds: [first],
@@ -150,6 +184,10 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
       () => 'written',
       (error: { constraint?: string; code?: string }) => error.constraint ?? error.code,
     );
+
+  /** Closes the academic year, as an admin does once the next one is current. */
+  const closeYear = () =>
+    setRow(sql`update academic_years set is_current = false, status = 0 where id = ${year}`);
 
   /** The enrolment of a student. */
   const enrolmentOf = (studentId: string) =>
@@ -1029,6 +1067,646 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
     });
   });
 
+  describe('FEE-04 edit', () => {
+    it('reprices, renames, adds and removes categories, and recomputes every account under the structure', async () => {
+      const structure = await added(await add());
+      const before = (await accountOf(diya))!;
+      // Diya has her own discount on Transport, which stays while the category does.
+      await database.transaction(asOwner(), async (tx) => {
+        await tx
+          .updateTable('student_fee_account_lines')
+          .set({ student_discount_amount: '500.00' })
+          .where('fee_account_id', '=', before.id)
+          .where('fee_structure_category_id', '=', idOf(structure, 'Transport'))
+          .execute();
+        await tx
+          .updateTable('student_fee_accounts')
+          .set({
+            category_discount_amount: '2500.00',
+            total_payable_amount: '39500.00',
+          })
+          .where('id', '=', before.id)
+          .execute();
+      });
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(
+          structure,
+          {
+            Tuition: { categoryName: 'Tuition fee', amount: '32000.00', discountAmount: '2000.00' },
+          },
+          [{ categoryName: 'Lab', amount: '1500.00' }],
+        ),
+      });
+      expect(res.status).toBe(200);
+      const edited = res.body.data as unknown as Structure;
+      expect(edited).toMatchObject({
+        version: 2,
+        totalAmount: '43500.00',
+        affectedStudentCount: 3,
+        categories: [
+          { categoryName: 'Tuition fee', amount: '32000.00' },
+          { categoryName: 'Transport', amount: '12000.00' },
+          { categoryName: 'Lab', amount: '1500.00' },
+        ],
+      });
+      expect(edited.categories[0]!.id).toBe(idOf(structure, 'Tuition'));
+      const rows = await accounts();
+      expect(rows).toHaveLength(3);
+      const diyaAccount = rows.find((row) => row.student_id === diya)!;
+      expect(diyaAccount).toMatchObject({
+        id: before.id,
+        base_amount: '45500.00',
+        category_discount_amount: '2500.00',
+        total_payable_amount: '43000.00',
+        version: 3,
+      });
+      expect(
+        diyaAccount.lines.map((line) => [line.category_name, line.student_discount_amount]),
+      ).toEqual([
+        ['Lab', '0.00'],
+        ['Transport', '500.00'],
+        ['Tuition fee', '0.00'],
+      ]);
+      expect(diyaAccount.instalments.map((i) => i.amount_due)).toEqual([
+        '14333.33',
+        '14333.33',
+        '14333.34',
+      ]);
+      const eshanAccount = rows.find((row) => row.student_id === eshan)!;
+      expect(eshanAccount.total_payable_amount).toBe('43500.00');
+      const entries = await audit(structure.id);
+      expect(entries.map((entry) => entry.action)).toEqual([
+        'fee_structure.created',
+        'fee_structure.updated',
+      ]);
+      // Each of the three accounts is audited with what it held before and after the edit.
+      const rebills = await rebilled(diyaAccount.id);
+      expect(rebills).toHaveLength(1);
+      expect(rebills[0]!.old_values).toMatchObject({ total_payable_amount: '39500.00' });
+      expect(rebills[0]!.new_values).toMatchObject({ total_payable_amount: '43000.00' });
+      expect(entries[1]!.old_values).toMatchObject({ total_amount: '40000.00' });
+      expect(entries[1]!.new_values).toMatchObject({
+        total_amount: '43500.00',
+        affected_students: 3,
+        paid_accounts: 0,
+      });
+    });
+
+    it('takes a category off the accounts when it is removed, and frees its name', async () => {
+      const structure = await added(await add());
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, { Transport: null }, [
+          { categoryName: 'Transport', amount: '999.00' },
+        ]),
+      });
+      expect(res.status).toBe(200);
+      const rows = await accounts();
+      for (const row of rows) {
+        expect(row.lines.map((line) => [line.category_name, line.base_amount])).toEqual([
+          ['Transport', '999.00'],
+          ['Tuition', '30000.00'],
+        ]);
+        expect(row.total_payable_amount).toBe('28999.00');
+      }
+    });
+
+    it('lets two categories swap names', async () => {
+      const structure = await added(await add());
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, {
+          Tuition: { categoryName: 'Transport' },
+          Transport: { categoryName: 'Tuition' },
+        }),
+      });
+      expect(res.status).toBe(200);
+      expect((res.body.data as unknown as Structure).categories.map((c) => c.categoryName)).toEqual(
+        ['Transport', 'Tuition'],
+      );
+    });
+
+    it('changes the dates, keeping the amounts an admin set while the count is the same', async () => {
+      const structure = await added(await add());
+      const before = (await accountOf(diya))!;
+      await database.transaction(asOwner(), async (tx) => {
+        await tx
+          .updateTable('student_fee_instalments')
+          .set({ amount_due: '20000.00', is_amount_overridden: true })
+          .where('fee_account_id', '=', before.id)
+          .where('instalment_no', '=', 1)
+          .execute();
+        await tx
+          .updateTable('student_fee_instalments')
+          .set({ amount_due: '10000.00' })
+          .where('fee_account_id', '=', before.id)
+          .where('instalment_no', '=', 2)
+          .execute();
+        await tx
+          .updateTable('student_fee_instalments')
+          .set({ amount_due: '10000.00' })
+          .where('fee_account_id', '=', before.id)
+          .where('instalment_no', '=', 3)
+          .execute();
+      });
+      const moved = await edit(structure.id, {
+        version: 1,
+        instalments: [
+          { instalmentNo: 1, dueDate: '2026-07-01' },
+          { instalmentNo: 2, dueDate: '2026-10-01' },
+          { instalmentNo: 3, dueDate: '2027-01-01' },
+        ],
+      });
+      expect(moved.status).toBe(200);
+      expect((moved.body.data as unknown as Structure).instalments.map((i) => i.dueDate)).toEqual([
+        '2026-07-01',
+        '2026-10-01',
+        '2027-01-01',
+      ]);
+      const kept = (await accountOf(diya))!;
+      expect(
+        kept.instalments.map((i) => [i.due_date, i.amount_due, i.is_amount_overridden]),
+      ).toEqual([
+        ['2026-07-01', '20000.00', true],
+        ['2026-10-01', '10000.00', false],
+        ['2027-01-01', '10000.00', false],
+      ]);
+      // Another student's, never touched, stay equal.
+      expect((await accountOf(eshan))!.instalments.map((i) => i.amount_due)).toEqual([
+        '13333.33',
+        '13333.33',
+        '13333.34',
+      ]);
+      // A different count drops what the admin set, and a shorter plan takes the later instalments away.
+      const shorter = await edit(structure.id, {
+        version: 2,
+        instalments: [
+          { instalmentNo: 1, dueDate: '2026-07-01' },
+          { instalmentNo: 2, dueDate: '2026-10-01' },
+        ],
+      });
+      expect(shorter.status).toBe(200);
+      expect(shorter.body.data).toMatchObject({ instalmentCount: 2, version: 3 });
+      const reset = (await accountOf(diya))!;
+      expect(
+        reset.instalments.map((i) => [i.instalment_no, i.amount_due, i.is_amount_overridden]),
+      ).toEqual([
+        [1, '20000.00', false],
+        [2, '20000.00', false],
+      ]);
+    });
+
+    it('answers a request that changes nothing with the structure as it is, writing and auditing nothing', async () => {
+      const structure = await added(await add());
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure),
+        instalments: structure.instalments,
+      });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ version: 1, totalAmount: '40000.00' });
+      expect((await edit(structure.id, { version: 1 })).status).toBe(200);
+      expect((await accountOf(diya))!.version).toBe(1);
+      expect((await audit(structure.id)).map((entry) => entry.action)).toEqual([
+        'fee_structure.created',
+      ]);
+    });
+
+    it('takes an edit that changes only a discount, and recomputes the accounts', async () => {
+      const structure = await added(await add());
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, { Transport: { discountAmount: '1000.00' } }),
+      });
+      expect(res.body.data).toMatchObject({ version: 2, totalAmount: '39000.00' });
+      for (const row of await accounts()) {
+        expect(row).toMatchObject({
+          base_amount: '42000.00',
+          category_discount_amount: '3000.00',
+          total_payable_amount: '39000.00',
+        });
+        expect(row.lines.map((line) => line.structure_discount_amount)).toEqual([
+          '1000.00',
+          '2000.00',
+        ]);
+      }
+    });
+
+    it('takes an edit that changes only the order of the categories', async () => {
+      const structure = await added(await add());
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, {
+          Tuition: { displayOrder: 1 },
+          Transport: { displayOrder: 0 },
+        }),
+      });
+      expect(res.status).toBe(200);
+      const edited = res.body.data as unknown as Structure;
+      expect([edited.version, edited.categories.map((c) => c.categoryName)]).toEqual([
+        2,
+        ['Transport', 'Tuition'],
+      ]);
+      const rows = await database.transaction(asOwner(), (tx) =>
+        tx
+          .selectFrom('fee_structure_categories')
+          .select(['category_name', 'display_order'])
+          .where('fee_structure_id', '=', structure.id)
+          .orderBy('category_name')
+          .execute(),
+      );
+      expect(rows).toEqual([
+        { category_name: 'Transport', display_order: 0 },
+        { category_name: 'Tuition', display_order: 1 },
+      ]);
+    });
+
+    it('takes an edit that only leaves a category out', async () => {
+      const structure = await added(await add());
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, { Transport: null }),
+      });
+      expect(res.body.data).toMatchObject({ version: 2, totalAmount: '28000.00' });
+      for (const row of await accounts()) {
+        expect(row.lines.map((line) => line.category_name)).toEqual(['Tuition']);
+        expect(row.total_payable_amount).toBe('28000.00');
+      }
+    });
+
+    it('refuses to change a structure of a closed academic year (422 REFERENCE_INACTIVE)', async () => {
+      const structure = await added(await add());
+      await closeYear();
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, { Transport: { amount: '13000.00' } }),
+      });
+      expect([res.status, res.body.code, fieldsOf(res)]).toEqual([
+        422,
+        'REFERENCE_INACTIVE',
+        { academicYearId: 'REFERENCE_INACTIVE' },
+      ]);
+      // A stale version is still answered first, and nothing was written.
+      const stale = await edit(structure.id, { version: 7, categories: sentBack(structure) });
+      expect(stale.body.code).toBe('VERSION_CONFLICT');
+      expect((await stored(structure.id)).version).toBe(1);
+      expect((await accountOf(diya))!.total_payable_amount).toBe('40000.00');
+    });
+
+    it('leaves closed accounts as they were', async () => {
+      const structure = await added(await add());
+      const closed = (await accountOf(farah))!;
+      await database.transaction(asOwner(), (tx) =>
+        tx
+          .updateTable('student_fee_accounts')
+          .set({ account_status: 0 })
+          .where('id', '=', closed.id)
+          .execute(),
+      );
+      const res = await edit(structure.id, {
+        version: 1,
+        categories: sentBack(structure, { Transport: { amount: '13000.00' } }),
+      });
+      expect((res.body.data as unknown as Structure).affectedStudentCount).toBe(2);
+      expect(await accountOf(farah)).toMatchObject({
+        account_status: 0,
+        total_payable_amount: '40000.00',
+      });
+    });
+
+    it('asks for a confirmation while students have paid (409 CONFIRMATION_REQUIRED), then recomputes with it', async () => {
+      const structure = await added(await add());
+      await pay((await accountOf(diya))!.id, '15000.00', 'T/2026-27/000001', 1);
+      await pay((await accountOf(eshan))!.id, '2000.00', 'T/2026-27/000002', 2);
+      const fields = {
+        version: 1,
+        categories: sentBack(structure, { Transport: { amount: '14000.00' } }),
+      };
+      const unconfirmed = await edit(structure.id, fields);
+      expect([unconfirmed.status, unconfirmed.body.code, unconfirmed.body.data]).toEqual([
+        409,
+        'CONFIRMATION_REQUIRED',
+        { paidAccountCount: 2 },
+      ]);
+      expect((await stored(structure.id)).version).toBe(1);
+      expect(
+        (await edit(structure.id, { ...fields, confirmAffectsPaidAccounts: false })).body.code,
+      ).toBe('CONFIRMATION_REQUIRED');
+      const confirmed = await edit(structure.id, { ...fields, confirmAffectsPaidAccounts: true });
+      expect(confirmed.status).toBe(200);
+      const paidAccount = (await accountOf(diya))!;
+      expect(paidAccount).toMatchObject({
+        total_payable_amount: '42000.00',
+        paid_amount: '15000.00',
+        balance_amount: '27000.00',
+      });
+      // What was paid still fills the oldest instalment first.
+      expect(paidAccount.instalments.map((i) => i.amount_paid)).toEqual([
+        '14000.00',
+        '1000.00',
+        '0.00',
+      ]);
+      const entries = await audit(structure.id);
+      expect(entries.at(-1)!.new_values).toMatchObject({ paid_accounts: 2 });
+    });
+
+    it('refuses a change that would leave a student paid more than the fees (422 WOULD_OVERPAY), and writes nothing', async () => {
+      const structure = await added(await add());
+      await pay((await accountOf(diya))!.id, '30000.00');
+      const res = await edit(structure.id, {
+        version: 1,
+        confirmAffectsPaidAccounts: true,
+        categories: sentBack(structure, {
+          Tuition: { amount: '10000.00', discountAmount: '0.00' },
+        }),
+      });
+      expect([res.status, res.body.code]).toEqual([422, 'WOULD_OVERPAY']);
+      expect(res.body.data).toEqual({ studentEnrolmentIds: [await enrolmentOf(diya)] });
+      expect(await stored(structure.id)).toMatchObject({ version: 1, total_amount: '40000.00' });
+      expect((await accountOf(eshan))!.total_payable_amount).toBe('40000.00');
+      expect((await audit(structure.id)).map((entry) => entry.action)).toEqual([
+        'fee_structure.created',
+      ]);
+    });
+
+    it('refuses a stale version (409 VERSION_CONFLICT), a name used twice and ids that are not the structure’s', async () => {
+      const structure = await added(await add());
+      expect(
+        (
+          await edit(structure.id, {
+            version: 1,
+            instalments: [{ instalmentNo: 1, dueDate: '2026-08-01' }],
+          })
+        ).status,
+      ).toBe(200);
+      const stale = await edit(structure.id, { version: 1, categories: sentBack(structure) });
+      expect([stale.status, stale.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+      // A stale version is answered first, whatever else is wrong with the lists.
+      for (const sent of [
+        sentBack(structure, { Transport: { categoryName: 'tuition' } }),
+        sentBack(structure, { Transport: { amount: '0.00' } }),
+      ]) {
+        const answer = await edit(structure.id, { version: 1, categories: sent });
+        expect([answer.status, answer.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+      }
+      const twice = await edit(structure.id, {
+        version: 2,
+        categories: sentBack(structure, { Transport: { categoryName: 'tuition' } }),
+      });
+      expect([twice.status, twice.body.code]).toEqual([409, 'DUPLICATE_CATEGORY']);
+      const foreign = await edit(structure.id, {
+        version: 2,
+        categories: sentBack(structure, {}, [
+          { id: missing, categoryName: 'Ghost', amount: '1.00' },
+        ]),
+      });
+      expect([foreign.status, fieldsOf(foreign)]).toEqual([
+        400,
+        { 'categories[2].id': 'INVALID_VALUE' },
+      ]);
+      const repeated = await edit(structure.id, {
+        version: 2,
+        categories: [
+          ...sentBack(structure),
+          { id: idOf(structure, 'Tuition'), categoryName: 'Again', amount: '1.00' },
+        ],
+      });
+      expect(fieldsOf(repeated)).toEqual({ 'categories[2].id': 'INVALID_VALUE' });
+      expect((await stored(structure.id)).version).toBe(2);
+    });
+
+    it('refuses what is not an edit (400) and dates that do not fit the year (422)', async () => {
+      const structure = await added(await add());
+      const cases: [object, Record<string, string>][] = [
+        [{}, { version: 'REQUIRED' }],
+        [{ version: 1, categories: [] }, { categories: 'TOO_FEW' }],
+        [{ version: 1, categories: null }, { categories: 'INVALID_TYPE' }],
+        [{ version: 1, instalments: null }, { instalments: 'INVALID_TYPE' }],
+        [
+          { version: 1, confirmAffectsPaidAccounts: null },
+          { confirmAffectsPaidAccounts: 'INVALID_TYPE' },
+        ],
+        [
+          { version: 1, confirmAffectsPaidAccounts: 'yes' },
+          { confirmAffectsPaidAccounts: 'INVALID_TYPE' },
+        ],
+        [{ version: 1, classId }, { classId: 'FIELD_NOT_ALLOWED' }],
+        [{ version: 1, institutionId: first }, { institutionId: 'FIELD_NOT_ALLOWED' }],
+        [
+          {
+            version: 1,
+            categories: sentBack(structure, {
+              Tuition: { amount: '0.00', discountAmount: '0.00' },
+            }),
+          },
+          { 'categories[0].amount': 'OUT_OF_RANGE' },
+        ],
+      ];
+      for (const [fields, expected] of cases) {
+        const res = await edit(structure.id, fields);
+        expect([res.status, fieldsOf(res)]).toEqual([400, expected]);
+      }
+      const outside = await edit(structure.id, {
+        version: 1,
+        instalments: [{ instalmentNo: 1, dueDate: '2027-04-01' }],
+      });
+      expect([outside.status, outside.body.code]).toEqual([422, 'INSTALMENT_DATE_OUTSIDE_YEAR']);
+      const unordered = await edit(structure.id, {
+        version: 1,
+        instalments: [
+          { instalmentNo: 1, dueDate: '2026-09-01' },
+          { instalmentNo: 2, dueDate: '2026-08-01' },
+        ],
+      });
+      expect([unordered.status, unordered.body.code]).toEqual([
+        422,
+        'INSTALMENT_DATES_NOT_ASCENDING',
+      ]);
+      expect((await stored(structure.id)).version).toBe(1);
+    });
+
+    it('refuses a teacher and a parent (403), others (404), and a structure that is gone', async () => {
+      const structure = await added(await add());
+      const fields = { version: 1, instalments: [{ instalmentNo: 1, dueDate: '2026-08-01' }] };
+      expect((await edit(structure.id, fields, teacherToken)).status).toBe(403);
+      expect((await edit(structure.id, fields, parentToken)).status).toBe(403);
+      expect((await edit(structure.id, fields, secondAdmin.token)).status).toBe(404);
+      expect((await edit(structure.id, fields, otherOwner.token)).status).toBe(404);
+      expect((await edit(missing, fields)).status).toBe(404);
+      expect((await edit(structure.id, fields, firstAdmin.token)).status).toBe(200);
+      expect((await remove(structure.id)).status).toBe(200);
+      expect((await edit(structure.id, { ...fields, version: 2 })).status).toBe(404);
+    });
+
+    it('lets an edit and a section structure added at once both finish, with every account right', async () => {
+      const structure = await added(await add());
+      const [edited, section] = await Promise.all([
+        edit(structure.id, {
+          version: 1,
+          categories: sentBack(structure, { Transport: { amount: '13000.00' } }),
+        }),
+        addForSection(sectionA, { categories: categories(['Tuition', '5000.00']) }),
+      ]);
+      expect([edited.status, section.status]).toEqual([200, 201]);
+      const rows = await accounts();
+      const totals = Object.fromEntries(
+        rows.map((row) => [row.student_id, row.total_payable_amount]),
+      );
+      expect(totals).toEqual({ [diya]: '5000.00', [eshan]: '5000.00', [farah]: '41000.00' });
+    });
+
+    it('lets two edits at once finish one after the other, the second on the first’s version', async () => {
+      const structure = await added(await add());
+      const results = await Promise.all([
+        edit(structure.id, {
+          version: 1,
+          categories: sentBack(structure, { Transport: { amount: '1.00' } }),
+        }),
+        edit(structure.id, {
+          version: 1,
+          categories: sentBack(structure, { Transport: { amount: '2.00' } }),
+        }),
+      ]);
+      expect(results.map((res) => res.status).toSorted()).toEqual([200, 409]);
+      expect((await stored(structure.id)).version).toBe(2);
+      const totals = new Set((await accounts()).map((row) => row.total_payable_amount));
+      expect(totals.size).toBe(1);
+    });
+  });
+
+  describe('FEE-05 deactivate', () => {
+    it('deactivates a class structure: its accounts close, it is gone, and a new one opens them again', async () => {
+      const structure = await added(await add());
+      const before = (await accountOf(diya))!;
+      const res = await remove(structure.id, firstAdmin.token);
+      expect([res.status, res.body.data]).toEqual([200, { id: structure.id, status: 0 }]);
+      expect(await stored(structure.id)).toMatchObject({ status: 0, version: 2 });
+      expect((await accounts()).map((row) => row.account_status)).toEqual([0, 0, 0]);
+      expect((await remove(structure.id)).status).toBe(404);
+      expect((await api('get', `/v1/fee-structures/${structure.id}`, owner.token)).status).toBe(
+        404,
+      );
+      const none = await applying(`institutionId=${first}&classId=${classId}`);
+      expect(none.body.code).toBe('NO_FEE_STRUCTURE');
+      const entries = await audit(structure.id);
+      expect(entries.at(-1)).toMatchObject({ action: 'fee_structure.deactivated' });
+      expect(entries.at(-1)!.new_values).toMatchObject({ status: 0, closed_accounts: 3 });
+      // Each account that closed has its own entry, with its status before and after.
+      const closing = await rebilled((await accounts())[0]!.id);
+      expect(closing).toHaveLength(1);
+      expect(closing[0]!.old_values).toMatchObject({ account_status: 1 });
+      expect(closing[0]!.new_values).toMatchObject({ account_status: 0 });
+
+      const again = await added(await add({ categories: categories(['Tuition', '1000.00']) }));
+      expect(again.affectedStudentCount).toBe(3);
+      const reopened = (await accountOf(diya))!;
+      expect(reopened).toMatchObject({
+        id: before.id,
+        account_status: 1,
+        fee_structure_id: again.id,
+        total_payable_amount: '1000.00',
+      });
+    });
+
+    it('moves the students of a deactivated section structure to the class structure', async () => {
+      const classStructure = await added(await add());
+      const section = await added(
+        await addForSection(sectionA, { categories: categories(['Tuition', '5000.00']) }),
+      );
+      expect((await accountOf(diya))!.total_payable_amount).toBe('5000.00');
+      // Eshan's account is closed: it stays closed, under the section structure, and is not billed again.
+      await setRow(
+        sql`update student_fee_accounts set account_status = 0 where id = ${(await accountOf(eshan))!.id}`,
+      );
+      expect((await remove(section.id)).status).toBe(200);
+      expect(
+        Object.fromEntries(
+          (await accounts()).map((row) => [
+            row.student_id,
+            [row.fee_structure_id, row.account_status, row.total_payable_amount],
+          ]),
+        ),
+      ).toEqual({
+        [diya]: [classStructure.id, 1, '40000.00'],
+        [eshan]: [section.id, 0, '5000.00'],
+        [farah]: [classStructure.id, 1, '40000.00'],
+      });
+      const entries = await audit(section.id);
+      expect(entries.at(-1)!.new_values).toMatchObject({
+        moved_to_class_structure: 1,
+        closed_accounts: 0,
+      });
+      // The section can have a structure of its own again.
+      expect((await addForSection(sectionA)).status).toBe(201);
+    });
+
+    it('refuses to deactivate a structure of a closed academic year (422 REFERENCE_INACTIVE)', async () => {
+      const structure = await added(await add());
+      await closeYear();
+      const res = await remove(structure.id);
+      expect([res.status, res.body.code]).toEqual([422, 'REFERENCE_INACTIVE']);
+      expect(await stored(structure.id)).toMatchObject({ status: 1, version: 1 });
+      expect((await accounts()).map((row) => row.account_status)).toEqual([1, 1, 1]);
+    });
+
+    it('closes the accounts of a deactivated section structure when the class has none', async () => {
+      const section = await added(await addForSection(sectionA));
+      expect((await remove(section.id)).status).toBe(200);
+      expect(await accounts()).toMatchObject([{ account_status: 0 }, { account_status: 0 }]);
+    });
+
+    it('refuses while a student has an active receipt (409 FEE_STRUCTURE_IN_USE), and allows it once none is active', async () => {
+      const structure = await added(await add());
+      const account = (await accountOf(diya))!;
+      await pay(account.id, '5000.00');
+      const inUse = await remove(structure.id);
+      expect([inUse.status, inUse.body.code]).toEqual([409, 'FEE_STRUCTURE_IN_USE']);
+      expect((await stored(structure.id)).status).toBe(1);
+      expect((await accounts()).every((row) => row.account_status === 1)).toBe(true);
+      await database.transaction(asOwner(), async (tx) => {
+        await tx
+          .updateTable('fee_receipts')
+          .set({
+            receipt_status: 0,
+            cancelled_at: new Date(),
+            cancelled_by: owner.person,
+            cancel_reason: 'Wrong student',
+          })
+          .where('fee_account_id', '=', account.id)
+          .execute();
+        await tx
+          .updateTable('student_fee_accounts')
+          .set({ paid_amount: '0.00' })
+          .where('id', '=', account.id)
+          .execute();
+      });
+      expect((await remove(structure.id)).status).toBe(200);
+    });
+
+    it('refuses a teacher and a parent (403), others (404), and an ID that is not there', async () => {
+      const structure = await added(await add());
+      expect((await remove(structure.id, teacherToken)).status).toBe(403);
+      expect((await remove(structure.id, parentToken)).status).toBe(403);
+      expect((await remove(structure.id, secondAdmin.token)).status).toBe(404);
+      expect((await remove(structure.id, otherOwner.token)).status).toBe(404);
+      expect((await remove(missing)).status).toBe(404);
+      expect((await stored(structure.id)).status).toBe(1);
+    });
+
+    it('lets a deactivation and an edit at once finish one after the other', async () => {
+      const structure = await added(await add());
+      const results = await Promise.all([
+        remove(structure.id),
+        edit(structure.id, {
+          version: 1,
+          categories: sentBack(structure, { Transport: { amount: '1.00' } }),
+        }),
+      ]);
+      expect(results.map((res) => res.status).toSorted()).toEqual([200, 404].toSorted());
+    });
+  });
+
   describe('the tables', () => {
     it('shows a parent the fees of their own child, and of no classmate, in the database', async () => {
       await added(await add());
@@ -1202,7 +1880,7 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
       await expect(pay(account.id, '100.00', 'T/2026-27/000002', 1)).rejects.toMatchObject({
         constraint: 'uq_fee_receipts_seq',
       });
-      const edit = (set: Record<string, unknown>) =>
+      const change = (set: Record<string, unknown>) =>
         database.transaction(asOwner(), (tx) =>
           tx
             .updateTable('fee_receipts')
@@ -1210,23 +1888,23 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
             .where('fee_account_id', '=', account.id)
             .execute(),
         );
-      await expect(edit({ amount: '1.00' })).rejects.toMatchObject({ code: '23514' });
-      await expect(edit({ note: 'changed' })).rejects.toMatchObject({ code: '23514' });
-      await expect(edit({ paid_date: '2026-06-11' })).rejects.toMatchObject({ code: '23514' });
+      await expect(change({ amount: '1.00' })).rejects.toMatchObject({ code: '23514' });
+      await expect(change({ note: 'changed' })).rejects.toMatchObject({ code: '23514' });
+      await expect(change({ paid_date: '2026-06-11' })).rejects.toMatchObject({ code: '23514' });
       // A cancel needs all three cancel columns and a status of 0.
-      await expect(edit({ receipt_status: 0 })).rejects.toMatchObject({
+      await expect(change({ receipt_status: 0 })).rejects.toMatchObject({
         constraint: 'ck_fee_receipts_cancel',
       });
-      await edit({
+      await change({
         receipt_status: 0,
         cancelled_at: new Date(),
         cancelled_by: owner.person,
         cancel_reason: 'Wrong student',
       });
       await expect(
-        edit({ receipt_status: 1, cancelled_at: null, cancelled_by: null, cancel_reason: null }),
+        change({ receipt_status: 1, cancelled_at: null, cancelled_by: null, cancel_reason: null }),
       ).rejects.toMatchObject({ code: '23514' });
-      await expect(edit({ cancel_reason: 'Another reason' })).rejects.toMatchObject({
+      await expect(change({ cancel_reason: 'Another reason' })).rejects.toMatchObject({
         code: '23514',
       });
       await expect(

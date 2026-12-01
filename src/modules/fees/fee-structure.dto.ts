@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsObject,
@@ -18,6 +19,8 @@ import {
 } from 'class-validator';
 import { MONEY_PATTERN } from '../../common/money/money.js';
 import { IsCalendarDate } from '../../common/validation/calendar-date.js';
+import { VersionDto } from '../../common/validation/version.dto.js';
+import { WhenPresent } from '../../common/validation/when-present.js';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
 import { APPLY_TO_VALUES, MAX_CATEGORIES, MAX_INSTALMENTS } from './fee-structure.rules.js';
@@ -146,4 +149,49 @@ export class CreateFeeStructureDto {
   @ValidateNested({ each: true })
   @Type(() => FeeInstalmentDto)
   instalments!: FeeInstalmentDto[];
+}
+
+/** One category of an edited list: an existing one keeps its `id`, a new one has none. */
+export class FeeCategoryUpdateDto extends FeeCategoryDto {
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description: 'The category being kept; none for a new one',
+  })
+  @IsOptional()
+  @LowerCaseUuid()
+  @IsUUID()
+  id?: string;
+}
+
+/**
+ * FEE-04 body (API design 10.18): an omitted list stays. `categories` and `instalments` are the whole list; a category
+ * left out is removed. The class, section, year and Institution are not editable: add another structure.
+ */
+export class UpdateFeeStructureDto extends VersionDto {
+  @ApiPropertyOptional({ type: [FeeCategoryUpdateDto], minItems: 1, maxItems: MAX_CATEGORIES })
+  @WhenPresent()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_CATEGORIES)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => FeeCategoryUpdateDto)
+  categories?: FeeCategoryUpdateDto[];
+
+  @ApiPropertyOptional({ type: [FeeInstalmentDto], minItems: 1, maxItems: MAX_INSTALMENTS })
+  @WhenPresent()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_INSTALMENTS)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => FeeInstalmentDto)
+  instalments?: FeeInstalmentDto[];
+
+  @ApiPropertyOptional({
+    description: 'Must be true when a student under this structure has already paid',
+  })
+  @WhenPresent()
+  @IsBoolean()
+  confirmAffectsPaidAccounts?: boolean;
 }
