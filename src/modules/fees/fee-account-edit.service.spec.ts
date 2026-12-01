@@ -94,7 +94,7 @@ function build(
     receipts: vi.fn<FeeAccountRepository['receipts']>().mockResolvedValue([]),
   };
   const structures = {
-    find: vi.fn<FeeStructureRepository['find']>().mockResolvedValue(structure),
+    find: vi.fn<FeeStructureRepository['find']>((_tx, id) => Promise.resolve({ ...structure, id })),
     hold: vi.fn<FeeStructureRepository['hold']>(() => {
       order.push('structure-held');
       return Promise.resolve(held.structureHeld === false ? undefined : structure);
