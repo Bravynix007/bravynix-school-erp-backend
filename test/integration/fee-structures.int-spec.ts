@@ -1499,6 +1499,11 @@ describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () =>
       const entries = await audit(structure.id);
       expect(entries.at(-1)).toMatchObject({ action: 'fee_structure.deactivated' });
       expect(entries.at(-1)!.new_values).toMatchObject({ status: 0, closed_accounts: 3 });
+      // Each account that closed has its own entry, with its status before and after.
+      const closing = await rebilled((await accounts())[0]!.id);
+      expect(closing).toHaveLength(1);
+      expect(closing[0]!.old_values).toMatchObject({ account_status: 1 });
+      expect(closing[0]!.new_values).toMatchObject({ account_status: 0 });
 
       const again = await added(await add({ categories: categories(['Tuition', '1000.00']) }));
       expect(again.affectedStudentCount).toBe(3);
