@@ -21,9 +21,9 @@ import { sql, type Kysely } from 'kysely';
  *   refuses to change any column but the PDF link, the proof link and the cancel columns, and refuses to bring a
  *   cancelled receipt back. `receipt_no` is `varchar(80)` (an Institution code can be 50 characters) and is unique in
  *   the Institution. Created now so that the rules which read it can be tested; its endpoints come with Phase 7 B5.
- * - Institution-level row-level security (DDD 15.3). A parent reads the structure and its categories of the Institution
- *   of their child, and the account, lines, instalments and receipts of their own child's enrolments, and no other
- *   child's; the plan is read through the instalments on the account. Nothing is deleted from the structure, account
+ * - Institution-level row-level security (DDD 15.3). A parent reads the account, lines, instalments and receipts of
+ *   their own child's enrolments, and the structure (with its categories) their child is billed through, and no other
+ *   child's or structure; the plan is read through the instalments on the account. Nothing is deleted from the structure, account
  *   or receipt tables (the app role has no DELETE right).
  */
 export async function up(db: Kysely<unknown>): Promise<void> {

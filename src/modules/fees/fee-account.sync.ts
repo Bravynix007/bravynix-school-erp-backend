@@ -3,6 +3,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { fromCents, toCents } from '../../common/money/money.js';
 import { newId } from '../../common/ids/ids.js';
+import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import { insertStamp, updateStamp, type Tx } from '../../platform/database/index.js';
 import { figuresOf, linesFor, planInstalments, type HeldInstalment } from './fee-account.rules.js';
 import {
@@ -30,7 +31,10 @@ export interface BillingStructure {
  */
 @Injectable()
 export class FeeAccountSync {
-  constructor(private readonly accounts: FeeAccountRepository) {}
+  constructor(
+    private readonly accounts: FeeAccountRepository,
+    private readonly audit: AuditService,
+  ) {}
 
   /**
    * Bills these enrolments through the structure, each in one account. An enrolment with an account has it moved to
@@ -38,7 +42,8 @@ export class FeeAccountSync {
    * on a category stays, found by the category, or by its name when the account comes from another structure; the
    * extra concession stays up to what the new total allows; the amounts an admin set on instalments stay while the
    * plan has the same number of them and the structure is the same. What a student has paid fills the oldest
-   * instalment first. 422 `WOULD_OVERPAY` (with `studentEnrolmentIds`) when the new total is less than a student has
+   * instalment first. Each account that already existed and changes is audited, with what it held before and after,
+   * in the same transaction (`fee_account.rebilled`). 422 `WOULD_OVERPAY` (with `studentEnrolmentIds`) when the new total is less than a student has
    * paid, and nothing is written. Answers how many accounts were written.
    */
   async bill(
@@ -161,7 +166,10 @@ export class FeeAccountSync {
       });
     }
     await this.accounts.insertAccounts(tx, created);
-    for (const { account, changes } of updates) await this.accounts.update(tx, account.id, changes);
+    for (const { account, changes } of updates) {
+      await this.accounts.update(tx, account.id, changes);
+      await this.auditRebilled(tx, account, changes);
+    }
     await this.accounts.deleteLinesExcept(
       tx,
       accountIds,
@@ -172,6 +180,46 @@ export class FeeAccountSync {
     await this.accounts.upsertInstalments(tx, instalments);
     return created.length + updates.length;
   }
+
+  /** One audit entry for an account that was billed again, unless the figures it keeps are the same. */
+  private async auditRebilled(
+    tx: Tx,
+    account: FeeAccountRow,
+    changes: Parameters<FeeAccountRepository['update']>[2],
+  ): Promise<void> {
+    const before = rebilledView(account);
+    const after = rebilledView({ ...account, ...changes });
+    if (JSON.stringify(before) === JSON.stringify(after)) return;
+    await this.audit.record(tx, {
+      action: 'fee_account.rebilled',
+      institutionId: account.institution_id,
+      societyId: account.society_id,
+      entityType: 'fee_account',
+      entityId: account.id,
+      before,
+      after,
+    });
+  }
+}
+
+/** What the audit log keeps of an account that is billed again: its structure, its total and its concession. */
+function rebilledView(
+  account: Pick<
+    FeeAccountRow,
+    | 'student_enrolment_id'
+    | 'fee_structure_id'
+    | 'total_payable_amount'
+    | 'additional_concession_amount'
+    | 'account_status'
+  >,
+): AuditValues {
+  return {
+    student_enrolment_id: account.student_enrolment_id,
+    fee_structure_id: account.fee_structure_id,
+    total_payable_amount: account.total_payable_amount,
+    additional_concession_amount: account.additional_concession_amount,
+    account_status: account.account_status,
+  };
 }
 
 function planOf(entry: PlanRow): { instalmentNo: number; dueDate: string } {
