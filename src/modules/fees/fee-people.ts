@@ -1,4 +1,7 @@
+import type { Principal } from '../../common/auth/access-token-verifier.js';
+import type { SortKey } from '../../common/pagination/pagination.js';
 import type { Tx } from '../../platform/database/index.js';
+import type { InstitutionContext } from '../../platform/tenancy/index.js';
 
 /** A student the fees of a class or section bill: the enrolment, and the section the student sits in now. */
 export interface FeeStudent {
@@ -7,6 +10,16 @@ export interface FeeStudent {
   /** The section of the enrolment's latest placement; `null` when it was never placed. */
   sectionId: string | null;
 }
+
+/** A student of a class or section as the fee list shows them. */
+export interface FeeListedStudent extends FeeStudent {
+  firstName: string;
+  lastName: string | null;
+  admissionNo: string | null;
+  rollNumber: string;
+}
+
+export type FeeStudentSortField = 'name' | 'rollNumber' | 'admissionNo';
 
 /**
  * What Fees asks of People: who is billed. The enrolments and placements belong to People, which provides this
@@ -23,4 +36,35 @@ export abstract class FeePeople {
     classId: string,
     sectionId?: string,
   ): Promise<FeeStudent[]>;
+
+  /**
+   * One page of the active students placed in the class in the year (the latest placement), in a section when one is
+   * named, with the total. `q` searches the name, the Admission ID and the roll number.
+   */
+  abstract page(
+    tx: Tx,
+    filter: {
+      institutionId: string;
+      academicYearId: string;
+      classId: string;
+      sectionId?: string;
+      q?: string;
+    },
+    sort: readonly SortKey<FeeStudentSortField>[],
+    limit: number,
+    offset: number,
+  ): Promise<{ rows: FeeListedStudent[]; total: number }>;
+
+  /**
+   * The Institution context for reading one student's fees: an Owner or an Admin of the Institution, a parent for their
+   * own child (404 for any other, 403 `CHILD_ACCESS_BLOCKED` for a blocked one). 404 for a student out of reach.
+   */
+  abstract contextOf(principal: Principal, studentId: string): Promise<InstitutionContext>;
+
+  /** The student's active enrolment in the year, if they have one. */
+  abstract enrolmentIn(
+    tx: Tx,
+    studentId: string,
+    academicYearId: string,
+  ): Promise<string | undefined>;
 }

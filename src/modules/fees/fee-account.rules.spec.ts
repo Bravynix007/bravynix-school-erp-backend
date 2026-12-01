@@ -1,4 +1,10 @@
-import { figuresOf, linesFor, planInstalments, splitEqually } from './fee-account.rules.js';
+import {
+  figuresOf,
+  instalmentStatus,
+  linesFor,
+  planInstalments,
+  splitEqually,
+} from './fee-account.rules.js';
 
 const categories = [
   { id: 'tuition', amount: 3_000_000n, discount: 200_000n },
@@ -183,5 +189,24 @@ describe('planInstalments', () => {
         expect(sum).toBe(total);
       }
     }
+  });
+});
+
+describe('instalmentStatus', () => {
+  it.each([
+    // [due date, due, paid, today, status]
+    ['2026-06-15', 1000n, 1000n, '2026-06-01', 'paid'],
+    ['2026-06-15', 1000n, 1000n, '2026-07-01', 'paid'],
+    ['2026-06-15', 0n, 0n, '2026-06-01', 'paid'],
+    ['2026-06-15', 1000n, 0n, '2026-06-16', 'overdue'],
+    ['2026-06-15', 1000n, 400n, '2026-06-16', 'overdue'],
+    ['2026-06-15', 1000n, 400n, '2026-06-15', 'partially_paid'],
+    ['2026-06-15', 1000n, 400n, '2026-06-01', 'partially_paid'],
+    ['2026-06-15', 1000n, 0n, '2026-06-15', 'due'],
+    ['2026-06-15', 1000n, 0n, '2026-06-12', 'due'],
+    ['2026-06-15', 1000n, 0n, '2026-06-11', 'upcoming'],
+    ['2026-06-15', 1000n, 0n, '2026-01-01', 'upcoming'],
+  ] as const)('%s due %s paid %s on %s is %s', (dueDate, due, paid, today, status) => {
+    expect(instalmentStatus(dueDate, due, paid, today)).toBe(status);
   });
 });

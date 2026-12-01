@@ -30,6 +30,7 @@ import type {
   UpdateFeeStructureDto,
 } from './fee-structure.dto.js';
 import { FeeAccountRepository } from './fee-account.repository.js';
+import { requireSectionOf } from './fee-section.js';
 import { FeeAccountSync } from './fee-account.sync.js';
 import {
   FeeStructureRepository,
@@ -81,7 +82,13 @@ export class FeeStructureService {
       const yearId = await this.years.yearToRead(tx, context.institutionId, query.academicYearId);
       await this.classes.requireActive(tx, query.classId, context.institutionId, 'classId');
       if (query.sectionId !== undefined) {
-        await this.requireSectionOf(tx, query.sectionId, query.classId, context.institutionId);
+        await requireSectionOf(
+          this.sections,
+          tx,
+          query.sectionId,
+          query.classId,
+          context.institutionId,
+        );
       }
       const own =
         query.sectionId === undefined
@@ -126,7 +133,8 @@ export class FeeStructureService {
         if (!year) throw AppException.notFound();
         await this.classes.requireActive(tx, body.classId, context.institutionId, 'classId');
         if (body.sectionId !== undefined) {
-          await this.requireSectionOf(
+          await requireSectionOf(
+            this.sections,
             tx,
             body.sectionId,
             body.classId,
@@ -435,20 +443,6 @@ export class FeeStructureService {
     return placed
       .filter((student) => student.sectionId === null || !own.has(student.sectionId))
       .map((student) => student.studentEnrolmentId);
-  }
-
-  /** The section is one of this class and Institution (404 / 422 `SECTION_NOT_IN_CLASS`), and open when adding. */
-  private async requireSectionOf(
-    tx: Tx,
-    sectionId: string,
-    classId: string,
-    institutionId: string,
-    open = false,
-  ): Promise<void> {
-    const place = await this.sections.placeOf(tx, sectionId);
-    if (place?.institutionId !== institutionId) throw AppException.notFound();
-    if (place.classId !== classId) throw AppException.businessRule(ErrorCode.SECTION_NOT_IN_CLASS);
-    if (open && !place.active) throw AppException.referenceInactive('sectionId');
   }
 
   /** The Institution of a structure named by its ID alone, which the caller must reach (404 otherwise). */

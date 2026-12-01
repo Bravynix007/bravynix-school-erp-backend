@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { sql, type Insertable, type Selectable, type Updateable } from 'kysely';
 import type { Tx } from '../../platform/database/index.js';
 import type {
+  FeeReceiptsTable,
   StudentFeeAccountLinesTable,
   StudentFeeAccountsTable,
   StudentFeeInstalmentsTable,
@@ -14,6 +15,34 @@ export type AccountLineRow = Selectable<StudentFeeAccountLinesTable>;
 export type NewAccountLine = Insertable<StudentFeeAccountLinesTable>;
 export type AccountInstalmentRow = Selectable<StudentFeeInstalmentsTable>;
 export type NewAccountInstalment = Insertable<StudentFeeInstalmentsTable>;
+
+/** One line of an account with its category's name. */
+export interface BreakdownLine {
+  category_id: string;
+  category_name: string;
+  base_amount: string;
+  structure_discount_amount: string;
+  student_discount_amount: string;
+  net_amount: string;
+}
+
+/** A receipt as the Fees tab lists it. */
+export type ReceiptRow = Pick<
+  Selectable<FeeReceiptsTable>,
+  | 'id'
+  | 'receipt_no'
+  | 'amount'
+  | 'paid_date'
+  | 'payment_mode'
+  | 'receipt_status'
+  | 'receipt_pdf_file_id'
+  | 'note'
+  | 'cancel_reason'
+>;
+
+/** The sum of a money column over the rows, as a two-decimal string (`0.00` for none). */
+const sumOf = (column: string) =>
+  sql<string>`coalesce(sum(${sql.ref(column)}), 0)::numeric(20,2)::text`;
 
 /** Rows written in one statement, so a whole class does not meet the driver's limit on parameters. */
 const CHUNK = 500;
@@ -153,6 +182,105 @@ export class FeeAccountRepository {
         )
         .execute();
     }
+  }
+
+  /** The open account of an enrolment, without a lock (a read). */
+  openOf(tx: Tx, studentEnrolmentId: string): Promise<FeeAccountRow | undefined> {
+    return tx
+      .selectFrom('student_fee_accounts')
+      .selectAll()
+      .where('student_enrolment_id', '=', studentEnrolmentId)
+      .where('account_status', '=', 1)
+      .executeTakeFirst();
+  }
+
+  /** The lines of an account in the order of the categories, with the name of each. */
+  breakdown(tx: Tx, accountId: string): Promise<BreakdownLine[]> {
+    return tx
+      .selectFrom('student_fee_account_lines as l')
+      .innerJoin('fee_structure_categories as c', 'c.id', 'l.fee_structure_category_id')
+      .select([
+        'l.fee_structure_category_id as category_id',
+        'c.category_name',
+        'l.base_amount',
+        'l.structure_discount_amount',
+        'l.student_discount_amount',
+        'l.net_amount',
+      ])
+      .where('l.fee_account_id', '=', accountId)
+      .orderBy('c.display_order')
+      .orderBy('c.id')
+      .execute();
+  }
+
+  /** Every receipt of an account, active or cancelled, newest first. */
+  receipts(tx: Tx, accountId: string): Promise<ReceiptRow[]> {
+    return tx
+      .selectFrom('fee_receipts')
+      .select([
+        'id',
+        'receipt_no',
+        'amount',
+        'paid_date',
+        'payment_mode',
+        'receipt_status',
+        'receipt_pdf_file_id',
+        'note',
+        'cancel_reason',
+      ])
+      .where('fee_account_id', '=', accountId)
+      .orderBy('paid_date', 'desc')
+      .orderBy('receipt_seq', 'desc')
+      .execute();
+  }
+
+  /** The open accounts of these enrolments, for a list. */
+  openOfEnrolments(
+    tx: Tx,
+    enrolmentIds: readonly string[],
+  ): Promise<
+    Pick<
+      FeeAccountRow,
+      | 'id'
+      | 'student_enrolment_id'
+      | 'total_payable_amount'
+      | 'paid_amount'
+      | 'balance_amount'
+      | 'payment_status'
+    >[]
+  > {
+    if (enrolmentIds.length === 0) return Promise.resolve([]);
+    return tx
+      .selectFrom('student_fee_accounts')
+      .select([
+        'id',
+        'student_enrolment_id',
+        'total_payable_amount',
+        'paid_amount',
+        'balance_amount',
+        'payment_status',
+      ])
+      .where('student_enrolment_id', 'in', enrolmentIds)
+      .where('account_status', '=', 1)
+      .execute();
+  }
+
+  /** What the open accounts of these enrolments come to, as two-decimal strings. */
+  async totals(
+    tx: Tx,
+    enrolmentIds: readonly string[],
+  ): Promise<{ total: string; paid: string; pending: string }> {
+    if (enrolmentIds.length === 0) return { total: '0.00', paid: '0.00', pending: '0.00' };
+    return tx
+      .selectFrom('student_fee_accounts')
+      .select([
+        sumOf('total_payable_amount').as('total'),
+        sumOf('paid_amount').as('paid'),
+        sumOf('balance_amount').as('pending'),
+      ])
+      .where('student_enrolment_id', 'in', enrolmentIds)
+      .where('account_status', '=', 1)
+      .executeTakeFirstOrThrow();
   }
 
   /** How many of the structure's accounts hold an active receipt: the students whose payments an edit would touch. */
