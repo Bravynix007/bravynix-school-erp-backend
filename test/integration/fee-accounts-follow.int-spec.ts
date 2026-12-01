@@ -261,6 +261,26 @@ describe('fee accounts follow students', () => {
       expect(await waitsForClassLock(nineA, () => admit(nineA))).toBe(true);
     });
 
+    it('makes FEE-04 and FEE-05 wait for the class lock too, so a section structure cannot deadlock with an admission', async () => {
+      await structure(nineA, false, '40000.00');
+      const section = await structure(nineA, true, '30000.00');
+      const stored = await run(
+        sql<{ version: number }>`select version from fee_structures where id = ${section.id}`,
+      );
+      const edit = () =>
+        api('patch', `/v1/fee-structures/${section.id}`, owner.token, {
+          version: stored.rows[0]!.version,
+          categories: categories(['Tuition', '31000.00']),
+        });
+      expect(await waitsForClassLock(nineA, edit)).toBe(true);
+      expect(
+        await waitsForClassLock(nineA, () =>
+          api('delete', `/v1/fee-structures/${section.id}`, owner.token),
+        ),
+      ).toBe(true);
+      expect((await api('get', `/v1/fee-structures/${section.id}`, owner.token)).status).toBe(404);
+    });
+
     it('opens an account for a student admitted while a structure is added, never two and never none', async () => {
       const [added, admitted] = await Promise.all([
         structure(nineA, true, '30000.00'),

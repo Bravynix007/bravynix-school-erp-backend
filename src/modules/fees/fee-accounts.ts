@@ -44,10 +44,12 @@ export class FeeAccounts {
     previousClassId?: string,
   ): Promise<void> {
     if (enrolmentIds.length === 0) return;
-    const classes = [...new Set([place.classId, previousClassId ?? place.classId])].toSorted();
-    for (const classId of classes) {
-      await this.structures.lockClass(tx, place.institutionId, place.academicYearId, classId);
-    }
+    await this.holdClasses(
+      tx,
+      place.institutionId,
+      place.academicYearId,
+      previousClassId === undefined ? [place.classId] : [place.classId, previousClassId],
+    );
     const ofClass = await this.structures.classStructure(
       tx,
       place.academicYearId,
@@ -79,6 +81,23 @@ export class FeeAccounts {
       },
       enrolmentIds.filter((id) => !billed.has(id)),
     );
+  }
+
+  /**
+   * Takes the class locks of the year for these classes, in ID order, before the caller's first `place`. A writer that
+   * will place students in several classes (the CSV import) takes them all at once this way: `place` then takes a lock
+   * it holds already, which costs nothing, and no other writer, which also takes its classes in ID order, can wait for
+   * one while holding another.
+   */
+  async holdClasses(
+    tx: Tx,
+    institutionId: string,
+    academicYearId: string,
+    classIds: readonly string[],
+  ): Promise<void> {
+    for (const classId of new Set(classIds.toSorted())) {
+      await this.structures.lockClass(tx, institutionId, academicYearId, classId);
+    }
   }
 
   /** The enrolment was cancelled (a student added by mistake): its account closes and its receipts stay as they are. */

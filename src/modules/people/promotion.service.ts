@@ -106,8 +106,9 @@ const tooLarge = () => new AppException(HttpStatus.PAYLOAD_TOO_LARGE, ErrorCode.
  * the new year's first day. A student who completes the final class has finished school there, so the record is
  * deactivated with reason 4 (Completed), as STU-05 would, and the guardians lose the child. A target class below the
  * source class is refused (`TARGET_CLASS_BELOW_SOURCE`); the same class is a repeat. A student who holds an
- * enrolment in the target year already is skipped, so a repeat is harmless. The new enrolments get their fee accounts in the same
- * transaction, through the structure of the section or class they join (`FeeAccounts`); last year's accounts stay.
+ * enrolment in the target year already is skipped, so a repeat is harmless. The new enrolments get their fee accounts
+ * in the same transaction, through the structure of the section or class they join (`FeeAccounts`); last year's
+ * accounts stay.
  */
 @Injectable()
 export class PromotionService {

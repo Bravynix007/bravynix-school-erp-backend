@@ -18,6 +18,7 @@ import {
 } from '../../platform/jobs/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import { SectionDirectory } from '../academic-setup/index.js';
+import { FeeAccounts } from '../fees/index.js';
 import { CsvFailure, CsvRejected, readStudentCsv, type CsvRow } from './import.csv.js';
 import { ImportRepository, type ImportProgress, type ImportRunRow } from './import.repository.js';
 import {
@@ -73,6 +74,7 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
     private readonly database: DatabaseService,
     private readonly runs: ImportRepository,
     private readonly students: StudentService,
+    private readonly fees: FeeAccounts,
     private readonly files: FileDirectory,
     private readonly sections: SectionDirectory,
     private readonly audit: AuditService,
@@ -180,9 +182,19 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
         rowErrors: run.row_errors as RowError[],
         overCapacity: run.over_capacity,
       };
+      const checked = batch.map((row) => ({ row, result: checkRow(row, index) }));
+      // The classes the rows name are held in ID order before the first row is saved: every row takes its class lock
+      // and holds it to the commit, so taking them in the order of the file could deadlock against STU-12, which takes
+      // two in ID order (DDD 13.1).
+      await this.fees.holdClasses(
+        tx,
+        context.institutionId,
+        run.academic_year_id,
+        checked.flatMap(({ result }) => ('student' in result ? [result.student.classId] : [])),
+      );
       const errors: RowError[] = [];
-      for (const row of batch) {
-        const outcome = await this.saveRow(tx, row, index, context, by, run.academic_year_id);
+      for (const { row, result } of checked) {
+        const outcome = await this.saveRow(tx, result, context, by, run.academic_year_id);
         if ('added' in outcome) {
           added.push(outcome.added);
           progress.importedRows += 1;
@@ -213,13 +225,11 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
   /** One row: skipped with its reason, or added. The row runs under a savepoint so a refusal leaves the batch intact. */
   private async saveRow(
     tx: Tx,
-    row: CsvRow,
-    index: SectionIndex,
+    checked: ReturnType<typeof checkRow>,
     context: InstitutionContext,
     by: string,
     academicYearId: string,
   ): Promise<{ added: AddedStudent } | { message: string }> {
-    const checked = checkRow(row, index);
     if ('message' in checked) return checked;
     await sql`savepoint ${sql.id(SAVEPOINT)}`.execute(tx);
     try {
