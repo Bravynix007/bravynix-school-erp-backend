@@ -523,7 +523,7 @@ describe('student CSV import', () => {
         [
           { class_id: place.classId, total: '9000.00', account_status: 1 },
           { class_id: tenth, total: '10000.00', account_status: 1 },
-        ].sort((a, b) => (a.class_id < b.class_id ? -1 : 1)),
+        ].toSorted((a, b) => (a.class_id < b.class_id ? -1 : 1)),
       );
     });
 
