@@ -142,6 +142,24 @@ describe('FeeAccounts.place', () => {
   });
 });
 
+describe('FeeAccounts.holdClasses', () => {
+  it('takes the lock of each class once, in ID order, whatever order they are named in', async () => {
+    const t = build({});
+    await t.fees.holdClasses(tx, 'inst-1', 'year-1', ['class-9', 'class-2', 'class-9', 'class-5']);
+    expect(t.lockClass.mock.calls.map((call) => call.slice(1))).toEqual([
+      ['inst-1', 'year-1', 'class-2'],
+      ['inst-1', 'year-1', 'class-5'],
+      ['inst-1', 'year-1', 'class-9'],
+    ]);
+  });
+
+  it('takes none for no classes', async () => {
+    const t = build({});
+    await t.fees.holdClasses(tx, 'inst-1', 'year-1', []);
+    expect(t.lockClass).not.toHaveBeenCalled();
+  });
+});
+
 describe('FeeAccounts.cancel', () => {
   it('holds the class, then closes the account of the enrolment', async () => {
     const t = build({ existing: [account({})] });

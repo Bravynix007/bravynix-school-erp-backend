@@ -218,7 +218,8 @@ export class FeeStructureService {
    * with an `id` is kept (and may be renamed or repriced), one without is new, one left out is removed. Every account
    * under the structure is recomputed, in ID order, in the same transaction. 409 `CONFIRMATION_REQUIRED`
    * (`data.paidAccountCount`) when a student under it has an active receipt and `confirmAffectsPaidAccounts` is not
-   * `true`; 422 `WOULD_OVERPAY` when a student would have paid more than the new total; 409 `DUPLICATE_CATEGORY`.
+   * `true`; 422 `WOULD_OVERPAY` when a student would have paid more than the new total; 409 `DUPLICATE_CATEGORY`. A
+   * closed academic year's structure is not changed (422 `REFERENCE_INACTIVE`, as FEE-02 refuses to create one).
    */
   async update(
     principal: Principal,
@@ -226,12 +227,18 @@ export class FeeStructureService {
     body: UpdateFeeStructureDto,
   ): Promise<FeeStructureResource> {
     const context = await this.contextOf(principal, id);
-    const net = body.categories === undefined ? undefined : requireCategories(body.categories);
     const done = await this.database
       .transaction(context.tenant, async (tx) => {
         const row = await this.lockedActive(tx, id);
         const current = await this.loaded(tx, row);
         requireVersion(current.row, body.version);
+        await this.years.requireActive(
+          tx,
+          row.academic_year_id,
+          row.institution_id,
+          'academicYearId',
+        );
+        const net = body.categories === undefined ? undefined : requireCategories(body.categories);
         const keep = categoryIds(body.categories, current.categories);
         if (body.instalments !== undefined) {
           const year = await this.years.openYear(tx, row.academic_year_id, row.institution_id);
@@ -258,6 +265,7 @@ export class FeeStructureService {
             body.categories!,
             current.categories,
             keep,
+            principal.personId,
           );
         }
         let plan = current.plan;
@@ -311,11 +319,18 @@ export class FeeStructureService {
    * FEE-05: deactivates the structure. 409 `FEE_STRUCTURE_IN_USE` while a student under it has an active receipt. The
    * students of a section structure fall back to the class structure's fees when the class has one; otherwise their
    * accounts, which have no payment, are closed (a later structure for the class opens them again). Nothing is deleted.
+   * 422 `REFERENCE_INACTIVE` for a closed academic year's structure.
    */
   async deactivate(principal: Principal, id: string): Promise<{ id: string; status: 0 }> {
     const context = await this.contextOf(principal, id);
     await this.database.transaction(context.tenant, async (tx) => {
       const row = await this.lockedActive(tx, id);
+      await this.years.requireActive(
+        tx,
+        row.academic_year_id,
+        row.institution_id,
+        'academicYearId',
+      );
       const current = await this.loaded(tx, row);
       if ((await this.accounts.paidCount(tx, id)) > 0) {
         throw AppException.conflict(ErrorCode.FEE_STRUCTURE_IN_USE);
@@ -356,11 +371,18 @@ export class FeeStructureService {
     return { id, status: 0 };
   }
 
-  /** The structure held for a change, class first (DDD 13.1); 404 when it is gone or deactivated. */
+  /**
+   * The structure held for a change (DDD 13.1): the class, then the class structure when this is a section's, then the
+   * structure itself; 404 when it is gone or deactivated.
+   */
   private async lockedActive(tx: Tx, id: string): Promise<FeeStructureRow> {
     const seen = await this.structures.find(tx, id);
     if (!seen || seen.status === 0) throw AppException.notFound();
     await this.structures.lockClass(tx, seen.institution_id, seen.academic_year_id, seen.class_id);
+    // The class structure before the section's, the order `place` and FEE-02 take them in.
+    if (seen.section_id !== null) {
+      await this.structures.classStructure(tx, seen.academic_year_id, seen.class_id, true);
+    }
     const row = await this.structures.find(tx, id, true);
     if (!row || row.status === 0) throw AppException.notFound();
     return row;
@@ -377,8 +399,9 @@ export class FeeStructureService {
     wanted: readonly FeeCategoryUpdateDto[],
     current: readonly CategoryRow[],
     kept: ReadonlySet<string>,
+    author: string,
   ): Promise<CategoryRow[]> {
-    const stamp = updateStamp();
+    const stamp = updateStamp(author);
     for (const category of current) {
       if (!kept.has(category.id)) {
         await this.structures.updateCategory(tx, category.id, { status: 0, ...stamp });
@@ -415,7 +438,7 @@ export class FeeStructureService {
               amount: entry.amount,
               discount_amount: entry.discountAmount ?? '0.00',
               display_order: entry.displayOrder ?? index,
-              ...insertStamp(),
+              ...insertStamp(author),
             },
           ]
         : [],

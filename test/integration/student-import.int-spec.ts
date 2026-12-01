@@ -463,6 +463,70 @@ describe('student CSV import', () => {
       expect(found.map((s) => s.firstName).toSorted()).toEqual(['Asha Devi', 'Kabir', 'Tia']);
     });
 
+    it('bills each student through the structure of the class, holding the classes of a batch in ID order before the first row', async () => {
+      const classes = await kit.masters(admin, 'predefined-classes');
+      const sectionA = (await kit.masters(admin, 'predefined-sections')).find(
+        (c) => c.code === 'A',
+      )!.id;
+      const tenth = await kit.klass(owner.token, first, classes.find((c) => c.code === 'C10')!.id);
+      await kit.section(owner.token, tenth, sectionA);
+      const structure = (classId: string, amount: string) =>
+        api('post', '/v1/fee-structures', owner.token, {
+          institutionId: first,
+          academicYearId: place.academicYearId,
+          classId,
+          applyTo: 1,
+          categories: [{ categoryName: 'Tuition', amount, displayOrder: 0 }],
+          instalments: [{ instalmentNo: 1, dueDate: '2026-06-15' }],
+        });
+      expect((await structure(place.classId, '9000.00')).status).toBe(201);
+      expect((await structure(tenth, '10000.00')).status).toBe(201);
+      // The file names the class that sorts last first. Holding its lock stops the worker on the first row, unless it
+      // took the lock of the other class before it.
+      const [low, high] = [place.classId, tenth].toSorted();
+      const nameOf = (classId: string) => (classId === place.classId ? '9th' : '10th');
+      const bytes = csv(
+        row('Asha Rao', '1', '', nameOf(high!)),
+        row('Ravi Rao', '2', '', nameOf(low!)),
+      );
+      const keyOf = (classId: string) => `fees:${first}:${place.academicYearId}:${classId}`;
+      let importing: Promise<RunBody> = Promise.resolve(undefined as unknown as RunBody);
+      let holdingLow = 0;
+      await database.transaction(
+        { personId: owner.person, roleCode: 2, societyId, institutionIds: [first] },
+        async (tx) => {
+          await sql`select pg_advisory_xact_lock(hashtextextended(${keyOf(high!)}, 0))`.execute(tx);
+          importing = importFile(bytes);
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+          const { rows } = await sql<{ held: number }>`
+            select count(*)::int as held from pg_locks
+             where locktype = 'advisory' and granted
+               and ((classid::bigint << 32) | objid::bigint) = hashtextextended(${keyOf(low!)}, 0)`.execute(
+            ownerDb,
+          );
+          holdingLow = rows[0]!.held;
+        },
+      );
+      expect(holdingLow).toBe(1);
+      const run = await importing;
+      expect(run.result).toMatchObject({ importedRows: 2, skippedRows: 0 });
+      const accounts = await database.transaction(
+        { personId: owner.person, roleCode: 2, societyId, institutionIds: [first] },
+        (tx) =>
+          sql<{ class_id: string; total: string; account_status: number }>`
+            select s.class_id, a.total_payable_amount as total, a.account_status
+              from student_fee_accounts a
+              join fee_structures s on s.id = a.fee_structure_id
+             order by s.class_id`.execute(tx),
+      );
+      expect(accounts.rows).toEqual(
+        [
+          { class_id: place.classId, total: '9000.00', account_status: 1 },
+          { class_id: tenth, total: '10000.00', account_status: 1 },
+        ].toSorted((a, b) => (a.class_id < b.class_id ? -1 : 1)),
+      );
+    });
+
     it('imports a file that starts with a byte order mark, as Excel saves "CSV UTF-8"', async () => {
       const bytes = Buffer.concat([Buffer.from('\ufeff'), csv(row('Asha Rao', '1'))]);
       const run = await importFile(bytes);
