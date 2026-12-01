@@ -21,7 +21,8 @@ export interface SheetLine {
 /** One paper's mark of the student a request is about (EXM-18). */
 export interface StudentMark extends MarkShape {
   examPaperId: string;
-  remarks: string | null;
+  /** Left out, the line keeps the remark it holds; `null` clears it. */
+  remarks?: string | null;
 }
 
 /** The name of a field of the `index`th item of a request's list, as an error points at it (`lines[2].obtainedMarks`). */

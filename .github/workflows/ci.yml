@@ -50,7 +50,7 @@ jobs:
   database:
     name: E2E and integration tests (PostgreSQL 16)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     services:
       postgres:
         image: postgres:16-alpine

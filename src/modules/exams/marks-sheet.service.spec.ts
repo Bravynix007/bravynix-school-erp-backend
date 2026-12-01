@@ -884,6 +884,64 @@ describe('MarksSheetService.saveStudent', () => {
     ]);
   });
 
+  describe('the remark a line already holds', () => {
+    const held = [stored('e1', '50.00', { remarks: 'good' }), stored('e2', '30.00')];
+    const remarkSaved = async (entry: object) => {
+      const t = twoPapers({ live: sheet(), lines: held });
+      const saved = await t.service.saveStudent(admin, 'exam-1', 's-e1', asked([entry]));
+      return { t, saved };
+    };
+
+    it('stays when the request leaves remarks out, and comes back with the line', async () => {
+      const { t, saved } = await remarkSaved(one('paper-1', 55));
+      expect(t.saveLines.mock.calls[0]![1]).toEqual([
+        expect.objectContaining({
+          student_enrolment_id: 'e1',
+          obtained_marks: 55,
+          remarks: 'good',
+        }),
+      ]);
+      expect(saved.marks[0]).toMatchObject({ obtainedMarks: 55, remarks: 'good' });
+    });
+
+    it('is replaced by a remark sent, and cleared by an explicit null', async () => {
+      const changed = await remarkSaved(one('paper-1', 55, 'better'));
+      expect(changed.saved.marks[0]!.remarks).toBe('better');
+      const cleared = await remarkSaved({ ...one('paper-1', 55), remarks: null });
+      expect(cleared.t.saveLines.mock.calls[0]![1]).toEqual([
+        expect.objectContaining({ student_enrolment_id: 'e1', remarks: null }),
+      ]);
+      expect(cleared.saved.marks[0]!.remarks).toBeNull();
+    });
+
+    it('is kept as sent with the first mark of a paper that has no sheet yet', async () => {
+      const t = twoPapers({ live: sheet(), lines: held });
+      const saved = await t.service.saveStudent(
+        admin,
+        'exam-1',
+        's-e1',
+        asked([one('paper-2', 40, 'x')]),
+      );
+      expect(t.saveLines.mock.calls[0]![1]).toEqual([
+        expect.objectContaining({ student_enrolment_id: 'e1', obtained_marks: 40, remarks: 'x' }),
+      ]);
+      expect(saved.marks[0]!.remarks).toBe('x');
+    });
+
+    it('is nothing on a paper that has no sheet yet, and a mark that changes nothing writes nothing', async () => {
+      const t = twoPapers({ live: sheet(), lines: held });
+      const saved = await t.service.saveStudent(
+        admin,
+        'exam-1',
+        's-e1',
+        asked([one('paper-2', 40)]),
+      );
+      expect(saved.marks[0]!.remarks).toBeNull();
+      const same = await remarkSaved(one('paper-1', 50));
+      expect(same.t.saveLines).not.toHaveBeenCalled();
+    });
+  });
+
   it('leaves the other students of a sheet as they are, and writes nothing for a mark that is already there', async () => {
     const t = twoPapers({ live: sheet() });
     await t.service.saveStudent(admin, 'exam-1', 's-e2', asked([one('paper-1', 30)]));

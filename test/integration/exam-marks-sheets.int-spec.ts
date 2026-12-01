@@ -1437,6 +1437,28 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       expect(same.marks[0]!.marksSheet.version).toBe(2);
     });
 
+    it('keeps the remark a line holds when the request leaves remarks out, and clears it only for an explicit null', async () => {
+      await saved(
+        {
+          lines: [
+            mark(enrolments.one, 40, 'check'),
+            mark(enrolments.two, null),
+            mark(enrolments.ten, 100),
+          ],
+        },
+        annaToken,
+        201,
+      );
+      const remarkOf = async () =>
+        (await shownAs(owner.token)).lines.find((l) => l.studentEnrolmentId === enrolments.one)!
+          .remarks;
+      const kept = await savedFor(studentIds.one, [paperMark(paperId, 45)]);
+      expect(kept.marks[0]).toMatchObject({ obtainedMarks: 45, remarks: 'check' });
+      expect(await remarkOf()).toBe('check');
+      await savedFor(studentIds.one, [{ ...paperMark(paperId, 46), remarks: null }]);
+      expect(await remarkOf()).toBeNull();
+    });
+
     it('keeps a Submitted sheet Submitted and tells the admins, as EXM-12 does', async () => {
       const draft = await saved({ lines: full() }, annaToken, 201);
       succeeded(await submitIt(draft.sheet!.id, 1, annaToken), 200, 'submit');
