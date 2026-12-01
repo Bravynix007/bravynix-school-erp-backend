@@ -660,7 +660,12 @@ describe('a staff member’s Aadhaar number and documents', () => {
       const own = await profile(ana, teacher);
       expect(own.status).toBe(200);
       expect(own.body.data).not.toHaveProperty('aadhaarMasked');
-      expect(JSON.stringify(own.body)).not.toContain('0124');
+      // The body carries random UUIDs, which can hold any digits but never an X or a space: so the field's name and the
+      // number in the shapes it is shown in are looked for, and not its last four digits alone.
+      const body = JSON.stringify(own.body);
+      expect(body).not.toMatch(/aadhaar/i);
+      expect(body).not.toMatch(/X{4} X{4} \d{4}/);
+      expect(body).not.toContain(DIGITS);
     });
   });
 
