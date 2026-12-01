@@ -251,14 +251,14 @@ describe('FeeAccountEditService.setConcession', () => {
     expect([closed.status, closed.code]).toEqual([422, 'REFERENCE_INACTIVE']);
   });
 
-  it('answers a version conflict for an account that moved to another structure after it was read', async () => {
+  it('answers a version conflict for an account that moved to another structure after it was read, even for its new version', async () => {
     const t = build({
       seen: account({ fee_structure_id: 'fs-0' }),
       account: account({ version: 4 }),
     });
     const moved = await refusal(
       t.service.setConcession(principal, 'acc-1', {
-        version: 3,
+        version: 4,
         additionalConcessionAmount: '1.00',
       }),
     );
@@ -266,6 +266,7 @@ describe('FeeAccountEditService.setConcession', () => {
       'VERSION_CONFLICT',
       { currentVersion: 4 },
     ]);
+    expect(t.update).not.toHaveBeenCalled();
   });
 
   it('is 404 for an account the caller cannot see', async () => {

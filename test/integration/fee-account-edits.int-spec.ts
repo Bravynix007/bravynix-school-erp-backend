@@ -381,16 +381,27 @@ describe('fee account edits', () => {
         concessionNote: 'Merit',
       });
       expect(account(again).version).toBe(2);
-      const cleared = await concession(id, {
+      // The same amount with another note is a change.
+      const reworded = await concession(id, {
         version: 2,
+        additionalConcessionAmount: '1000.00',
+        concessionNote: 'Merit scholarship',
+      });
+      expect(account(reworded)).toMatchObject({
+        version: 3,
+        breakdown: { concessionNote: 'Merit scholarship' },
+      });
+      const cleared = await concession(id, {
+        version: 3,
         additionalConcessionAmount: '0.00',
         concessionNote: 'Merit',
       });
       expect(account(cleared)).toMatchObject({
-        version: 3,
+        version: 4,
         breakdown: { additionalConcessionAmount: '0.00', concessionNote: null },
       });
       expect((await audit(id)).map((entry) => entry.action)).toEqual([
+        'fee_account.concession_set',
         'fee_account.concession_set',
         'fee_account.concession_set',
       ]);
