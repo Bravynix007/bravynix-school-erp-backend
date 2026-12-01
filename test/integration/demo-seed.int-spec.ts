@@ -208,6 +208,35 @@ describe('the demo seed', () => {
     });
   });
 
+  it('gives every class the fees of the year, three categories and three due dates, written once however often it runs', async () => {
+    await withDemo(2, async (tx) => {
+      for (const table of [
+        'fee_structures',
+        'fee_structure_categories',
+        'fee_structure_instalments',
+      ]) {
+        await sql`alter table ${sql.table(table)} no force row level security`.execute(tx);
+      }
+      const classIds = sql.join(classes.map((row) => sql`${row.id}`));
+      const rows = await sql<{
+        class_id: string;
+        total: string;
+        categories: number;
+        due_dates: number;
+      }>`
+        select f.class_id, f.total_amount::text as total,
+          (select count(*)::int from fee_structure_categories c where c.fee_structure_id = f.id) as categories,
+          (select count(*)::int from fee_structure_instalments p where p.fee_structure_id = f.id) as due_dates
+        from fee_structures f where f.class_id in (${classIds}) and f.status = 1
+      `.execute(tx);
+      expect(rows.rows).toHaveLength(classes.length);
+      for (const row of rows.rows) {
+        expect(row).toMatchObject({ total: '37000.00', categories: 3, due_dates: 3 });
+      }
+      expect(new Set(rows.rows.map((row) => row.class_id)).size).toBe(classes.length);
+    });
+  });
+
   it('is safe to run twice: nothing is written a second time', async () => {
     await withDemo(2, async (tx) => {
       const peopleIds = ids(people);

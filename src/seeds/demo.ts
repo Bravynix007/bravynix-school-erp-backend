@@ -14,6 +14,7 @@ import {
 } from './academic-seed.js';
 import { DueStatus, dueAmounts } from '../modules/platform-billing/due.rules.js';
 import { insertExams, insertGradeBands } from './exams-seed.js';
+import { insertFeeStructure } from './fees-seed.js';
 
 /**
  * The "demo" scenario: a small, realistic set of Phase 1 data for showing the console and the app side by side
@@ -540,6 +541,19 @@ export async function writeDemoSeed(db: Kysely<unknown>): Promise<void> {
   await insertExams(db, [{ institutionId: id(9201), academicYearId: id(9702) }], (_i, n) =>
     id(10301 + n),
   );
+
+  // Every class bills the year's fees, so a school's students are billed as soon as they are admitted.
+  for (const [n, entry] of classes.entries()) {
+    const year = academicYears.find((y) => y.institutionId === entry.institutionId && y.isCurrent);
+    if (!year) throw new Error(`Demo class ${entry.id} has no current year`);
+    await insertFeeStructure(db, {
+      id: id(10501 + n),
+      institutionId: entry.institutionId,
+      academicYearId: year.id,
+      classId: entry.id,
+      categoryId: (k) => id(10601 + n * 10 + k),
+    });
+  }
 
   for (const d of dues) {
     const institution = institutionOf(d.institution);

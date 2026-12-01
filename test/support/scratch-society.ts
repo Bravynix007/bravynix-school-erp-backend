@@ -45,6 +45,13 @@ export async function removeScratchSocieties(
     await sql`alter table time_slots no force row level security`.execute(tx);
     await sql`alter table timetable_entries no force row level security`.execute(tx);
     await sql`alter table diary_entries no force row level security`.execute(tx);
+    await sql`alter table fee_receipts no force row level security`.execute(tx);
+    await sql`alter table student_fee_instalments no force row level security`.execute(tx);
+    await sql`alter table student_fee_account_lines no force row level security`.execute(tx);
+    await sql`alter table student_fee_accounts no force row level security`.execute(tx);
+    await sql`alter table fee_structure_instalments no force row level security`.execute(tx);
+    await sql`alter table fee_structure_categories no force row level security`.execute(tx);
+    await sql`alter table fee_structures no force row level security`.execute(tx);
     await sql`alter table grade_bands no force row level security`.execute(tx);
     await sql`alter table exams no force row level security`.execute(tx);
     await sql`alter table exam_papers no force row level security`.execute(tx);
@@ -81,6 +88,21 @@ export async function removeScratchSocieties(
     await sql`delete from event_holiday_classes where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from events where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from documents where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from fee_receipts where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from student_fee_instalments where society_id in (${sql.join(ids)})`.execute(
+      tx,
+    );
+    await sql`delete from student_fee_account_lines where society_id in (${sql.join(ids)})`.execute(
+      tx,
+    );
+    await sql`delete from student_fee_accounts where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from fee_structure_instalments where society_id in (${sql.join(ids)})`.execute(
+      tx,
+    );
+    await sql`delete from fee_structure_categories where society_id in (${sql.join(ids)})`.execute(
+      tx,
+    );
+    await sql`delete from fee_structures where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from published_results where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from result_publications where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from marks_sheet_lines where society_id in (${sql.join(ids)})`.execute(tx);
@@ -137,6 +159,13 @@ export async function removeScratchSocieties(
     await sql`alter table time_slots force row level security`.execute(tx);
     await sql`alter table timetable_entries force row level security`.execute(tx);
     await sql`alter table diary_entries force row level security`.execute(tx);
+    await sql`alter table fee_receipts force row level security`.execute(tx);
+    await sql`alter table student_fee_instalments force row level security`.execute(tx);
+    await sql`alter table student_fee_account_lines force row level security`.execute(tx);
+    await sql`alter table student_fee_accounts force row level security`.execute(tx);
+    await sql`alter table fee_structure_instalments force row level security`.execute(tx);
+    await sql`alter table fee_structure_categories force row level security`.execute(tx);
+    await sql`alter table fee_structures force row level security`.execute(tx);
     await sql`alter table grade_bands force row level security`.execute(tx);
     await sql`alter table exams force row level security`.execute(tx);
     await sql`alter table exam_papers force row level security`.execute(tx);

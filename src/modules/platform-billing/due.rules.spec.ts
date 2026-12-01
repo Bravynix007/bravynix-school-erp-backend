@@ -1,7 +1,6 @@
 import { AppException } from '../../common/http/app-exception.js';
 import {
   dueAmounts,
-  fromCents,
   outstandingAmount,
   PAYMENT_MODES,
   rateAtPeriodStart,
@@ -10,7 +9,6 @@ import {
   requirePaidByToday,
   requirePeriod,
   rupees,
-  toCents,
 } from './due.rules.js';
 
 function refusal(work: () => unknown): AppException {
@@ -24,23 +22,6 @@ function refusal(work: () => unknown): AppException {
 }
 
 const fields = (error: AppException) => error.options.errors?.map((e) => [e.field, e.code]);
-
-describe('toCents and fromCents', () => {
-  it.each([
-    ['0.00', 0n],
-    ['1234.50', 123450n],
-    ['-500.00', -50000n],
-    ['99999999.99', 9999999999n],
-  ])('reads %s as %s and writes it back', (text, cents) => {
-    expect(toCents(text)).toBe(cents);
-    expect(fromCents(cents)).toBe(text);
-  });
-
-  it('pads the paise to two digits', () => {
-    expect(fromCents(5n)).toBe('0.05');
-    expect(fromCents(-5n)).toBe('-0.05');
-  });
-});
 
 describe('dueAmounts', () => {
   it('multiplies the count by the rate, exactly, and adds the signed adjustment', () => {

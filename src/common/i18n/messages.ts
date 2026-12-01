@@ -14,6 +14,8 @@ const en: Catalogue = {
   ACCEPTED: 'Accepted',
   PROMOTED: 'Promoted',
   ATTENDANCE_SUBMITTED: 'Attendance submitted',
+  FEE_STRUCTURE_ADDED: 'Fees structure added successfully',
+  NO_FEE_STRUCTURE: 'No fees structure',
   MALFORMED_JSON: 'The request body is not valid JSON',
   VALIDATION_FAILED: 'Please correct the highlighted fields',
   IDEMPOTENCY_KEY_REQUIRED: 'An Idempotency-Key header is required for this request',
@@ -165,6 +167,13 @@ const en: Catalogue = {
   NOT_FINAL_CLASS: 'Only the last class of the Institution can be completed',
   TARGET_CLASS_BELOW_SOURCE: 'A student cannot be promoted to a lower class',
   CLASS_UNCHANGED: 'The student is in this class already; change the section instead',
+  // Fees (API design 10.17)
+  FEE_STRUCTURE_EXISTS: 'This class or section already has a fees structure for the year',
+  DUPLICATE_CATEGORY: 'Two fee categories have the same name',
+  INSTALMENT_DATE_OUTSIDE_YEAR: 'An instalment date is outside the academic year',
+  INSTALMENT_DATES_NOT_ASCENDING: 'Each instalment must fall after the one before it',
+  WOULD_OVERPAY:
+    'This change would leave a student having paid more than the fees; cancel or adjust a receipt first',
   // Files (API design 15)
   ALREADY_CONFIRMED: 'This file has already been confirmed',
   FILE_TOO_LARGE: 'The file is larger than 5 MB',

@@ -1,6 +1,7 @@
 import { HttpStatus } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
+import { fromCents, MAX_CENTS, toCents } from '../../common/money/money.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { rateInForce, type DatedRate } from './price-rate.rules.js';
 
@@ -24,24 +25,6 @@ export type DueStatus = (typeof DueStatus)[keyof typeof DueStatus];
 
 /** How a due was paid (PRD 11.4): 1 Cash, 2 Bank transfer, 3 UPI, 4 Cheque. */
 export const PAYMENT_MODES = [1, 2, 3, 4] as const;
-
-/** The largest amount the money columns hold: numeric(12,2). */
-const MAX_CENTS = 999_999_999_999n;
-
-/** `"1234.50"` as paise-sized whole units (1/100 rupee). The input is already a validated two-decimal string. */
-export function toCents(amount: string): bigint {
-  const negative = amount.startsWith('-');
-  const [whole, fraction] = amount.replace('-', '').split('.') as [string, string];
-  const cents = BigInt(whole) * 100n + BigInt(fraction);
-  return negative ? -cents : cents;
-}
-
-export function fromCents(cents: bigint): string {
-  const negative = cents < 0n;
-  const absolute = negative ? -cents : cents;
-  const text = `${String(absolute / 100n)}.${String(absolute % 100n).padStart(2, '0')}`;
-  return negative ? `-${text}` : text;
-}
 
 /** The period runs forward: the end is on or after the start, else 400 on `periodEndDate`. */
 export function requirePeriod(periodStartDate: string, periodEndDate: string): void {

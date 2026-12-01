@@ -9,6 +9,7 @@ import { writeEventsSeed } from '../../src/seeds/events-seed.js';
 import { writeAttendanceSeed } from '../../src/seeds/attendance-seed.js';
 import { writeDiarySeed } from '../../src/seeds/diary-seed.js';
 import { writeExamsSeed } from '../../src/seeds/exams-seed.js';
+import { writeFeesSeed } from '../../src/seeds/fees-seed.js';
 import { writeTimetableSeed } from '../../src/seeds/timetable-seed.js';
 import { writeNotificationsSeed } from '../../src/seeds/notifications-seed.js';
 import { writeFilesSeed } from '../../src/seeds/files-seed.js';
@@ -153,6 +154,7 @@ describe('tenant isolation', () => {
     await writeAttendanceSeed(ownerDb);
     await writeDiarySeed(ownerDb);
     await writeExamsSeed(ownerDb);
+    await writeFeesSeed(ownerDb);
     await clearLoginState(ownerDb);
     // Role 3 grants need a staff record, which arrives with the People module.
     for (const caller of Object.values(callers)) {
@@ -221,6 +223,10 @@ describe('tenant isolation', () => {
         'events',
         'exam_papers',
         'exams',
+        'fee_receipts',
+        'fee_structure_categories',
+        'fee_structure_instalments',
+        'fee_structures',
         'files',
         'grade_bands',
         'import_runs',
@@ -242,6 +248,9 @@ describe('tenant isolation', () => {
         'staff_subjects',
         'student_achievements',
         'student_enrolments',
+        'student_fee_account_lines',
+        'student_fee_accounts',
+        'student_fee_instalments',
         'student_guardians',
         'student_identities',
         'student_section_placements',
