@@ -10,6 +10,7 @@ import type {
   ClassDirectory,
   SectionDirectory,
 } from '../academic-setup/index.js';
+import type { FeeAccounts } from '../fees/index.js';
 import type { PromoteClassDto, PromoteStudentDto } from './promotion.dto.js';
 import { PromotionService, targetOf } from './promotion.service.js';
 import type { ChildAccess } from './child-access.js';
@@ -174,6 +175,7 @@ function build(options: Options = {}) {
   const get = vi
     .fn<StudentService['get']>()
     .mockResolvedValue({ id: 'student-1' } as unknown as StudentResource);
+  const place = vi.fn<FeeAccounts['place']>().mockResolvedValue(undefined);
   const database = { transaction } as unknown as DatabaseService;
   const students = {
     find,
@@ -201,9 +203,11 @@ function build(options: Options = {}) {
     { record } as unknown as AuditService,
     { run } as unknown as IdempotencyService,
     { now: () => now } as unknown as Clock,
+    { place } as unknown as FeeAccounts,
   );
   return {
     service,
+    place,
     promotable,
     enrolledIn,
     rollNumbersIn,
@@ -299,6 +303,21 @@ describe('PromotionService.promoteClass (PRM-01)', () => {
       institutionId: 'institution-1',
       after: { promotedCount: 2, skippedCount: 0, outcome: 1, toClassId: 'class-2' },
     });
+  });
+
+  it('bills the new enrolments of the target section in one call, after they are made', async () => {
+    const t = build();
+    await t.service.promoteClass(admin, 'key-1', batch());
+    expect(t.place).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      {
+        institutionId: 'institution-1',
+        academicYearId: 'year-2',
+        classId: 'class-2',
+        sectionId: 'section-2',
+      },
+      ['new-student-1', 'new-student-2'],
+    );
   });
 
   it('runs inside the idempotency store with the person’s tenant, the key and the body', async () => {

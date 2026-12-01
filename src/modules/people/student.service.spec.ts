@@ -16,6 +16,7 @@ import type {
 } from '../academic-setup/index.js';
 import type { StudentClassroomService } from './student-classroom.service.js';
 import type { AttendanceRegisters } from '../attendance/index.js';
+import type { FeeAccounts } from '../fees/index.js';
 import type { ChildAccess } from './child-access.js';
 import { StudentContext } from './student-context.js';
 import {
@@ -237,6 +238,8 @@ function build(found: StudentRow | null = row()) {
     order.push('welcome');
   });
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
+  const place = vi.fn<FeeAccounts['place']>().mockResolvedValue(undefined);
+  const cancel = vi.fn<FeeAccounts['cancel']>().mockResolvedValue(undefined);
   const database = { transaction } as unknown as DatabaseService;
   const repository = {
     find,
@@ -300,10 +303,13 @@ function build(found: StudentRow | null = row()) {
     { find: identityFind } as unknown as StudentIdentityRepository,
     { seal, write: writeIdentity } as unknown as StudentIdentityService,
     { latestTakenDay } as unknown as AttendanceRegisters,
+    { place, cancel } as unknown as FeeAccounts,
   );
   return {
     service,
     order,
+    place,
+    cancel,
     transaction,
     find,
     insert,
@@ -370,6 +376,17 @@ describe('StudentService', () => {
         body({ admissionNo: 'GVS-1', contactEmail: 'Diya@Example.com' }),
       );
       expect(t.requireInstitution).toHaveBeenCalledWith(owner, 'institution-1');
+      // The new enrolment is billed through the structure of its section or class, in the same transaction.
+      expect(t.place).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        {
+          institutionId: 'institution-1',
+          academicYearId: 'year-1',
+          classId: 'class-1',
+          sectionId: 'section-1',
+        },
+        ['enrolment-1'],
+      );
       const base = {
         society_id: 'society-1',
         institution_id: 'institution-1',
@@ -1044,6 +1061,18 @@ describe('StudentService', () => {
         status: 0,
         updated_by: 'owner-1',
       });
+      // A cancelled enrolment closes its fee account; a student who only left keeps theirs open.
+      expect(t.cancel).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        { institutionId: 'institution-1', academicYearId: 'year-1', classId: 'class-1' },
+        'enrolment-1',
+      );
+    });
+
+    it('leaves the fee account open for a student who left', async () => {
+      const t = build();
+      await t.service.deactivate(owner, 'student-1', { reason: 1 });
+      expect(t.cancel).not.toHaveBeenCalled();
     });
 
     it('cancels an enrolment that has not begun, whatever the reason, and ends its placement on its first day', async () => {
@@ -1164,6 +1193,18 @@ describe('StudentService', () => {
         startDate: '2026-11-11',
       });
       expect(done.options).toMatchObject({ status: 200, code: 'OK', meta: null });
+      // Billed through the new class, with the class the student came from held too.
+      expect(t.place).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        {
+          institutionId: 'institution-1',
+          academicYearId: 'year-1',
+          classId: 'class-2',
+          sectionId: 'section-9',
+        },
+        ['enrolment-1'],
+        'class-1',
+      );
       expect(t.record).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({
@@ -1385,6 +1426,17 @@ describe('StudentService', () => {
         startDate: '2026-11-01',
       });
       expect(moved.options).toMatchObject({ status: 200, code: 'OK', meta: null });
+      // The student is billed through the new section's structure, or the class's.
+      expect(t.place).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        {
+          institutionId: 'institution-1',
+          academicYearId: 'year-1',
+          classId: 'class-1',
+          sectionId: 'section-2',
+        },
+        ['enrolment-1'],
+      );
       expect(t.record).toHaveBeenCalledWith(
         expect.anything(),
         expect.objectContaining({

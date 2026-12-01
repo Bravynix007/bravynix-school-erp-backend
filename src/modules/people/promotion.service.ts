@@ -20,6 +20,7 @@ import {
   ClassDirectory,
   SectionDirectory,
 } from '../academic-setup/index.js';
+import { FeeAccounts } from '../fees/index.js';
 import type { PromoteClassDto, PromoteStudentDto, PromotionTargetDto } from './promotion.dto.js';
 import {
   INACTIVE_COMPLETED,
@@ -105,8 +106,9 @@ const tooLarge = () => new AppException(HttpStatus.PAYLOAD_TOO_LARGE, ErrorCode.
  * the new year's first day. A student who completes the final class has finished school there, so the record is
  * deactivated with reason 4 (Completed), as STU-05 would, and the guardians lose the child. A target class below the
  * source class is refused (`TARGET_CLASS_BELOW_SOURCE`); the same class is a repeat. A student who holds an
- * enrolment in the target year already is skipped, so a repeat is harmless. Fee accounts are not made here (the Fees
- * phase backfills them).
+ * enrolment in the target year already is skipped, so a repeat is harmless. The new enrolments get their fee accounts
+ * in the same transaction, through the structure of the section or class they join (`FeeAccounts`); last year's
+ * accounts stay.
  */
 @Injectable()
 export class PromotionService {
@@ -122,6 +124,7 @@ export class PromotionService {
     private readonly audit: AuditService,
     private readonly idempotency: IdempotencyService,
     private readonly clock: Clock,
+    private readonly fees: FeeAccounts,
   ) {}
 
   /**
@@ -266,6 +269,7 @@ export class PromotionService {
 
     const rolls = await this.rollNumbers(tx, plan, promoted);
     const outcome = outcomeOf(plan.from.classId, plan.to?.classId ?? null);
+    const enrolments: string[] = [];
     for (const [index, row] of promoted.entries()) {
       await this.students.updatePlacement(tx, row.placement_id, {
         end_date: oldPlacementEnd(row.start_date, source.endDate),
@@ -276,8 +280,21 @@ export class PromotionService {
         ...updateStamp(plan.personId),
       });
       if (plan.to && target) {
-        await this.begin(tx, plan, row, plan.to, target.startDate, rolls[index]!);
+        enrolments.push(await this.begin(tx, plan, row, plan.to, target.startDate, rolls[index]!));
       }
+    }
+    if (plan.to) {
+      // Next year's accounts, through the structure of the section they join or of its class.
+      await this.fees.place(
+        tx,
+        {
+          institutionId: plan.institutionId,
+          academicYearId: plan.to.academicYearId,
+          classId: plan.to.classId,
+          sectionId: plan.to.sectionId,
+        },
+        enrolments,
+      );
     }
 
     if (plan.to === null && promoted.length > 0) {
@@ -395,7 +412,7 @@ export class PromotionService {
     to: Target,
     start: string,
     rollNumber: string,
-  ): Promise<void> {
+  ): Promise<string> {
     const base = {
       society_id: row.society_id,
       institution_id: row.institution_id,
@@ -418,6 +435,7 @@ export class PromotionService {
         roll_number: rollNumber,
         start_date: start,
       });
+      return enrolment.id;
     } catch (error) {
       if (isDuplicateOn(error, ROLL_NUMBER)) {
         throw new AppException(HttpStatus.CONFLICT, ErrorCode.ROLL_NUMBER_TAKEN, {

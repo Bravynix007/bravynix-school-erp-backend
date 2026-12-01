@@ -10,6 +10,7 @@ import {
   type JobRegistry,
 } from '../../platform/jobs/index.js';
 import type { SectionDirectory } from '../academic-setup/index.js';
+import type { FeeAccounts } from '../fees/index.js';
 import { IMPORT_HEADER } from './import.csv.js';
 import { ImportProcessor, rowProblem } from './import.processor.js';
 import type { ImportRepository, ImportRunRow } from './import.repository.js';
@@ -98,6 +99,7 @@ function build(found: ImportRunRow, locked: ImportRunRow = found) {
     addWithin: vi.fn<StudentService['addWithin']>(),
     welcome: vi.fn<StudentService['welcome']>(),
   };
+  const fees = { holdClasses: vi.fn<FeeAccounts['holdClasses']>().mockResolvedValue() };
   const sections = { openOf: vi.fn<SectionDirectory['openOf']>().mockResolvedValue([]) };
   const database = {
     transaction: vi.fn<(tenant: unknown, work: (tx: object) => unknown) => unknown>(
@@ -108,13 +110,14 @@ function build(found: ImportRunRow, locked: ImportRunRow = found) {
     database as unknown as DatabaseService,
     runs as unknown as ImportRepository,
     students as unknown as StudentService,
+    fees as unknown as FeeAccounts,
     files as unknown as FileDirectory,
     sections as unknown as SectionDirectory,
     { record: vi.fn<AuditService['record']>() } as unknown as AuditService,
     { register: vi.fn<JobRegistry['register']>() } as unknown as JobRegistry,
     { now: () => new Date('2026-11-16T04:30:00.000Z') } as unknown as Clock,
   );
-  return { processor, runs, files, students, sections };
+  return { processor, runs, files, students, sections, fees };
 }
 
 describe('ImportProcessor.run', () => {
