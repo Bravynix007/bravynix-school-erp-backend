@@ -118,11 +118,26 @@ export class StudentClassroomService {
     institutionId: string,
     placed: PlacedRow | undefined,
   ): Promise<PlacedRow> {
-    const own = await this.teaching.ownSectionIds(tx, principal.personId, institutionId);
-    const current = await this.years.currentId(tx, institutionId);
-    if (!placed || !own.has(placed.section_id) || placed.academic_year_id !== current) {
+    if (!placed || !(await this.leadsOrTeaches(tx, principal.personId, institutionId, placed))) {
       throw AppException.forbidden(ErrorCode.NOT_ASSIGNED);
     }
     return placed;
+  }
+
+  /** Is the student, active and placed this year, in a section this person leads or teaches? */
+  async teachesStudent(tx: Tx, personId: string, row: StudentRow): Promise<boolean> {
+    const placed = row.status === 1 ? await this.students.placedNow(tx, row.id) : undefined;
+    return placed !== undefined && this.leadsOrTeaches(tx, personId, row.institution_id, placed);
+  }
+
+  private async leadsOrTeaches(
+    tx: Tx,
+    personId: string,
+    institutionId: string,
+    placed: PlacedRow,
+  ): Promise<boolean> {
+    const own = await this.teaching.ownSectionIds(tx, personId, institutionId);
+    const current = await this.years.currentId(tx, institutionId);
+    return own.has(placed.section_id) && placed.academic_year_id === current;
   }
 }

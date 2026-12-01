@@ -153,6 +153,15 @@ export class StudentRepository {
     return rows.flatMap((row) => (row.user_id === null ? [] : [row.user_id]));
   }
 
+  /** The student whose photo the file is, if any. */
+  findByPhoto(tx: Tx, fileId: string): Promise<StudentRow | undefined> {
+    return tx
+      .selectFrom('students')
+      .selectAll()
+      .where('photo_file_id', '=', fileId)
+      .executeTakeFirst();
+  }
+
   async find(tx: Tx, id: string, lock = false): Promise<StudentRow | undefined> {
     const query = tx.selectFrom('students').selectAll().where('id', '=', id);
     return (lock ? query.forUpdate() : query).executeTakeFirst();

@@ -26,6 +26,7 @@ import {
   CreateStaffDto,
   ListStaffQueryDto,
   SetStaffInstitutionsDto,
+  SetStaffPhotoDto,
   SetStaffSubjectsDto,
   UpdateStaffDto,
 } from './staff.dto.js';
@@ -36,7 +37,7 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 /** A teacher reads their own profile (STF-03, "TS self"). */
 const ADMINS_AND_SELF = [...ADMINS, RoleCode.TeacherStaff];
 
-/** STF-01 to STF-10 and STF-13 (API design 9.5): the staff of a Society. */
+/** STF-01 to STF-10, STF-13 and STF-16 (API design 9.5): the staff of a Society. */
 @ApiTags('Staff')
 @Controller('staff')
 export class StaffController {
@@ -159,6 +160,21 @@ export class StaffController {
     @Param('staffMemberId', UuidParamPipe) staffMemberId: string,
   ): Promise<StaffResource> {
     return this.staff.unblock(principal, staffMemberId);
+  }
+
+  @Policy({
+    roles: ADMINS_AND_SELF,
+    scope: 'institution',
+    operationId: 'STF-16',
+    rule: 'Sets or takes off the photo of an active staff member: a Ready file of purpose 4 in the home Institution; a teacher changes only their own',
+  })
+  @Put(':staffMemberId/photo')
+  setPhoto(
+    @CurrentPrincipal() principal: Principal,
+    @Param('staffMemberId', UuidParamPipe) staffMemberId: string,
+    @Body() body: SetStaffPhotoDto,
+  ): Promise<StaffResource> {
+    return this.staff.setPhoto(principal, staffMemberId, body);
   }
 
   @Policy({

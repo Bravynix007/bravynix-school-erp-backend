@@ -46,7 +46,8 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
   },
   [FilePurpose.StaffPhoto]: {
     contentTypes: IMAGE_TYPES,
-    uploadRoles: ADMINS,
+    // The staff member uploads their own photo too; STF-16 links it only to their own record.
+    uploadRoles: [...ADMINS, RoleCode.TeacherStaff],
     auditedDownload: false,
     keepsName: false,
     isPublic: false,

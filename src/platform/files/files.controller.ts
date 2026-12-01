@@ -12,6 +12,8 @@ import { FilesService, type UploadGrant } from './files.service.js';
 import type { DownloadTicket } from './object-storage.js';
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
+/** A teacher uploads only what a purpose allows them: their own photo (purpose 4). */
+const UPLOADERS = [...ADMINS, RoleCode.TeacherStaff];
 
 /** FIL-01 to FIL-03 (API design 15): ask for an upload, confirm it, get a link to the file. */
 @ApiTags('Files')
@@ -20,10 +22,10 @@ export class FilesController {
   constructor(private readonly files: FilesService) {}
 
   @Policy({
-    roles: ADMINS,
+    roles: UPLOADERS,
     scope: 'institution',
     operationId: 'FIL-01',
-    rule: 'Asks to upload a file for an Institution in scope; the purpose decides the types and who may ask (API design 15.2)',
+    rule: 'Asks to upload a file for an Institution in scope; the purpose decides the types and who may ask (API design 15.2): a teacher only their own photo',
   })
   @Post('uploads')
   async requestUpload(
@@ -34,7 +36,7 @@ export class FilesController {
   }
 
   @Policy({
-    roles: ADMINS,
+    roles: UPLOADERS,
     scope: 'society',
     operationId: 'FIL-02',
     rule: 'Only the uploader confirms; the server reads the stored file and checks its size and first bytes',
@@ -51,7 +53,7 @@ export class FilesController {
     roles: [...ADMINS, RoleCode.TeacherStaff, RoleCode.StudentParent],
     scope: 'society',
     operationId: 'FIL-03',
-    rule: 'An Owner or Admin of the file’s Institution, or a teacher for a file the owning module lets them open (their own staff documents), or a parent for the photo or a document of their own child (404 for any other file, 403 CHILD_ACCESS_BLOCKED for a blocked child), gets a five-minute link; document purposes are audited',
+    rule: 'An Owner or Admin of the file’s Institution, or a teacher for a file the owning module lets them open (their own photo and staff documents, the photos of the students they teach), or a parent for the photo or a document of their own child (404 for any other file, 403 CHILD_ACCESS_BLOCKED for a blocked child), gets a five-minute link; document purposes are audited',
   })
   @Get(':fileId/download')
   download(

@@ -158,7 +158,7 @@ export class FilesService {
   /**
    * FIL-03: a five-minute link to a Ready file. Society Owners and Institution Admins get it for the Institutions
    * they reach (row-level security narrows them); a teacher gets it only where the module that owns the purpose says so
-   * (`FileReaders`: their own staff documents); a parent only for the photo or a document of a child they guard
+   * (`FileReaders`: their own photo and staff documents, the photos of the students they teach); a parent only for the photo or a document of a child they guard
    * (`FileReaders.parentTenant` names the child, and row-level security shows that child's files and no others). Any
    * other file, and any file that is not Ready, is 404. The links of purposes that hold documents are written to the
    * audit log before the link is made.

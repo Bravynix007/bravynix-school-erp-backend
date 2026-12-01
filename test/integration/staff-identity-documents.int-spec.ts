@@ -705,7 +705,7 @@ describe('a staff member’s Aadhaar number and documents', () => {
       expect((await open(fileId, owner.token)).status).toBe(200);
     });
 
-    it('is 404 for a file of another purpose, and a teacher still may not ask to upload or confirm', async () => {
+    it('is 404 for a file of another purpose, and a teacher may not ask to upload a document nor confirm another’s upload', async () => {
       const photo = await readyFile({ purpose: 4, contentType: 'image/jpeg' }, JPEG, 'image/jpeg');
       const teacher = await kit.actingAs(ana.person.email, TEACHER, societyId);
       expect((await open(photo, teacher)).status).toBe(404);
@@ -718,7 +718,8 @@ describe('a staff member’s Aadhaar number and documents', () => {
         fileName: 'mine.pdf',
       });
       expect(asked.status).toBe(403);
-      expect((await api('post', `/v1/files/${photo}/confirm`, teacher)).status).toBe(403);
+      // Only the uploader confirms; a teacher confirms their own photo only (STF-16).
+      expect((await api('post', `/v1/files/${photo}/confirm`, teacher)).status).toBe(404);
     });
   });
 
