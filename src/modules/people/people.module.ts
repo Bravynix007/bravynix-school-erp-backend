@@ -1,6 +1,7 @@
 import { Global, Module } from '@nestjs/common';
 import { ChildContexts } from '../../platform/tenancy/index.js';
 import { AttendanceModule, SectionRoster, StudentAttendanceAccess } from '../attendance/index.js';
+import { FeesModule } from '../fees/index.js';
 import { DiaryPeople } from '../diary/index.js';
 import { EventPeople } from '../events/index.js';
 import { ExamPeople, StudentResultAccess } from '../exams/index.js';
@@ -82,6 +83,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     FilesModule,
     AcademicSetupModule,
     AttendanceModule,
+    FeesModule,
     IdempotencyModule,
     JobsModule,
   ],

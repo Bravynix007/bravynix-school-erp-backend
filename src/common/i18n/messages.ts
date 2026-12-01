@@ -173,6 +173,8 @@ const en: Catalogue = {
   CONFIRMATION_REQUIRED:
     'Students have already paid under this structure; confirm to change their fees',
   FEE_STRUCTURE_IN_USE: 'Students have paid under this structure; cancel their receipts first',
+  FEE_STRUCTURE_REQUIRED:
+    'This student has paid fees, so the new class or section needs a fees structure first',
   INSTALMENT_DATE_OUTSIDE_YEAR: 'An instalment date is outside the academic year',
   INSTALMENT_DATES_NOT_ASCENDING: 'Each instalment must fall after the one before it',
   WOULD_OVERPAY:

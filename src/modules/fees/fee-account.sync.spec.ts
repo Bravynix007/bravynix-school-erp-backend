@@ -201,4 +201,20 @@ describe('FeeAccountSync', () => {
     expect(calls).toEqual({});
     expect(audited).toEqual([]);
   });
+
+  it('closes the accounts that are open, audited, and leaves the closed ones as they are', async () => {
+    const { sync, calls, audited } = setup();
+    const closed = await sync.close(tx, [
+      accountOf({ id: 'acc-1' }),
+      accountOf({ id: 'acc-2', account_status: 0 }),
+    ]);
+    expect(closed).toBe(1);
+    expect(calls.update).toHaveLength(1);
+    expect(audited).toHaveLength(1);
+    expect(audited[0]).toMatchObject({
+      entityId: 'acc-1',
+      before: { account_status: 1 },
+      after: { account_status: 0 },
+    });
+  });
 });

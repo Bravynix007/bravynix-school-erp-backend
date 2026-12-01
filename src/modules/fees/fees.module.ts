@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AcademicSetupModule } from '../academic-setup/index.js';
 import { FeeAccountRepository } from './fee-account.repository.js';
+import { FeeAccounts } from './fee-accounts.js';
 import { FeeAccountSync } from './fee-account.sync.js';
 import { FeeStructureController } from './fee-structure.controller.js';
 import { FeeStructureRepository } from './fee-structure.repository.js';
@@ -10,6 +11,13 @@ import { FeeStructureService } from './fee-structure.service.js';
 @Module({
   imports: [AcademicSetupModule],
   controllers: [FeeStructureController],
-  providers: [FeeStructureRepository, FeeAccountRepository, FeeAccountSync, FeeStructureService],
+  providers: [
+    FeeStructureRepository,
+    FeeAccountRepository,
+    FeeAccountSync,
+    FeeStructureService,
+    FeeAccounts,
+  ],
+  exports: [FeeAccounts],
 })
 export class FeesModule {}

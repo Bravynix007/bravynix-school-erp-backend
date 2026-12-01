@@ -181,6 +181,20 @@ export class FeeAccountSync {
     return created.length + updates.length;
   }
 
+  /**
+   * Closes these accounts (their enrolment was cancelled, or no structure bills them now), each audited like any other
+   * change to an account. A closed account keeps its lines, instalments and receipts. Answers how many were closed.
+   */
+  async close(tx: Tx, accounts: readonly FeeAccountRow[]): Promise<number> {
+    const open = accounts.filter((account) => account.account_status === 1);
+    for (const account of open) {
+      const changes = { account_status: 0, ...updateStamp() };
+      await this.accounts.update(tx, account.id, changes);
+      await this.auditRebilled(tx, account, changes);
+    }
+    return open.length;
+  }
+
   /** One audit entry for an account that was billed again, unless the figures it keeps are the same. */
   private async auditRebilled(
     tx: Tx,

@@ -329,12 +329,7 @@ export class FeeStructureService {
           open.map((account) => account.student_enrolment_id),
         );
       } else {
-        for (const account of open) {
-          await this.accounts.update(tx, account.id, {
-            account_status: 0,
-            ...updateStamp(principal.personId),
-          });
-        }
+        await this.sync.close(tx, open);
       }
       await this.audit.record(tx, {
         action: 'fee_structure.deactivated',

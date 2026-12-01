@@ -34,6 +34,7 @@ import {
   SectionDirectory,
 } from '../academic-setup/index.js';
 import { AttendanceRegisters } from '../attendance/index.js';
+import { FeeAccounts } from '../fees/index.js';
 import { outcomeOf } from './promotion.rules.js';
 import { StudentClassroomService } from './student-classroom.service.js';
 import { StudentContext } from './student-context.js';
@@ -149,6 +150,7 @@ export class StudentService {
     private readonly identities: StudentIdentityRepository,
     private readonly identity: StudentIdentityService,
     private readonly registers: AttendanceRegisters,
+    private readonly fees: FeeAccounts,
   ) {}
 
   /**
@@ -278,6 +280,16 @@ export class StudentService {
       roll_number: body.enrolment.rollNumber,
       start_date: start,
     });
+    await this.fees.place(
+      tx,
+      {
+        institutionId: context.institutionId,
+        academicYearId: body.enrolment.academicYearId,
+        classId: body.enrolment.classId,
+        sectionId: body.enrolment.sectionId,
+      },
+      [enrolment.id],
+    );
     const guardianRows = await this.students.insertGuardians(
       tx,
       guardians.map(({ guardian, person }) => ({
@@ -525,6 +537,17 @@ export class StudentService {
           ...(cancelled ? { status: 0 } : { left_date: ending.left, outcome: ending.outcome }),
           ...updateStamp(principal.personId),
         });
+        if (cancelled) {
+          await this.fees.cancel(
+            tx,
+            {
+              institutionId: context.institutionId,
+              academicYearId: placed.academic_year_id,
+              classId: placed.class_id,
+            },
+            placed.enrolment_id,
+          );
+        }
       }
       const row = await this.students.update(tx, id, {
         status: 0,
@@ -608,6 +631,18 @@ export class StudentService {
             roll_number: rollNumber,
             start_date: effective,
           });
+        }
+        if (sectionId !== open.section_id) {
+          await this.fees.place(
+            tx,
+            {
+              institutionId: context.institutionId,
+              academicYearId: open.academic_year_id,
+              classId: open.class_id,
+              sectionId,
+            },
+            [open.enrolment_id],
+          );
         }
         const placed: PlacedRow = {
           ...open,
@@ -715,6 +750,17 @@ export class StudentService {
           ...place,
           ...stamp,
         });
+        await this.fees.place(
+          tx,
+          {
+            institutionId: context.institutionId,
+            academicYearId: open.academic_year_id,
+            classId: body.classId,
+            sectionId: body.sectionId,
+          },
+          [open.enrolment_id],
+          open.class_id,
+        );
         const outcome = previous && outcomeOf(previous.class_id, body.classId);
         if (previous && outcome !== previous.outcome) {
           await this.students.updateEnrolment(tx, previous.id, { outcome, ...stamp });
