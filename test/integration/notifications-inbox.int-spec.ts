@@ -42,6 +42,13 @@ const deviceBody = (token: string, fields: object = {}) => ({
   ...fields,
 });
 
+/**
+ * 10:00 UTC on the `day`th of the current month: inbox rows are partitioned by month and a fresh database has the
+ * partitions of the months from now on, so a row is never dated in a fixed month.
+ */
+const monthDay = (day: number) =>
+  sql`(date_trunc('month', now() at time zone 'utc') + make_interval(days => ${day - 1}, hours => 10)) at time zone 'utc'`;
+
 describe('the inbox and the push device', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
@@ -84,7 +91,7 @@ describe('the inbox and the push device', () => {
       await sql`
         insert into inbox_items (id, created_at, user_id, society_id, student_id, category, inbox_tab, title,
           body, source_key, target_type, target_id, target_date, read_at)
-        values (${id}, ${`2026-11-${String(fields.day ?? 10).padStart(2, '0')}T10:00:00Z`}, ${user}, ${societyId},
+        values (${id}, ${monthDay(fields.day ?? 10)}, ${user}, ${societyId},
           ${fields.studentId ?? null}, 1, ${fields.tab ?? 1}, ${fields.title ?? 'Absent today'}, 'Diya is absent',
           ${`test:${id}`}, ${fields.target ? 1 : null}, ${fields.target ? newId() : null},
           ${fields.target ? (fields.targetDate ?? null) : null},
