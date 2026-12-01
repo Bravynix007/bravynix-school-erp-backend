@@ -43,8 +43,8 @@ export class FeeAccountSync {
    * extra concession stays up to what the new total allows; the amounts an admin set on instalments stay while the
    * plan has the same number of them and the structure is the same. What a student has paid fills the oldest
    * instalment first. Each account that already existed and changes is audited, with what it held before and after,
-   * in the same transaction (`fee_account.rebilled`). 422 `WOULD_OVERPAY` (with `studentEnrolmentIds`) when the new total is less than a student has
-   * paid, and nothing is written. Answers how many accounts were written.
+   * in the same transaction (`fee_account.rebilled`). 422 `WOULD_OVERPAY` (with `studentEnrolmentIds`) when the new
+   * total is less than a student has paid, and nothing is written. Answers how many accounts were written.
    */
   async bill(
     tx: Tx,
@@ -216,7 +216,10 @@ export class FeeAccountSync {
   }
 }
 
-/** What the audit log keeps of an account that is billed again: its structure, its lines' total and discounts, its total payable and its concession. */
+/**
+ * What the audit log keeps of an account that is billed again: its structure, its lines' total and discounts, its
+ * total payable and its concession.
+ */
 function rebilledView(
   account: Pick<
     FeeAccountRow,
