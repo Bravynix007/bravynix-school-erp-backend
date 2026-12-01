@@ -123,6 +123,25 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
       new_values: Record<string, unknown> | null;
     }>(ownerDb, sql`entity_id = ${entityId}`);
 
+  /** The `fee_account.rebilled` entries of an account. */
+  const rebilled = (accountId: string) =>
+    readAuditRows<{
+      action: string;
+      institution_id: string | null;
+      society_id: string | null;
+      old_values: Record<string, unknown> | null;
+      new_values: Record<string, unknown> | null;
+    }>(ownerDb, sql`entity_id = ${accountId} and action = 'fee_account.rebilled'`);
+  /** Every `fee_account.rebilled` entry of the Society. */
+  const allRebilled = () =>
+    readAuditRows<{ entity_id: string }>(
+      ownerDb,
+      sql`action = 'fee_account.rebilled' and society_id = ${societyA}`,
+    );
+  /** Writes rows by hand, to stand for what later slices will write (a concession, an admin's instalment). */
+  const setRow = (query: ReturnType<typeof sql>) =>
+    database.transaction(asOwner(), (tx) => query.execute(tx));
+
   /** What the database answers to a write: its constraint, its code, or `written`. */
   const refused = (
     work: (tx: Parameters<Parameters<DatabaseService['transaction']>[1]>[0]) => Promise<unknown>,
@@ -586,6 +605,192 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
       expect(entries).toHaveLength(before);
     });
 
+    it('writes an audit entry for each account a section structure takes over, with what it held before and after', async () => {
+      const classStructure = await added(await add());
+      const one = (await accountOf(diya))!;
+      const two = (await accountOf(eshan))!;
+      await setRow(
+        sql`update student_fee_accounts
+               set additional_concession_amount = 5000.00, concession_note = 'Sibling',
+                   total_payable_amount = 35000.00
+             where id = ${one.id}`,
+      );
+      const sectionStructure = await added(
+        await addForSection(sectionA, { categories: categories(['Tuition', '4000.00']) }),
+      );
+      const entries = await rebilled(one.id);
+      expect(entries).toHaveLength(1);
+      expect(entries[0]).toMatchObject({ institution_id: first, society_id: societyA });
+      expect(entries[0]!.old_values).toMatchObject({
+        fee_structure_id: classStructure.id,
+        total_payable_amount: '35000.00',
+        additional_concession_amount: '5000.00',
+      });
+      expect(entries[0]!.new_values).toMatchObject({
+        fee_structure_id: sectionStructure.id,
+        total_payable_amount: '0.00',
+        additional_concession_amount: '4000.00',
+      });
+      const others = await rebilled(two.id);
+      expect(others).toHaveLength(1);
+      expect(others[0]!.old_values).toMatchObject({
+        fee_structure_id: classStructure.id,
+        total_payable_amount: '40000.00',
+      });
+      expect(others[0]!.new_values).toMatchObject({
+        fee_structure_id: sectionStructure.id,
+        total_payable_amount: '4000.00',
+      });
+      // The student of the other section stays as they were and has no entry.
+      expect(await rebilled((await accountOf(farah))!.id)).toEqual([]);
+    });
+
+    it('writes no entry for a new account, nor for a section structure that is refused', async () => {
+      await added(await add());
+      expect(await allRebilled()).toEqual([]);
+      await pay((await accountOf(diya))!.id, '30000.00');
+      const res = await addForSection(sectionA, {
+        categories: categories(['Tuition', '20000.00']),
+      });
+      expect(res.status).toBe(422);
+      expect(await allRebilled()).toEqual([]);
+    });
+
+    it('refuses a student who has paid one paisa more than the new total, and takes one who has paid exactly the total', async () => {
+      await added(await add());
+      const account = (await accountOf(diya))!;
+      await pay(account.id, '30000.01');
+      const tooMuch = await addForSection(sectionA, {
+        categories: categories(['Tuition', '30000.00']),
+      });
+      expect([tooMuch.status, tooMuch.body.code]).toEqual([422, 'WOULD_OVERPAY']);
+      expect(tooMuch.body.data).toEqual({ studentEnrolmentIds: [await enrolmentOf(diya)] });
+      expect((await accountOf(diya))!.total_payable_amount).toBe('40000.00');
+      await setRow(
+        sql`update student_fee_accounts set paid_amount = 30000.00 where id = ${account.id}`,
+      );
+      const exactly = await addForSection(sectionA, {
+        categories: categories(['Tuition', '30000.00']),
+      });
+      expect(exactly.status).toBe(201);
+      expect(await accountOf(diya)).toMatchObject({
+        total_payable_amount: '30000.00',
+        paid_amount: '30000.00',
+        balance_amount: '0.00',
+        payment_status: 3,
+      });
+    });
+
+    it('does not bill a student whose enrolment is cancelled, nor a deactivated student', async () => {
+      const place = { academicYearId: year, classId, sectionId: sectionA };
+      const gita = (await kit.student(owner.token, first, place, { firstName: 'Gita' })).id;
+      const hari = (await kit.student(owner.token, first, place, { firstName: 'Hari' })).id;
+      await setRow(sql`update student_enrolments set status = 0 where student_id = ${gita}`);
+      succeeded(
+        await api('delete', `/v1/students/${hari}?reason=1`, owner.token),
+        200,
+        'deactivate the student',
+      );
+      // Hari left, which does not cancel the enrolment: only the student's own status keeps them off the roll.
+      const kept = await setRow(
+        sql<{ status: number }>`select status from student_enrolments where student_id = ${hari}`,
+      );
+      expect(kept.rows).toEqual([{ status: 1 }]);
+
+      expect((await added(await add())).affectedStudentCount).toBe(3);
+      expect((await added(await addForSection(sectionA))).affectedStudentCount).toBe(2);
+      const billed = (await accounts()).map((row) => row.student_id).toSorted();
+      expect(billed).toEqual([diya, eshan, farah].toSorted());
+    });
+
+    it('bills a student who moved to another section by the section they sit in now', async () => {
+      succeeded(
+        await api('patch', `/v1/students/${eshan}/placement`, owner.token, {
+          sectionId: sectionB,
+          rollNumber: '9',
+        }),
+        200,
+        'move the student',
+      );
+      // Eshan sat in section A until 9 June and in section B from 10 June: two placements, the later one is B.
+      const enrolment = await enrolmentOf(eshan);
+      await setRow(
+        sql`update student_section_placements set start_date = '2026-06-10'
+             where student_enrolment_id = ${enrolment}`,
+      );
+      await setRow(
+        sql`insert into student_section_placements
+              (society_id, institution_id, academic_year_id, student_enrolment_id, class_id, section_id,
+               roll_number, start_date, end_date)
+            values (${societyA}, ${first}, ${year}, ${enrolment}, ${classId}, ${sectionA}, 'old',
+                    '2026-06-01', '2026-06-09')`,
+      );
+      const forB = await added(await addForSection(sectionB));
+      expect(forB.affectedStudentCount).toBe(2);
+      const forA = await added(await addForSection(sectionA));
+      expect(forA.affectedStudentCount).toBe(1);
+      const rows = await accounts();
+      expect(rows.find((row) => row.student_id === eshan)!.fee_structure_id).toBe(forB.id);
+      expect(rows.find((row) => row.student_id === farah)!.fee_structure_id).toBe(forB.id);
+      expect(rows.find((row) => row.student_id === diya)!.fee_structure_id).toBe(forA.id);
+    });
+
+    it('refuses a section that is deactivated (422 REFERENCE_INACTIVE)', async () => {
+      const empty = await kit.section(
+        owner.token,
+        classId,
+        (await kit.masters(admin, 'predefined-sections')).find((c) => c.code === 'C')!.id,
+      );
+      succeeded(await api('delete', `/v1/sections/${empty}`, owner.token), 200, 'section');
+      const res = await addForSection(empty);
+      expect([res.status, res.body.code]).toEqual([422, 'REFERENCE_INACTIVE']);
+      expect(fieldsOf(res)).toEqual({ sectionId: 'REFERENCE_INACTIVE' });
+      expect(await accounts()).toEqual([]);
+    });
+
+    it('drops the instalment amounts an admin set when the account moves to another structure', async () => {
+      await added(await add());
+      const account = (await accountOf(diya))!;
+      await setRow(
+        sql`update student_fee_instalments set amount_due = 10000.00, is_amount_overridden = true
+             where fee_account_id = ${account.id} and instalment_no = 1`,
+      );
+      await setRow(
+        sql`update student_fee_instalments set amount_due = 30000.00
+             where fee_account_id = ${account.id} and instalment_no = 2`,
+      );
+      await added(
+        await addForSection(sectionA, { categories: categories(['Tuition', '20000.00']) }),
+      );
+      const moved = (await accountOf(diya))!;
+      expect(moved.instalments.map((i) => [i.amount_due, i.is_amount_overridden])).toEqual([
+        ['6666.66', false],
+        ['6666.66', false],
+        ['6666.68', false],
+      ]);
+    });
+
+    it('drops the concession note when the new structure trims the concession to nothing', async () => {
+      await added(await add());
+      const account = (await accountOf(diya))!;
+      await setRow(
+        sql`update student_fee_accounts
+               set additional_concession_amount = 5000.00, concession_note = 'Sibling',
+                   total_payable_amount = 35000.00
+             where id = ${account.id}`,
+      );
+      await added(
+        await addForSection(sectionA, {
+          categories: categories(['Scholarship', '800.00', '800.00']),
+        }),
+      );
+      expect(await accountOf(diya)).toMatchObject({
+        additional_concession_amount: '0.00',
+        concession_note: null,
+        total_payable_amount: '0.00',
+      });
+    });
+
     it('refuses a teacher and a parent (403), an Admin of another Institution and another Society (404)', async () => {
       expect((await add({}, teacherToken)).status).toBe(403);
       expect((await add({}, parentToken)).status).toBe(403);
@@ -828,6 +1033,9 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
     it('shows a parent the fees of their own child, and of no classmate, in the database', async () => {
       await added(await add());
       const diyaAccount = (await accountOf(diya))!;
+      const eshanAccount = (await accountOf(eshan))!;
+      await pay(diyaAccount.id, '5000.00', 'T/2026-27/000001', 1);
+      await pay(eshanAccount.id, '7000.00', 'T/2026-27/000002', 2);
       const person = (
         await database.transaction(asOwner(), (tx) =>
           tx
@@ -854,6 +1062,7 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
             .selectFrom('fee_structure_instalments')
             .select('fee_structure_id')
             .execute(),
+          receipts: await tx.selectFrom('fee_receipts').select('fee_account_id').execute(),
         }));
       const own = await asParent([diya]);
       expect(own.accounts.map((row) => row.id)).toEqual([diyaAccount.id]);
@@ -866,6 +1075,8 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
       expect(own.categories).toHaveLength(2);
       // The plan is read through the account's instalments, not the structure's.
       expect(own.plan).toEqual([]);
+      // Their own child's receipt, and not the classmate's.
+      expect(own.receipts).toEqual([{ fee_account_id: diyaAccount.id }]);
       const none = await asParent([]);
       expect(none).toEqual({
         accounts: [],
@@ -874,6 +1085,7 @@ describe('FEE-01 to FEE-03 fee structures (API design 9.9, 10.17)', () => {
         structures: [],
         categories: [],
         plan: [],
+        receipts: [],
       });
     });
 
