@@ -42,6 +42,13 @@ const deviceBody = (token: string, fields: object = {}) => ({
   ...fields,
 });
 
+/**
+ * 10:00 UTC on the `day`th of the current month: inbox rows are partitioned by month and a fresh database has the
+ * partitions of the months from now on, so a row is never dated in a fixed month.
+ */
+const monthDay = (day: number) =>
+  sql`(date_trunc('month', now() at time zone 'utc') + make_interval(days => ${day - 1}, hours => 10)) at time zone 'utc'`;
+
 describe('the inbox and the push device', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
@@ -64,13 +71,6 @@ describe('the inbox and the push device', () => {
         values (${newId()}, ${me.person}, ${societyId}, 1, 'Absent today', 'Diya is absent', ${`test:${newId()}`},
           ${target === null ? null : 2}, ${target}, '2026-11-21')`.execute(tx);
     });
-
-  /**
-   * 10:00 UTC on the `day`th of the current month: inbox rows are partitioned by month and a fresh database has the
-   * partitions of the months from now on, so a row is never dated in a fixed month.
-   */
-  const monthDay = (day: number) =>
-    sql`(date_trunc('month', now() at time zone 'utc') + make_interval(days => ${day - 1}, hours => 10)) at time zone 'utc'`;
 
   /** An inbox row, written as the worker does: under the Society, whoever receives it. */
   const put = async (
