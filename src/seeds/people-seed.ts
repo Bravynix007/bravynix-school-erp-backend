@@ -165,6 +165,9 @@ export const seededStudents = (() => {
   });
 })();
 
+/** The enrolment of the student of child `index` in the two-worlds list, in the current year of its Institution. */
+export const seededEnrolmentId = (index: number): string => seedId(4101 + index);
+
 /** The seeded student of a child, so a test can find its record. */
 export const seededStudentId = (childKey: string): string => {
   const found = seededStudents.find((student) => student.child.key === childKey);

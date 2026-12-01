@@ -499,6 +499,35 @@ export class StudentRepository {
   }
 
   /**
+   * The active students enrolled in the class in the year (Fees bills them), by enrolment, each with the section of
+   * their latest placement (`null` when never placed). With `sectionId`, only those sitting in that section.
+   */
+  async billable(
+    tx: Tx,
+    academicYearId: string,
+    classId: string,
+    sectionId?: string,
+  ): Promise<{ studentEnrolmentId: string; studentId: string; sectionId: string | null }[]> {
+    const section = sql<string | null>`(
+      select p.section_id from student_section_placements p
+      where p.student_enrolment_id = e.id
+      order by p.start_date desc, p.created_at desc, p.id desc
+      limit 1
+    )`;
+    return tx
+      .selectFrom('student_enrolments as e')
+      .innerJoin('students as s', 's.id', 'e.student_id')
+      .select(['e.id as studentEnrolmentId', 'e.student_id as studentId', section.as('sectionId')])
+      .where('e.academic_year_id', '=', academicYearId)
+      .where('e.class_id', '=', classId)
+      .where('e.status', '=', 1)
+      .where('s.status', '=', 1)
+      .$if(sectionId !== undefined, (query) => query.where(sql<boolean>`${section} = ${sectionId}`))
+      .orderBy('e.id')
+      .execute();
+  }
+
+  /**
    * Where a student sat in the days from `from` to `to`, earliest first: the placements of their active enrolments that
    * touch the span, each cut short by the day the enrolment ended (the rule of DDD 13.2, as `placedOn` reads it).
    */

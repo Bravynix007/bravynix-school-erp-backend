@@ -4,6 +4,7 @@ import { AttendanceModule, SectionRoster, StudentAttendanceAccess } from '../att
 import { DiaryPeople } from '../diary/index.js';
 import { EventPeople } from '../events/index.js';
 import { ExamPeople, StudentResultAccess } from '../exams/index.js';
+import { FeePeople } from '../fees/index.js';
 import { TimetableChildren, TimetableStaff } from '../timetable/index.js';
 import {
   AcademicSetupModule,
@@ -45,6 +46,7 @@ import { PeopleStaffDirectory } from './people-staff-directory.js';
 import { PeopleStudentAttendance } from './people-student-attendance.js';
 import { PeopleSectionRoster } from './people-section-roster.js';
 import { PeopleExamPeople } from './people-exam-people.js';
+import { PeopleFeePeople } from './people-fee-people.js';
 import { PeopleStudentResults } from './people-student-results.js';
 import { PeopleTimetableStaff } from './people-timetable-staff.js';
 import { PeopleSectionStudents } from './people-section-students.js';
@@ -143,6 +145,8 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     { provide: TimetableStaff, useExisting: PeopleTimetableStaff },
     PeopleExamPeople,
     { provide: ExamPeople, useExisting: PeopleExamPeople },
+    PeopleFeePeople,
+    { provide: FeePeople, useExisting: PeopleFeePeople },
     PeopleStudentResults,
     { provide: StudentResultAccess, useExisting: PeopleStudentResults },
     PeopleSectionRoster,
@@ -163,6 +167,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     TimetableChildren,
     TimetableStaff,
     ExamPeople,
+    FeePeople,
     StudentResultAccess,
     SectionRoster,
     StudentAttendanceAccess,

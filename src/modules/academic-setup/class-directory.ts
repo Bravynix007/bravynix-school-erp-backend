@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { AppException } from '../../common/http/app-exception.js';
 import type { Tx } from '../../platform/database/index.js';
 import { ClassRepository } from './class.repository.js';
 
@@ -10,6 +11,21 @@ import { ClassRepository } from './class.repository.js';
 @Injectable()
 export class ClassDirectory {
   constructor(private readonly classes: ClassRepository) {}
+
+  /**
+   * The class must be one of this Institution (404 when it is not, or the caller cannot see it) and active (422
+   * `REFERENCE_INACTIVE` on `field`).
+   */
+  async requireActive(
+    tx: Tx,
+    classId: string,
+    institutionId: string,
+    field: string,
+  ): Promise<void> {
+    const found = await this.classes.find(tx, classId);
+    if (found?.institution_id !== institutionId) throw AppException.notFound();
+    if (found.status === 0) throw AppException.referenceInactive(field);
+  }
 
   /**
    * Whether this class is the last one the Institution runs, so a student leaving it has completed school there
