@@ -86,4 +86,47 @@ describe('FeeAccountRepository', () => {
     expect(queries[0]!.sql).toContain('exists');
     expect(queries[0]!.parameters).toEqual(['structure-1', 1]);
   });
+
+  it('reads the open account of an enrolment without a lock', async () => {
+    const { tx, queries } = sqlRecorder([[{ id: 'a1' }]]);
+    expect(await repository.openOf(tx, 'enr-1')).toEqual({ id: 'a1' });
+    expect(queries[0]!.sql).toContain('"account_status" = $2');
+    expect(queries[0]!.sql).not.toContain('for update');
+    expect(queries[0]!.parameters).toEqual(['enr-1', 1]);
+  });
+
+  it('reads an account’s lines in the order of the categories, and its receipts newest first', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.breakdown(tx, 'a1');
+    await repository.receipts(tx, 'a1');
+    expect(queries[0]!.sql).toMatch(/order by "c"\."display_order", "c"\."id"$/);
+    expect(queries[1]!.sql).toMatch(/order by "paid_date" desc, "receipt_seq" desc$/);
+  });
+
+  it('reads the open accounts of enrolments, and nothing for none', async () => {
+    const { tx, queries } = sqlRecorder();
+    expect(await repository.openOfEnrolments(tx, [])).toEqual([]);
+    expect(queries).toEqual([]);
+    await repository.openOfEnrolments(tx, ['e1', 'e2']);
+    expect(queries[0]!.sql).toContain(
+      '"student_enrolment_id" in ($1, $2) and "account_status" = $3',
+    );
+  });
+
+  it('adds up the open accounts into two-decimal sums, and zeros for no enrolments', async () => {
+    const { tx, queries } = sqlRecorder([[{ total: '10.00', paid: '4.00', pending: '6.00' }]]);
+    expect(await repository.totals(tx, [])).toEqual({
+      total: '0.00',
+      paid: '0.00',
+      pending: '0.00',
+    });
+    expect(queries).toEqual([]);
+    expect(await repository.totals(tx, ['e1'])).toEqual({
+      total: '10.00',
+      paid: '4.00',
+      pending: '6.00',
+    });
+    expect(queries[0]!.sql).toContain('numeric(20,2)');
+    expect(queries[0]!.sql).toContain('"account_status" = $2');
+  });
 });

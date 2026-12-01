@@ -1,3 +1,5 @@
+import { addDays } from '../../common/time/calendar-days.js';
+
 /**
  * The arithmetic of one student's fees (PRD 8.5), in whole paise so nothing is lost to floating point. Pure: the
  * writers apply what these work out.
@@ -131,4 +133,26 @@ export function planInstalments(
     remaining -= amountPaid;
     return { instalmentNo, dueDate, amountDue: amount, amountPaid, overridden };
   });
+}
+
+/** How many days before its due date an instalment reads as due (the reminder window of PRD 8.6). */
+export const DUE_SOON_DAYS = 3;
+
+export type InstalmentStatus = 'paid' | 'overdue' | 'partially_paid' | 'due' | 'upcoming';
+
+/**
+ * What an instalment is today (DDD principle 7: worked out when read, never stored). Paid first; then overdue (past the
+ * due date with a balance); then partially paid; then due (today or within the next 3 days); otherwise upcoming.
+ * `dueDate` and `today` are `YYYY-MM-DD`.
+ */
+export function instalmentStatus(
+  dueDate: string,
+  amountDue: bigint,
+  amountPaid: bigint,
+  today: string,
+): InstalmentStatus {
+  if (amountPaid >= amountDue) return 'paid';
+  if (today > dueDate) return 'overdue';
+  if (amountPaid > 0n) return 'partially_paid';
+  return dueDate <= addDays(today, DUE_SOON_DAYS) ? 'due' : 'upcoming';
 }
