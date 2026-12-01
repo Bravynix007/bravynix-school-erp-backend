@@ -125,8 +125,8 @@ describe('fee account edits', () => {
          where e.student_id = ${student.id}`,
       )
     ).rows[0]!;
-  /** Takes a payment on the account as the payment endpoint will (B5): a receipt, the total and instalment 1. */
-  const pay = async (student: SchoolStudent, amount: string) => {
+  /** Takes a payment on the account as the payment endpoint will (B5): a receipt, the total and one instalment (the first unless told). */
+  const pay = async (student: SchoolStudent, amount: string, instalmentNo = 1) => {
     const id = await accountId(student);
     await run(
       sql`insert into fee_receipts
@@ -141,7 +141,7 @@ describe('fee account edits', () => {
     );
     await run(
       sql`update student_fee_instalments set amount_paid = amount_paid + ${amount}::numeric
-           where fee_account_id = ${id} and instalment_no = 1`,
+           where fee_account_id = ${id} and instalment_no = ${instalmentNo}`,
     );
   };
   const audit = (id: string) =>
@@ -320,7 +320,11 @@ describe('fee account edits', () => {
       const over = await concession(id, { version: 1, additionalConcessionAmount: '40000.01' });
       expect(codeOf(over)).toEqual([422, 'DISCOUNT_EXCEEDS_TOTAL']);
       expect(over.body.errors).toMatchObject([
-        { field: 'additionalConcessionAmount', code: 'MAX', params: { max: '40000.00' } },
+        {
+          field: 'additionalConcessionAmount',
+          code: 'DISCOUNT_EXCEEDS_TOTAL',
+          params: { max: '40000.00' },
+        },
       ]);
       expect(await stored(diya)).toMatchObject({ version: 1, total_payable_amount: '40000.00' });
       const all = await concession(id, { version: 1, additionalConcessionAmount: '40000.00' });
@@ -357,6 +361,8 @@ describe('fee account edits', () => {
       expect(codeOf(res)).toEqual([422, 'WOULD_OVERPAY']);
       expect(res.body.data).toMatchObject({ studentEnrolmentIds: [expect.any(String)] });
       expect((await stored(diya)).version).toBe(version);
+      const oneBelow = await concession(id, { version, additionalConcessionAmount: '31000.01' });
+      expect(codeOf(oneBelow)).toEqual([422, 'WOULD_OVERPAY']);
       const exactly = await concession(id, { version, additionalConcessionAmount: '31000.00' });
       expect(account(exactly).summary).toMatchObject({
         totalPayableAmount: '9000.00',
@@ -511,7 +517,7 @@ describe('fee account edits', () => {
       const over = await discount(id, transport, { version: 1, discountAmount: '12000.01' });
       expect(codeOf(over)).toEqual([422, 'DISCOUNT_EXCEEDS_TOTAL']);
       expect(over.body.errors).toMatchObject([
-        { field: 'discountAmount', code: 'MAX', params: { max: '12000.00' } },
+        { field: 'discountAmount', code: 'DISCOUNT_EXCEEDS_TOTAL', params: { max: '12000.00' } },
       ]);
       // Tuition costs 28000 after its own discount; 38000 of concession leaves 2000 to pay.
       await concession(id, { version: 1, additionalConcessionAmount: '38000.00' });
@@ -593,6 +599,31 @@ describe('fee account edits', () => {
       expect(entries.at(-1)!.new_values).toMatchObject({
         instalment_amounts: { '1': '5000.00', '4': '25000.00' },
       });
+    });
+
+    it('moves the paid share of an instalment whose amount stays as it was, so the shares still add up to what was paid', async () => {
+      const id = await accountId(diya);
+      await instalments(id, { version: 1, ...four('5000.00', '5000.00', '5000.00', '25000.00') });
+      await pay(diya, '5000.00');
+      await pay(diya, '2000.00', 2);
+      const { version } = await stored(diya);
+      const res = await instalments(id, {
+        version,
+        ...four('6000.00', '5000.00', '4000.00', '25000.00'),
+      });
+      expect(res.status).toBe(200);
+      expect(account(res).instalments.map((entry) => entry.amountPaid)).toEqual([
+        '6000.00',
+        '1000.00',
+        '0.00',
+        '0.00',
+      ]);
+      expect(account(res).summary.paidAmount).toBe('7000.00');
+      const rows = await run(
+        sql<{ paid: string }>`select coalesce(sum(amount_paid), 0)::text as paid
+          from student_fee_instalments where fee_account_id = ${id}`,
+      );
+      expect(rows.rows[0]!.paid).toBe('7000.00');
     });
 
     it('refuses amounts that do not add up to the total (422 INSTALMENTS_DONT_ADD_UP, expected)', async () => {
