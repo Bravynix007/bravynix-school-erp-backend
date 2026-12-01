@@ -29,16 +29,20 @@ function build(options: {
   existing?: FeeAccountRow[];
 }) {
   const order: string[] = [];
-  const lockClass = vi.fn((_tx: Tx, _institution: string, _year: string, classId: string) => {
-    order.push(`lock:${classId}`);
-    return Promise.resolve();
-  });
-  const classStructure = vi.fn(() => {
+  const lockClass = vi.fn<FeeStructureRepository['lockClass']>(
+    (_tx, _institution, _year, classId) => {
+      order.push(`lock:${classId}`);
+      return Promise.resolve();
+    },
+  );
+  const classStructure = vi.fn<FeeStructureRepository['classStructure']>(() => {
     order.push('class-structure');
     return Promise.resolve(options.classStructure);
   });
-  const sectionStructure = vi.fn(() => Promise.resolve(options.sectionStructure));
-  const find = vi.fn((_tx: Tx, id: string) => {
+  const sectionStructure = vi.fn<FeeStructureRepository['sectionStructure']>(() =>
+    Promise.resolve(options.sectionStructure),
+  );
+  const find = vi.fn<FeeStructureRepository['find']>((_tx, id) => {
     order.push(`lock-structure:${id}`);
     return Promise.resolve(structureRow(id));
   });
@@ -47,15 +51,15 @@ function build(options: {
     classStructure,
     sectionStructure,
     find,
-    categories: vi.fn().mockResolvedValue([]),
-    instalments: vi.fn().mockResolvedValue([]),
+    categories: vi.fn<FeeStructureRepository['categories']>().mockResolvedValue([]),
+    instalments: vi.fn<FeeStructureRepository['instalments']>().mockResolvedValue([]),
   } as unknown as FeeStructureRepository;
-  const ofEnrolments = vi.fn(() => {
+  const ofEnrolments = vi.fn<FeeAccountRepository['ofEnrolments']>(() => {
     order.push('accounts');
     return Promise.resolve(options.existing ?? []);
   });
-  const bill = vi.fn().mockResolvedValue(0);
-  const close = vi.fn().mockResolvedValue(0);
+  const bill = vi.fn<FeeAccountSync['bill']>().mockResolvedValue(0);
+  const close = vi.fn<FeeAccountSync['close']>().mockResolvedValue(0);
   const fees = new FeeAccounts(
     structures,
     { ofEnrolments } as unknown as FeeAccountRepository,
