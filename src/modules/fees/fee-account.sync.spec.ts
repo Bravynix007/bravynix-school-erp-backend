@@ -35,6 +35,8 @@ const accountOf = (fields: Partial<FeeAccountRow>): FeeAccountRow =>
     institution_id: 'inst',
     student_enrolment_id: 'enr-1',
     fee_structure_id: 'old',
+    base_amount: '1000.00',
+    category_discount_amount: '0.00',
     additional_concession_amount: '0.00',
     concession_note: null,
     total_payable_amount: '1000.00',
@@ -200,5 +202,20 @@ describe('FeeAccountSync', () => {
     });
     expect(calls).toEqual({});
     expect(audited).toEqual([]);
+  });
+
+  it('audits an account whose lines change though its structure and total payable stay the same', async () => {
+    const { sync, audited } = setup(
+      [accountOf({ fee_structure_id: 'same' })],
+      [oldLine('Tuition', '0.00')],
+      [],
+    );
+    // The category costs 100.00 more and gives 100.00 more discount: the total is still 1000.00.
+    await sync.bill(tx, structure('same', ['Tuition', '1100.00', '100.00']), ['enr-1']);
+    expect(audited).toHaveLength(1);
+    expect(audited[0]).toMatchObject({
+      before: { base_amount: '1000.00', category_discount_amount: '0.00' },
+      after: { base_amount: '1100.00', category_discount_amount: '100.00' },
+    });
   });
 });
