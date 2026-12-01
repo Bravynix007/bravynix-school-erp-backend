@@ -139,6 +139,28 @@ describe('fee accounts follow students', () => {
       .set('Authorization', `Bearer ${owner.token}`)
       .set('Idempotency-Key', randomUUID())
       .send(body);
+  /**
+   * Starts `work` while another transaction holds the class lock of the year, and releases the lock a moment later.
+   * Answers whether `work` was still waiting when the lock was released, which it is only if it asked for the lock.
+   */
+  const waitsForClassLock = async (place: StudentPlace, work: () => Promise<unknown>) => {
+    let pending: Promise<unknown> = Promise.resolve();
+    let doneWhileHeld = false;
+    await database.transaction(asOwner(), async (tx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`fees:${first}:${place.academicYearId}:${place.classId}`}, 0))`.execute(
+        tx,
+      );
+      let held = true;
+      pending = (async () => {
+        await work();
+        doneWhileHeld = held;
+      })();
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      held = false;
+    });
+    await pending;
+    return !doneWhileHeld;
+  };
   const rebilled = (accountId: string) =>
     readAuditRows<{
       old_values: Record<string, unknown> | null;
@@ -234,6 +256,11 @@ describe('fee accounts follow students', () => {
       expect(await accountsOf((await admit(tenA)).id)).toEqual([]);
     });
 
+    it('waits for the class lock of the year, so a structure added at the same moment neither misses the student nor bills them twice', async () => {
+      await structure(nineA, false, '40000.00');
+      expect(await waitsForClassLock(nineA, () => admit(nineA))).toBe(true);
+    });
+
     it('opens an account for a student admitted while a structure is added, never two and never none', async () => {
       const [added, admitted] = await Promise.all([
         structure(nineA, true, '30000.00'),
@@ -324,6 +351,12 @@ describe('fee accounts follow students', () => {
       expect(await accountsOf(diya.id)).toMatchObject([
         { fee_structure_id: sectionStructure.id, total_payable_amount: '40000.00' },
       ]);
+    });
+
+    it('waits for the class lock of the year', async () => {
+      await structure(nineA, false, '40000.00');
+      const diya = await admit(nineA);
+      expect(await waitsForClassLock(nineA, () => move(diya, nineB.sectionId))).toBe(true);
     });
 
     it('does not touch the account for a change of roll number alone', async () => {
