@@ -338,4 +338,15 @@ describe('StudentRepository.enrolmentIn', () => {
     const none = recorder();
     expect(await repository.enrolmentIn(none.tx, 'student-1', 'year-1')).toBeUndefined();
   });
+
+  it('reads the active students of the class for billing, and the ones who left too when asked', async () => {
+    const active = recorder();
+    await repository.billable(active.tx, 'year-1', 'class-1');
+    expect(active.queries[0]!.sql).toContain('"e"."status" = $3 and "s"."status" = $4');
+    expect(active.queries[0]!.parameters).toEqual(['year-1', 'class-1', 1, 1]);
+    const withLeft = recorder();
+    await repository.billable(withLeft.tx, 'year-1', 'class-1', undefined, true);
+    expect(withLeft.queries[0]!.sql).toContain('"e"."status" = $3');
+    expect(withLeft.queries[0]!.sql).not.toContain('"s"."status"');
+  });
 });

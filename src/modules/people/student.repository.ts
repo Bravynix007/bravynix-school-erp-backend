@@ -500,13 +500,15 @@ export class StudentRepository {
 
   /**
    * The active students enrolled in the class in the year (Fees bills them), by enrolment, each with the section of
-   * their latest placement (`null` when never placed). With `sectionId`, only those sitting in that section.
+   * their latest placement (`null` when never placed). With `sectionId`, only those sitting in that section. With
+   * `withLeft`, the students who left or finished are in too: their enrolment stands, and so does what they owe.
    */
   async billable(
     tx: Tx,
     academicYearId: string,
     classId: string,
     sectionId?: string,
+    withLeft = false,
   ): Promise<{ studentEnrolmentId: string; studentId: string; sectionId: string | null }[]> {
     const section = sql<string | null>`(
       select p.section_id from student_section_placements p
@@ -521,7 +523,7 @@ export class StudentRepository {
       .where('e.academic_year_id', '=', academicYearId)
       .where('e.class_id', '=', classId)
       .where('e.status', '=', 1)
-      .where('s.status', '=', 1)
+      .$if(!withLeft, (query) => query.where('s.status', '=', 1))
       .$if(sectionId !== undefined, (query) => query.where(sql<boolean>`${section} = ${sectionId}`))
       .orderBy('e.id')
       .execute();

@@ -28,13 +28,15 @@ export type FeeStudentSortField = 'name' | 'rollNumber' | 'admissionNo';
 export abstract class FeePeople {
   /**
    * The active students enrolled in the class in the year, by enrolment, with the section each sits in (the latest
-   * placement). With `sectionId`, only those whose section is that one.
+   * placement). With `sectionId`, only those whose section is that one. With `withLeft`, the students who left or
+   * finished are in too: their enrolment stands, and so does what they owe.
    */
   abstract billable(
     tx: Tx,
     academicYearId: string,
     classId: string,
     sectionId?: string,
+    withLeft?: boolean,
   ): Promise<FeeStudent[]>;
 
   /**
