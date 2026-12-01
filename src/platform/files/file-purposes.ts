@@ -12,6 +12,7 @@ export const FilePurpose = {
   StaffPhoto: 4,
   StudentDocument: 5,
   StaffDocument: 6,
+  PaymentProof: 7,
   EventImage: 10,
   ImportCsv: 12,
 } as const;
@@ -66,6 +67,14 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     uploadRoles: ADMINS,
     auditedDownload: true,
     keepsName: true,
+    isPublic: false,
+    keepDays: null,
+  },
+  [FilePurpose.PaymentProof]: {
+    contentTypes: DOCUMENT_TYPES,
+    uploadRoles: ADMINS,
+    auditedDownload: true,
+    keepsName: false,
     isPublic: false,
     keepDays: null,
   },

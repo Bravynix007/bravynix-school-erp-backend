@@ -9,6 +9,8 @@ export interface InstitutionRef {
   id: string;
   societyId: string;
   name: string;
+  /** The Institution's code, as receipts and invoices spell it. */
+  code: string;
   /** The Institution and its Society are both active: only then may a module add to them. */
   active: boolean;
 }
@@ -42,6 +44,7 @@ export class InstitutionDirectory {
       id: institution.id,
       societyId: institution.society_id,
       name: institution.name,
+      code: institution.code,
       active: institution.status === 1 && society?.status === 1,
     };
   }

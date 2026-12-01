@@ -12,7 +12,7 @@ export interface NumberSequencesTable {
   /** Empty only for platform invoices. */
   society_id: string | null;
   institution_id: string | null;
-  /** The academic year (`2026-2027`) for receipts and enquiries, the financial year (`FY2026-27`) for invoices. */
+  /** The academic year's label (`2026-27`) for receipts, the year for enquiries, the financial year (`FY2026-27`) for invoices. */
   period_key: string;
   prefix: string;
   /** The number the next caller takes; a bigint kept as a JS number. */

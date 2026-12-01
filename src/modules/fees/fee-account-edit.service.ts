@@ -8,8 +8,8 @@ import { Clock } from '../../common/time/clock.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import { DatabaseService, updateStamp, type Tx } from '../../platform/database/index.js';
-import { ScopeService, type InstitutionContext } from '../../platform/tenancy/index.js';
 import { AcademicYearDirectory } from '../academic-setup/index.js';
+import { FeeAccountAccess } from './fee-account-access.js';
 import type {
   SetCategoryDiscountDto,
   SetConcessionDto,
@@ -60,7 +60,7 @@ export class FeeAccountEditService {
     private readonly database: DatabaseService,
     private readonly accounts: FeeAccountRepository,
     private readonly structures: FeeStructureRepository,
-    private readonly scope: ScopeService,
+    private readonly access: FeeAccountAccess,
     private readonly years: AcademicYearDirectory,
     private readonly audit: AuditService,
     private readonly clock: Clock,
@@ -192,7 +192,7 @@ export class FeeAccountEditService {
     action: string,
     restate: (held: HeldAccount) => Restated,
   ): Promise<FeeAccountResource> {
-    const context = await this.contextOf(principal, accountId);
+    const context = await this.access.ofAccount(principal, accountId);
     const today = this.clock.todayIst();
     return this.database.transaction(context.tenant, async (tx) => {
       const held = await this.held(tx, accountId, version);
@@ -206,16 +206,6 @@ export class FeeAccountEditService {
         false,
       );
     });
-  }
-
-  /** The Institution of an account named by its ID alone, which the caller must reach (404 otherwise). */
-  private async contextOf(principal: Principal, accountId: string): Promise<InstitutionContext> {
-    const { tenant } = await this.scope.forPrincipal(principal);
-    const found = await this.database.transaction(tenant, (tx) =>
-      this.accounts.find(tx, accountId),
-    );
-    if (!found) throw AppException.notFound();
-    return this.scope.requireInstitution(principal, found.institution_id);
   }
 
   /**

@@ -6,6 +6,7 @@ import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import {
   FeePeople,
   type FeeListedStudent,
+  type FeeStudentName,
   type FeeStudent,
   type FeeStudentSortField,
 } from '../fees/index.js';
@@ -75,6 +76,10 @@ export class PeopleFeePeople extends FeePeople {
 
   contextOf(principal: Principal, studentId: string): Promise<InstitutionContext> {
     return this.access.contextOf(principal, studentId);
+  }
+
+  describe(tx: Tx, studentEnrolmentId: string): Promise<FeeStudentName | undefined> {
+    return this.students.describeEnrolment(tx, studentEnrolmentId);
   }
 
   enrolmentIn(tx: Tx, studentId: string, academicYearId: string): Promise<string | undefined> {

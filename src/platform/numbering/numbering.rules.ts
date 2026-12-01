@@ -38,3 +38,25 @@ export function formatNumber(prefix: string, issued: number, width: number): str
 
 /** Digits of a platform invoice number; four, as in the examples (API design 10.22). */
 export const PLATFORM_INVOICE_WIDTH = 4;
+
+/** Digits of a fee receipt number: `GVS/2026-27/000123` (API design 10.20). */
+export const FEE_RECEIPT_WIDTH = 6;
+
+/**
+ * The label of an academic year as a receipt number shows it, from the year's own first and last day: `2026-27` for a
+ * year from June 2026 to March 2027, `2026` for one inside a single calendar year. It is also the key of the year's
+ * counter, so one Institution's years (which never overlap) never share a counter.
+ */
+export function academicYearLabel(startDate: string, endDate: string): string {
+  const start = Number(startDate.slice(0, 4));
+  const end = Number(endDate.slice(0, 4));
+  if (!Number.isInteger(start) || !Number.isInteger(end) || end < start) {
+    throw new RangeError(`Not an academic year: ${startDate} to ${endDate}`);
+  }
+  return end === start ? String(start) : `${start}-${String(end % 100).padStart(2, '0')}`;
+}
+
+/** `GVS/2026-27/`, the fixed start of every receipt number of the Institution's year. */
+export function feeReceiptPrefix(institutionCode: string, yearLabel: string): string {
+  return `${institutionCode}/${yearLabel}/`;
+}
