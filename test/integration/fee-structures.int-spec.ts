@@ -1136,6 +1136,11 @@ describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () =>
         'fee_structure.created',
         'fee_structure.updated',
       ]);
+      // Each of the three accounts is audited with what it held before and after the edit.
+      const rebills = await rebilled(diyaAccount.id);
+      expect(rebills).toHaveLength(1);
+      expect(rebills[0]!.old_values).toMatchObject({ total_payable_amount: '39500.00' });
+      expect(rebills[0]!.new_values).toMatchObject({ total_payable_amount: '43000.00' });
       expect(entries[1]!.old_values).toMatchObject({ total_amount: '40000.00' });
       expect(entries[1]!.new_values).toMatchObject({
         total_amount: '43500.00',
