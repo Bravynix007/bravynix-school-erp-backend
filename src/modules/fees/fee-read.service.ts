@@ -45,9 +45,10 @@ export class FeeReadService {
   ) {}
 
   /**
-   * FEE-06: the tiles (students, total fees, paid, pending) over every active student of the class or section, and
-   * one page of those students with their own figures. A student no structure bills has `account: null` and adds
-   * nothing to the tiles.
+   * FEE-06: the tiles over the class or section, and one page of its active students with their own figures. The
+   * count is of the active students; the sums (total fees, paid, pending) are of every open account of the class or
+   * section, so what a student who left still owes stays in Pending. A student no structure bills has `account: null`
+   * and adds nothing to the tiles.
    */
   async summary(
     principal: Principal,
@@ -67,10 +68,13 @@ export class FeeReadService {
           context.institutionId,
         );
       }
-      const everyone = await this.students.billable(tx, yearId, query.classId, query.sectionId);
+      const active = await this.students.billable(tx, yearId, query.classId, query.sectionId);
+      // A student who left, or finished the class, still owes what is unpaid: it stays in the tiles, and an Owner or
+      // an Admin settles it from the student's Fees tab (concession or payment).
+      const owing = await this.students.billable(tx, yearId, query.classId, query.sectionId, true);
       const totals = await this.accounts.totals(
         tx,
-        everyone.map((student) => student.studentEnrolmentId),
+        owing.map((student) => student.studentEnrolmentId),
       );
       const { rows, total } = await this.students.page(
         tx,
@@ -93,7 +97,7 @@ export class FeeReadService {
         tx,
         rows.flatMap((row) => (row.sectionId === null ? [] : [row.sectionId])),
       );
-      return { everyone, totals, rows, total, accounts, names };
+      return { active, totals, rows, total, accounts, names };
     });
     const byEnrolment = new Map(
       found.accounts.map((account) => [account.student_enrolment_id, account]),
@@ -101,7 +105,7 @@ export class FeeReadService {
     return new ApiResult(
       {
         summary: {
-          studentCount: found.everyone.length,
+          studentCount: found.active.length,
           totalFeesAmount: found.totals.total,
           paidAmount: found.totals.paid,
           pendingAmount: found.totals.pending,

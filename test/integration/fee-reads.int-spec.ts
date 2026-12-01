@@ -336,18 +336,42 @@ describe('fee reads', () => {
       expect(data.students.every((row) => row.account === null)).toBe(true);
     });
 
-    it('counts only the students who are in the class: not a deactivated one, and not one moved elsewhere', async () => {
+    it('counts and lists the active students only, but keeps what a student who left still owes in the tiles', async () => {
       await structure();
       succeeded(
         await api('delete', `/v1/students/${eshan.id}?reason=1`, owner.token),
         200,
         'leave',
       );
+      await pay(eshan, '9000.00');
       const res = await summary(forClass());
       const data = res.body.data as unknown as Summary;
       expect(data.summary.studentCount).toBe(2);
       expect(data.students.map((row) => row.firstName)).toEqual(['Diya', 'Farah']);
-      expect(data.summary.totalFeesAmount).toBe('80000.00');
+      expect(data.summary).toMatchObject({
+        totalFeesAmount: '120000.00',
+        paidAmount: '9000.00',
+        pendingAmount: '111000.00',
+      });
+      // An Owner or an Admin still opens the student's account to settle it.
+      const left = await tab(eshan);
+      expect(left.body.data).toMatchObject({
+        summary: { totalPayableAmount: '40000.00', paidAmount: '9000.00' },
+      });
+    });
+
+    it('does not count the account of an enrolment that was cancelled, nor a student moved to another class', async () => {
+      await structure();
+      succeeded(
+        await api('delete', `/v1/students/${eshan.id}?reason=2`, owner.token),
+        200,
+        'mistake',
+      );
+      const data = (await summary(forClass())).body.data as unknown as Summary;
+      expect(data.summary).toMatchObject({ studentCount: 2, totalFeesAmount: '80000.00' });
+      const elsewhere = (await summary(`institutionId=${first}&classId=${otherClass}`)).body
+        .data as unknown as Summary;
+      expect(elsewhere.summary).toMatchObject({ studentCount: 0, totalFeesAmount: '0.00' });
     });
 
     it('reads the year named, and refuses what is not one of the Institution’s', async () => {

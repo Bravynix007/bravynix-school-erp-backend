@@ -27,8 +27,9 @@ export class PeopleFeePeople extends FeePeople {
     academicYearId: string,
     classId: string,
     sectionId?: string,
+    withLeft = false,
   ): Promise<FeeStudent[]> {
-    return this.students.billable(tx, academicYearId, classId, sectionId);
+    return this.students.billable(tx, academicYearId, classId, sectionId, withLeft);
   }
 
   async page(
