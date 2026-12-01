@@ -25,6 +25,20 @@ export class FeeStructureRepository {
     return (lock ? query.forUpdate() : query).executeTakeFirst();
   }
 
+  /**
+   * Holds a structure for a change to it or to an account under it, in the lock order of DDD 13.1: the class, then the
+   * class structure when this is a section's (the order `FeeAccounts.place` and FEE-02 take them in), then the
+   * structure itself, read again under the lock. `undefined` when it is gone or deactivated.
+   */
+  async hold(tx: Tx, seen: FeeStructureRow): Promise<FeeStructureRow | undefined> {
+    await this.lockClass(tx, seen.institution_id, seen.academic_year_id, seen.class_id);
+    if (seen.section_id !== null) {
+      await this.classStructure(tx, seen.academic_year_id, seen.class_id, true);
+    }
+    const row = await this.find(tx, seen.id, true);
+    return row?.status === 1 ? row : undefined;
+  }
+
   /** The active structure of the whole class in the year, if it has one. */
   classStructure(
     tx: Tx,

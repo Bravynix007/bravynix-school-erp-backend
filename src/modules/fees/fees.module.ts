@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { AcademicSetupModule } from '../academic-setup/index.js';
+import { FeeAccountEditController } from './fee-account-edit.controller.js';
+import { FeeAccountEditService } from './fee-account-edit.service.js';
 import { FeeAccountRepository } from './fee-account.repository.js';
 import { FeeAccounts } from './fee-accounts.js';
 import { FeeAccountSync } from './fee-account.sync.js';
@@ -12,7 +14,7 @@ import { FeeStructureService } from './fee-structure.service.js';
 /** Fees (PRD 8): the fee structures of each Institution's academic year and the accounts of the students they bill. */
 @Module({
   imports: [AcademicSetupModule],
-  controllers: [FeeStructureController, FeeReadController],
+  controllers: [FeeStructureController, FeeReadController, FeeAccountEditController],
   providers: [
     FeeStructureRepository,
     FeeAccountRepository,
@@ -20,6 +22,7 @@ import { FeeStructureService } from './fee-structure.service.js';
     FeeStructureService,
     FeeAccounts,
     FeeReadService,
+    FeeAccountEditService,
   ],
   exports: [FeeAccounts],
 })
