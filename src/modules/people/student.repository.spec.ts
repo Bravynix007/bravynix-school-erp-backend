@@ -349,4 +349,27 @@ describe('StudentRepository.enrolmentIn', () => {
     expect(withLeft.queries[0]!.sql).toContain('"e"."status" = $3');
     expect(withLeft.queries[0]!.sql).not.toContain('"s"."status"');
   });
+
+  it('reads who an enrolment is: the student, the class of the enrolment and the section of the latest placement', async () => {
+    const found = recorder([
+      [
+        {
+          firstName: 'Diya',
+          lastName: null,
+          admissionNo: 'A-1',
+          classId: 'class-9',
+          sectionId: 'sec-a',
+        },
+      ],
+    ]);
+    expect(await repository.describeEnrolment(found.tx, 'enrolment-1')).toMatchObject({
+      firstName: 'Diya',
+      classId: 'class-9',
+    });
+    const sql = found.queries[0]!.sql;
+    expect(sql).toContain('"e"."id" = $1');
+    expect(sql).toContain('order by p.start_date desc, p.created_at desc, p.id desc');
+    expect(found.queries[0]!.parameters).toEqual(['enrolment-1']);
+    expect(await repository.describeEnrolment(recorder().tx, 'enrolment-1')).toBeUndefined();
+  });
 });

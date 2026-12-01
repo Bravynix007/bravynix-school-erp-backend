@@ -7,7 +7,7 @@ import { fromCents, toCents } from '../../common/money/money.js';
 import { Clock } from '../../common/time/clock.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { AuditService } from '../../platform/audit/index.js';
-import { DatabaseService, insertStamp, type Tx } from '../../platform/database/index.js';
+import { insertStamp, type Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
 import { IdempotencyService } from '../../platform/idempotency/index.js';
 import { NumberSequenceService, academicYearLabel } from '../../platform/numbering/index.js';
@@ -41,7 +41,6 @@ const RECORD_OPERATION = 'fees.record_payment';
 @Injectable()
 export class FeePaymentService {
   constructor(
-    private readonly database: DatabaseService,
     private readonly access: FeeAccountAccess,
     private readonly accounts: FeeAccountRepository,
     private readonly receipts: FeeReceiptRepository,

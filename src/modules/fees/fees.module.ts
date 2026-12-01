@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { FilesModule } from '../../platform/files/index.js';
+import { IdempotencyModule } from '../../platform/idempotency/index.js';
+import { NumberingModule } from '../../platform/numbering/index.js';
 import { AcademicSetupModule } from '../academic-setup/index.js';
 import { FeeAccountEditController } from './fee-account-edit.controller.js';
 import { FeeAccountEditService } from './fee-account-edit.service.js';
@@ -19,7 +22,7 @@ import { FeeStructureService } from './fee-structure.service.js';
 
 /** Fees (PRD 8): the fee structures of each Institution's academic year and the accounts of the students they bill. */
 @Module({
-  imports: [AcademicSetupModule],
+  imports: [AcademicSetupModule, FilesModule, IdempotencyModule, NumberingModule],
   controllers: [
     FeeStructureController,
     FeeReadController,

@@ -72,3 +72,34 @@ describe('InstitutionDirectory.inactive', () => {
     expect(t.refs).toHaveBeenCalledTimes(1);
   });
 });
+
+const buildFind = (row: object | undefined, societyStatus = 1) => {
+  const find = vi.fn<InstitutionRepository['find']>().mockResolvedValue(row as never);
+  const societyFind = vi
+    .fn<SocietyRepository['find']>()
+    .mockResolvedValue({ id: 'society-1', status: societyStatus } as never);
+  return new InstitutionDirectory(
+    { find } as unknown as InstitutionRepository,
+    { find: societyFind } as unknown as SocietyRepository,
+  );
+};
+
+describe('InstitutionDirectory.find', () => {
+  const row = { id: 'a', society_id: 'society-1', name: 'Green Valley', code: 'GVS', status: 1 };
+
+  it('answers the Institution with its name and the code its numbers start with', async () => {
+    expect(await buildFind(row).find(tx, 'a')).toEqual({
+      id: 'a',
+      societyId: 'society-1',
+      name: 'Green Valley',
+      code: 'GVS',
+      active: true,
+    });
+  });
+
+  it('is not active when the Institution or its Society is deactivated, and undefined when it cannot be seen', async () => {
+    expect((await buildFind({ ...row, status: 0 }).find(tx, 'a'))!.active).toBe(false);
+    expect((await buildFind(row, 0).find(tx, 'a'))!.active).toBe(false);
+    expect(await buildFind(undefined).find(tx, 'a')).toBeUndefined();
+  });
+});
