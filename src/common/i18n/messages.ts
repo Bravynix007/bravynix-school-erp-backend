@@ -170,6 +170,9 @@ const en: Catalogue = {
   // Fees (API design 10.17)
   FEE_STRUCTURE_EXISTS: 'This class or section already has a fees structure for the year',
   DUPLICATE_CATEGORY: 'Two fee categories have the same name',
+  CONFIRMATION_REQUIRED:
+    'Students have already paid under this structure; confirm to change their fees',
+  FEE_STRUCTURE_IN_USE: 'Students have paid under this structure; cancel their receipts first',
   INSTALMENT_DATE_OUTSIDE_YEAR: 'An instalment date is outside the academic year',
   INSTALMENT_DATES_NOT_ASCENDING: 'Each instalment must fall after the one before it',
   WOULD_OVERPAY:

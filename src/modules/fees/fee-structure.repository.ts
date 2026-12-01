@@ -12,6 +12,7 @@ export type NewFeeStructure = Insertable<FeeStructuresTable>;
 export type FeeStructureChanges = Updateable<FeeStructuresTable>;
 export type CategoryRow = Selectable<FeeStructureCategoriesTable>;
 export type NewCategory = Insertable<FeeStructureCategoriesTable>;
+export type CategoryChanges = Updateable<FeeStructureCategoriesTable>;
 export type PlanRow = Selectable<FeeStructureInstalmentsTable>;
 export type NewPlanRow = Insertable<FeeStructureInstalmentsTable>;
 
@@ -114,6 +115,15 @@ export class FeeStructureRepository {
       .execute();
   }
 
+  updateCategory(tx: Tx, id: string, changes: CategoryChanges): Promise<CategoryRow> {
+    return tx
+      .updateTable('fee_structure_categories')
+      .set(changes)
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+  }
+
   insertCategories(tx: Tx, rows: NewCategory[]): Promise<CategoryRow[]> {
     return tx.insertInto('fee_structure_categories').values(rows).returningAll().execute();
   }
@@ -129,5 +139,14 @@ export class FeeStructureRepository {
 
   insertInstalments(tx: Tx, rows: NewPlanRow[]): Promise<PlanRow[]> {
     return tx.insertInto('fee_structure_instalments').values(rows).returningAll().execute();
+  }
+
+  /** Replaces the whole plan: the instalment dates are edited as a set. */
+  async replacePlan(tx: Tx, feeStructureId: string, rows: NewPlanRow[]): Promise<PlanRow[]> {
+    await tx
+      .deleteFrom('fee_structure_instalments')
+      .where('fee_structure_id', '=', feeStructureId)
+      .execute();
+    return this.insertInstalments(tx, rows);
   }
 }
