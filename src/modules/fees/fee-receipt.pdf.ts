@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { BASE_FONT, fontFileOf, runsOf, type TextRun } from './fee-receipt.fonts.js';
+import { BASE_FONT, FEATURES_OFF, fontFileOf, runsOf, type TextRun } from './fee-receipt.fonts.js';
 import type { ReceiptSnapshot } from './fee-receipt.snapshot.js';
 
 const MODE_NAMES: Readonly<Record<number, string>> = {
@@ -27,7 +27,7 @@ export function receiptDate(day: string): string {
  * written in the font of each script (`runsOf`).
  */
 export function plain(text: string): string {
-  return text.replace(/[^\x20-\x7E -ÿ]/g, '?');
+  return text.replace(/[^\x20-\x7E\xA0-\xFF]/g, '?');
 }
 
 /** The lines the receipt shows, in order: what each means and the value the snapshot froze. */
@@ -69,6 +69,38 @@ function fontNameOf(document: Pdf, registered: Set<string>, run: TextRun): strin
   return name;
 }
 
+/** A run as it is set: its text, the registered font and the layout features switched off for it. */
+interface SetRun {
+  text: string;
+  font: string;
+  /**
+   * pdfkit types `features` as a list of features to turn on, and hands the value to fontkit, which also takes an object
+   * that turns features off.
+   */
+  features: never;
+}
+
+/**
+ * The runs of `text` as they will be set. A run whose font cannot lay it out (a fault in a font or in fontkit) is set as
+ * question marks in Helvetica instead, so one name can never keep a receipt from being drawn.
+ */
+function settle(document: Pdf, registered: Set<string>, text: string, size: number): SetRun[] {
+  return runsOf(text).map((run) => {
+    const font = fontNameOf(document, registered, run);
+    const features = (run.font === BASE_FONT ? undefined : FEATURES_OFF[run.font]) as never;
+    try {
+      document.font(font).fontSize(size).widthOfString(run.text, { features });
+      return { text: run.text, font, features };
+    } catch {
+      return {
+        text: '?'.repeat([...run.text].length),
+        font: 'Helvetica-Bold',
+        features: undefined as never,
+      };
+    }
+  });
+}
+
 /**
  * The receipt as a one-page PDF, written from what the receipt froze (DDD 9.9): the same figures and names whenever
  * it is made. A cancelled receipt is stamped with the day it was cancelled and keeps every figure it had. It holds no
@@ -98,13 +130,16 @@ export function renderReceiptPdf(
       size: number,
       centred = false,
     ): void => {
-      const runs = runsOf(text);
-      const fonts = runs.map((run) => fontNameOf(document, registered, run));
+      const runs = settle(document, registered, text, size);
       let left = x;
       if (centred) {
         const wide = runs.reduce(
-          (sum, run, index) =>
-            sum + document.font(fonts[index]!).fontSize(size).widthOfString(run.text),
+          (sum, run) =>
+            sum +
+            document
+              .font(run.font)
+              .fontSize(size)
+              .widthOfString(run.text, { features: run.features }),
           0,
         );
         if (wide < width) left = x + (width - wide) / 2;
@@ -114,8 +149,9 @@ export function renderReceiptPdf(
           width,
           continued: index < runs.length - 1,
           baseline: (-HELVETICA_ASCENDER * size) / 1000,
+          features: run.features,
         };
-        document.font(fonts[index]!).fontSize(size);
+        document.font(run.font).fontSize(size);
         if (index === 0) document.text(run.text, left, y, options);
         else document.text(run.text, options);
       });
