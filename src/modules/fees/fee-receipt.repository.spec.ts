@@ -16,7 +16,9 @@ describe('FeeReceiptRepository', () => {
   it("reads the label the year's first receipt was numbered under, and nothing while it has none", async () => {
     const found = sqlRecorder([[{ label: '2026-27' }]]);
     expect(await repository.labelOf(found.tx, 'year-1')).toBe('2026-27');
-    expect(found.queries[0]!.sql).toMatch(/receipt_snapshot ->> 'academicYear'/);
+    expect(found.queries[0]!.sql).toMatch(
+      /reverse\(split_part\(reverse\(receipt_no\), '\/', 2\)\)/,
+    );
     expect(found.queries[0]!.sql).toMatch(
       /where "academic_year_id" = \$1 order by "receipt_seq" limit \$2$/,
     );
