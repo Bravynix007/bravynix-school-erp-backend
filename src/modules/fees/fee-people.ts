@@ -29,6 +29,14 @@ export interface FeeStudentName {
   sectionId: string | null;
 }
 
+/** A student a fee notice is about, and the people with a login who guard them. */
+export interface FeeGuardians {
+  studentEnrolmentId: string;
+  studentId: string;
+  firstName: string;
+  userIds: string[];
+}
+
 export type FeeStudentSortField = 'name' | 'rollNumber' | 'admissionNo';
 
 /**
@@ -91,4 +99,10 @@ export abstract class FeePeople {
     studentId: string,
     academicYearId: string,
   ): Promise<string | undefined>;
+
+  /**
+   * Who a notice about these enrolments' fees reaches: the students who are active, or who left and still owe, each with
+   * the people with a login who guard them. A student nobody can sign in for is left out.
+   */
+  abstract guardiansOf(tx: Tx, studentEnrolmentIds: readonly string[]): Promise<FeeGuardians[]>;
 }

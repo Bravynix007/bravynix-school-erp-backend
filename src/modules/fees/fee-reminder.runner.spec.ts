@@ -1,0 +1,70 @@
+import { Logger } from '@nestjs/common';
+import { FixedClock } from '../../common/time/clock.js';
+import { CHECK_INTERVAL_MS, FeeReminderRunner } from './fee-reminder.runner.js';
+import type { FeeReminderSweep } from './fee-reminder.sweep.js';
+
+function build(start: string) {
+  const clock = new FixedClock(start);
+  const run = vi.fn<FeeReminderSweep['run']>().mockResolvedValue(1);
+  return {
+    runner: new FeeReminderRunner({ run } as unknown as FeeReminderSweep, clock),
+    clock,
+    run,
+  };
+}
+
+describe('FeeReminderRunner', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('waits for 9 in the morning in India, then sweeps once for the day', async () => {
+    const t = build('2026-06-10T02:59:00.000Z');
+    await t.runner.tick();
+    expect(t.run).not.toHaveBeenCalled();
+    t.clock.set('2026-06-10T03:30:00.000Z');
+    await t.runner.tick();
+    await t.runner.tick();
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('sweeps again the next day', async () => {
+    const t = build('2026-06-10T04:00:00.000Z');
+    await t.runner.tick();
+    t.clock.set('2026-06-11T04:00:00.000Z');
+    await t.runner.tick();
+    expect(t.run).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts the day in India, not in UTC', async () => {
+    const t = build('2026-06-10T03:30:00.000Z');
+    await t.runner.tick();
+    t.clock.set('2026-06-10T21:00:00.000Z');
+    await t.runner.tick();
+    expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries again at the next look when a sweep fails', async () => {
+    const error = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const t = build('2026-06-10T04:00:00.000Z');
+    t.run.mockRejectedValueOnce(new Error('down'));
+    await t.runner.tick();
+    await t.runner.tick();
+    expect(t.run).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
+  });
+
+  it('looks at once, then every 10 minutes, until it is told to stop', async () => {
+    vi.useFakeTimers();
+    const t = build('2026-06-10T04:00:00.000Z');
+    const stop = new AbortController();
+    const done = t.runner.runUntil(stop.signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.run).toHaveBeenCalledTimes(1);
+    t.clock.set('2026-06-11T04:00:00.000Z');
+    await vi.advanceTimersByTimeAsync(CHECK_INTERVAL_MS);
+    expect(t.run).toHaveBeenCalledTimes(2);
+    stop.abort();
+    await done;
+    expect(t.run).toHaveBeenCalledTimes(2);
+  });
+});

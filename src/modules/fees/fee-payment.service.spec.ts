@@ -3,6 +3,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import type { Clock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
 import type { JobQueue } from '../../platform/jobs/index.js';
+import type { Notifications } from '../../platform/notifications/index.js';
 import type { Tx } from '../../platform/database/index.js';
 import type { FileDirectory } from '../../platform/files/index.js';
 import type { IdempotencyService } from '../../platform/idempotency/index.js';
@@ -53,6 +54,7 @@ function build(
     institution?: object | undefined;
     fileRefused?: boolean;
     firstLabel?: string;
+    guardians?: object[];
   } = {},
 ) {
   const order: string[] = [];
@@ -120,6 +122,16 @@ function build(
       ),
   };
   const people = {
+    guardiansOf: vi.fn<FeePeople['guardiansOf']>().mockResolvedValue(
+      (options.guardians ?? [
+        {
+          studentEnrolmentId: 'enr-1',
+          studentId: 'stu-1',
+          firstName: 'Diya',
+          userIds: ['parent-1', 'parent-2'],
+        },
+      ]) as never,
+    ),
     describe: vi.fn<FeePeople['describe']>().mockResolvedValue(
       ('student' in options
         ? options.student
@@ -132,6 +144,10 @@ function build(
           }) as never,
     ),
   };
+  const notify = vi.fn<Notifications['notify']>(() => {
+    order.push('guardians-told');
+    return Promise.resolve('notify-1');
+  });
   const classes = {
     displayNameOf: vi.fn<ClassDirectory['displayNameOf']>().mockResolvedValue('9th Grade'),
   };
@@ -161,6 +177,7 @@ function build(
     { run } as unknown as IdempotencyService,
     audit as unknown as AuditService,
     { enqueue } as unknown as JobQueue,
+    { notify } as unknown as Notifications,
     { todayIst: () => '2026-06-01' } as unknown as Clock,
   );
   return {
@@ -173,6 +190,7 @@ function build(
     requireReady,
     audit,
     enqueue,
+    notify,
     run,
     sections,
     people,
@@ -195,6 +213,7 @@ describe('FeePaymentService.record', () => {
       'receipt-inserted',
       'paid-set',
       'job-queued',
+      'guardians-told',
     ]);
     expect(res.options).toMatchObject({ status: 201, code: 'PAYMENT_RECORDED' });
     expect(t.run.mock.calls[0]![0]).toMatchObject({
@@ -235,6 +254,34 @@ describe('FeePaymentService.record', () => {
       startedBy: 'admin-1',
       payload: { receiptId: 'rec-1', cancelled: false },
     });
+  });
+
+  it('tells the guardians of the student a payment was recorded, opening the receipt and naming no amount', async () => {
+    const t = build();
+    await t.service.record(principal, 'key', 'acc-1', sent());
+    expect(t.people.guardiansOf).toHaveBeenCalledWith(tx, ['enr-1']);
+    expect(t.notify).toHaveBeenCalledTimes(1);
+    const [notifiedTx, notice, startedBy] = t.notify.mock.calls[0]!;
+    expect(notifiedTx).toBe(tx);
+    expect(startedBy).toBe('admin-1');
+    expect(notice).toMatchObject({
+      sourceKey: 'fee-receipt:rec-1',
+      category: 5,
+      title: 'Payment received',
+      target: { type: 7, id: 'rec-1' },
+      receivers: [
+        { userId: 'parent-1', studentId: 'stu-1' },
+        { userId: 'parent-2', studentId: 'stu-1' },
+      ],
+    });
+    expect(notice.body).not.toMatch(/\d/);
+  });
+
+  it('writes no notice for a student no guardian can sign in for', async () => {
+    const t = build({ guardians: [] });
+    const res = await t.service.record(principal, 'key', 'acc-1', sent());
+    expect(res.options).toMatchObject({ status: 201 });
+    expect(t.notify).not.toHaveBeenCalled();
   });
 
   it('freezes what the receipt shows, without the note', async () => {

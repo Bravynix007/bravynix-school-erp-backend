@@ -11,6 +11,7 @@ import { insertStamp, type Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
 import { IdempotencyService } from '../../platform/idempotency/index.js';
 import { JobQueue } from '../../platform/jobs/index.js';
+import { Notifications } from '../../platform/notifications/index.js';
 import { NumberSequenceService, academicYearLabel } from '../../platform/numbering/index.js';
 import { InstitutionDirectory } from '../../platform/tenancy/index.js';
 import {
@@ -24,8 +25,9 @@ import { FeeAccountRepository, type FeeAccountRow } from './fee-account.reposito
 import { FeePeople } from './fee-people.js';
 import type { RecordPaymentDto } from './fee-payment.dto.js';
 import { needsReference, paidDateProblem } from './fee-payment.rules.js';
+import { paymentRecordedNotice } from './fee-reminder.notice.js';
 import { feeAccountResource } from './fee-read.resource.js';
-import { FeeReceiptRepository } from './fee-receipt.repository.js';
+import { FeeReceiptRepository, type FeeReceiptRow } from './fee-receipt.repository.js';
 import { paymentOutcome, type PaymentOutcome } from './fee-receipt.resource.js';
 import { fullName, type ReceiptSnapshot } from './fee-receipt.snapshot.js';
 import { RENDER_RECEIPT_JOB, type RenderReceiptPayload } from './receipt-pdf.processor.js';
@@ -57,6 +59,7 @@ export class FeePaymentService {
     private readonly idempotency: IdempotencyService,
     private readonly audit: AuditService,
     private readonly jobs: JobQueue,
+    private readonly notifications: Notifications,
     private readonly clock: Clock,
   ) {}
 
@@ -194,10 +197,36 @@ export class FeePaymentService {
       startedBy: principal.personId,
       payload: { receiptId: receipt.id, cancelled: false } satisfies RenderReceiptPayload,
     });
+    await this.tellGuardians(tx, principal, account, receipt);
     return {
       receiptId: receipt.id,
       outcome: paymentOutcome(receipt, await this.accountAfter(tx, updated, today)),
     };
+  }
+
+  /** "Payment recorded" goes to the people with a login who guard the student (PRD 8.6), and opens the receipt. */
+  private async tellGuardians(
+    tx: Tx,
+    principal: Principal,
+    account: FeeAccountRow,
+    receipt: FeeReceiptRow,
+  ): Promise<void> {
+    const [student] = await this.people.guardiansOf(tx, [account.student_enrolment_id]);
+    if (!student) return;
+    await this.notifications.notify(
+      tx,
+      paymentRecordedNotice(
+        {
+          id: receipt.id,
+          societyId: receipt.society_id,
+          institutionId: receipt.institution_id,
+          createdAt: receipt.created_at,
+        },
+        student.firstName,
+        student.userIds.map((userId) => ({ userId, studentId: student.studentId })),
+      ),
+      principal.personId,
+    );
   }
 
   private async accountAfter(tx: Tx, account: FeeAccountRow, today: string) {

@@ -1,4 +1,4 @@
-import { dayBefore, FixedClock, nextIstMidnight, toIstDate } from './clock.js';
+import { dayBefore, FixedClock, nextIstMidnight, startOfIstDay, toIstDate } from './clock.js';
 
 describe('toIstDate', () => {
   it('uses the IST calendar day, not the UTC one', () => {
@@ -51,5 +51,13 @@ describe('dayBefore', () => {
     expect(dayBefore('2026-11-01')).toBe('2026-10-31');
     expect(dayBefore('2027-01-01')).toBe('2026-12-31');
     expect(dayBefore('2028-03-01')).toBe('2028-02-29');
+  });
+});
+
+describe('startOfIstDay', () => {
+  it('is the instant the IST calendar day begins, 5 hours 30 minutes before UTC midnight', () => {
+    expect(startOfIstDay('2026-06-10').toISOString()).toBe('2026-06-09T18:30:00.000Z');
+    expect(toIstDate(startOfIstDay('2026-06-10'))).toBe('2026-06-10');
+    expect(toIstDate(new Date(startOfIstDay('2026-06-10').getTime() - 1))).toBe('2026-06-09');
   });
 });
