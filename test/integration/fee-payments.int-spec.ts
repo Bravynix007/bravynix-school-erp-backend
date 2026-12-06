@@ -486,6 +486,33 @@ describe('fee payments and receipts', () => {
       expect(await sequences()).toMatchObject([{ period_key: '2026-27', next_value: 3 }]);
     });
 
+    it('reads the label from the number of a receipt that was not written by FEE-12 (a seed, a data fix)', async () => {
+      const id = await accountId(diya);
+      await run(
+        sql`insert into fee_receipts
+              (society_id, institution_id, academic_year_id, fee_account_id, receipt_no, receipt_seq, amount,
+               paid_date, payment_mode, receipt_snapshot)
+            values (${societyId}, ${first}, ${year}, ${id}, ${`${code}/2026-27/000001`}, 1, '1000.00',
+               '2026-05-20', 1, ${JSON.stringify({ seeded: true })}::jsonb)`,
+      );
+      await run(
+        sql`insert into number_sequences (sequence_type, society_id, institution_id, period_key, prefix, next_value)
+            values (1, ${societyId}, ${first}, '2026-27', ${`${code}/2026-27/`}, 2)`,
+      );
+      await run(sql`update student_fee_accounts set paid_amount = '1000.00' where id = ${id}`);
+      succeeded(
+        await api('patch', `/v1/academic-years/${year}`, owner.token, {
+          version: 1,
+          endDate: '2026-12-31',
+        }),
+        200,
+        'academic year',
+      );
+      const next = await pay(id, { amount: '1000.00' });
+      expect(next.status).toBe(201);
+      expect(outcome(next).receipt.receiptNo).toBe(`${code}/2026-27/000002`);
+    });
+
     it('numbers a year that has no receipt yet from its current dates', async () => {
       succeeded(
         await api('patch', `/v1/academic-years/${year}`, owner.token, {
