@@ -128,7 +128,7 @@ export class FeePaymentService {
     // The label is worked out from the dates once, with the year's first receipt; AY-03 can change the dates later, and
     // the year goes on numbering under the label it began with.
     const yearLabel =
-      (await this.receipts.labelOf(tx, account.academic_year_id)) ??
+      (await this.receipts.labelOf(tx, account.institution_id, account.academic_year_id)) ??
       academicYearLabel(year.startDate, year.endDate);
     const { receiptNo, receiptSeq } = await this.numbers.nextFeeReceipt(tx, {
       societyId: account.society_id,

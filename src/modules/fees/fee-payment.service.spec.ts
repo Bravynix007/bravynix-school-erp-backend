@@ -189,6 +189,7 @@ describe('FeePaymentService.record', () => {
       key: 'key',
       tenant: { societyId: 'soc', personId: 'admin-1' },
     });
+    expect(t.labelOf).toHaveBeenCalledWith(tx, 'inst', 'year');
     expect(t.nextFeeReceipt).toHaveBeenCalledWith(tx, {
       societyId: 'soc',
       institutionId: 'inst',
