@@ -13,6 +13,16 @@ describe('FeeReceiptRepository', () => {
     expect(held.queries[0]!.sql).toMatch(/where "id" = \$1 for update$/);
   });
 
+  it("reads the label the year's first receipt was numbered under, and nothing while it has none", async () => {
+    const found = sqlRecorder([[{ label: '2026-27' }]]);
+    expect(await repository.labelOf(found.tx, 'year-1')).toBe('2026-27');
+    expect(found.queries[0]!.sql).toMatch(/receipt_snapshot ->> 'academicYear'/);
+    expect(found.queries[0]!.sql).toMatch(
+      /where "academic_year_id" = \$1 order by "receipt_seq" limit \$2$/,
+    );
+    expect(await repository.labelOf(sqlRecorder().tx, 'year-1')).toBeUndefined();
+  });
+
   it('adds a receipt and answers the row', async () => {
     const { tx, queries } = sqlRecorder([[{ id: 'r1' }]]);
     expect(await repository.insert(tx, { receipt_no: 'N' } as never)).toEqual({ id: 'r1' });

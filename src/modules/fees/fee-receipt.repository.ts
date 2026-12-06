@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Insertable, Selectable, Updateable } from 'kysely';
+import { sql, type Insertable, type Selectable, type Updateable } from 'kysely';
 import type { Tx } from '../../platform/database/index.js';
 import type { FeeReceiptsTable } from './fees.tables.js';
 
@@ -14,6 +14,22 @@ export class FeeReceiptRepository {
   find(tx: Tx, id: string, lock = false): Promise<FeeReceiptRow | undefined> {
     const query = tx.selectFrom('fee_receipts').selectAll().where('id', '=', id);
     return (lock ? query.forUpdate() : query).executeTakeFirst();
+  }
+
+  /**
+   * The year label the first receipt of the academic year was numbered under (`2026-27`), cancelled or not; undefined
+   * while the year has no receipt. A year keeps it, so a later edit of the year's dates cannot move its receipts to
+   * another counter.
+   */
+  async labelOf(tx: Tx, academicYearId: string): Promise<string | undefined> {
+    const row = await tx
+      .selectFrom('fee_receipts')
+      .select(sql<string>`receipt_snapshot ->> 'academicYear'`.as('label'))
+      .where('academic_year_id', '=', academicYearId)
+      .orderBy('receipt_seq')
+      .limit(1)
+      .executeTakeFirst();
+    return row?.label;
   }
 
   insert(tx: Tx, values: NewFeeReceipt): Promise<FeeReceiptRow> {
