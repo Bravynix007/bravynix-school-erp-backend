@@ -20,6 +20,8 @@ interface ChildChoice {
   sectionName: string | null;
   /** The child's profile is blocked, or the child's Institution has its students blocked (6.5): data answers 403. */
   isBlocked: boolean;
+  /** The child has left and still owes fees: only the Fees tab opens, read-only. Everything else about the child is 404. */
+  feesOnly: boolean;
 }
 
 /**
@@ -69,6 +71,7 @@ function childChoice(child: GuardedChild): ChildChoice {
     className: child.className,
     sectionName: child.sectionName,
     isBlocked: child.childBlocked || child.studentsBlocked,
+    feesOnly: child.feesOnly,
   };
 }
 

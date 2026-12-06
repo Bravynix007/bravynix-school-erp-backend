@@ -16,6 +16,7 @@ const child = (studentId: string, fields: Partial<GuardedChild> = {}): GuardedCh
   sectionName: null,
   childBlocked: false,
   studentsBlocked: false,
+  feesOnly: false,
   ...fields,
 });
 
@@ -135,6 +136,55 @@ describe('ChildAccess', () => {
         childAccess.ofRecord(principal(2), () => Promise.resolve('stu-1')),
       ).rejects.toMatchObject({ status: 403 });
       expect(transaction).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('a child who has left and still owes fees', () => {
+    const left = () => access([child('stu-1'), child('stu-2', { feesOnly: true })]);
+
+    it('is opened for the Fees tab, and for nothing else (404)', async () => {
+      const { access: childAccess } = left();
+      await expect(childAccess.ofFees(principal(), 'stu-2')).resolves.toMatchObject({
+        tenant: { childIds: ['stu-2'] },
+      });
+      await expect(childAccess.of(principal(), 'stu-2')).rejects.toMatchObject({ status: 404 });
+      await expect(childAccess.ofFees(principal(), 'stu-1')).resolves.toMatchObject({
+        tenant: { childIds: ['stu-1'] },
+      });
+    });
+
+    it('is looked for among the records only by a fees record, and an ordinary record never sees the child', async () => {
+      const { access: childAccess, transaction } = left();
+      const find = vi.fn<(tx: Tx) => Promise<string | undefined>>().mockResolvedValue('stu-2');
+      await expect(childAccess.ofFeesRecord(principal(), find)).resolves.toMatchObject({
+        tenant: { childIds: ['stu-2'] },
+      });
+      expect(transaction).toHaveBeenCalledWith(
+        { personId: 'person-1', roleCode: 5, childIds: ['stu-1', 'stu-2'] },
+        find,
+      );
+      const ordinary = left();
+      await expect(ordinary.access.ofRecord(principal(), find)).rejects.toMatchObject({
+        status: 404,
+      });
+      expect(ordinary.transaction).toHaveBeenCalledWith(
+        { personId: 'person-1', roleCode: 5, childIds: ['stu-1'] },
+        find,
+      );
+    });
+
+    it('still answers a block on the child, and refuses a caller who is not a parent', async () => {
+      const blocked = access([child('stu-2', { feesOnly: true, childBlocked: true })]);
+      await expect(blocked.access.ofFees(principal(), 'stu-2')).rejects.toMatchObject({
+        status: 403,
+        code: 'CHILD_ACCESS_BLOCKED',
+      });
+      await expect(left().access.ofFees(principal(2), 'stu-2')).rejects.toMatchObject({
+        status: 403,
+      });
+      await expect(
+        left().access.ofFeesRecord(principal(2), () => Promise.resolve('stu-2')),
+      ).rejects.toMatchObject({ status: 403 });
     });
   });
 });

@@ -27,6 +27,7 @@ const guarded = (studentId: string, fields: Partial<GuardedChild> = {}): Guarded
   sectionName: 'A',
   childBlocked: false,
   studentsBlocked: false,
+  feesOnly: false,
   ...fields,
 });
 
@@ -116,6 +117,16 @@ describe('mobileContexts', () => {
     ]);
   });
 
+  it('lists a child who has left and still owes as fees only, and a parent with no other child still has the context', () => {
+    const left = guarded('stu-3', { feesOnly: true, className: null, sectionName: null });
+    const [context] = mobileContexts([parentGrant([left])]);
+    expect(context).toMatchObject({
+      roleCode: 5,
+      isBlocked: false,
+      children: [{ studentId: 'stu-3', feesOnly: true, className: null }],
+    });
+  });
+
   it('makes one Parent context for the person, with no Society and every child, across Societies', () => {
     const two = [
       guarded('stu-1'),
@@ -140,6 +151,7 @@ describe('mobileContexts', () => {
             className: '7th',
             sectionName: 'A',
             isBlocked: false,
+            feesOnly: false,
           },
           expect.objectContaining({ studentId: 'stu-2', societyId: 'soc-2', isBlocked: false }),
         ],

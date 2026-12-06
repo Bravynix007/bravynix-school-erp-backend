@@ -36,8 +36,8 @@ describe('PeopleFeePeople.parentContextOfEnrolment', () => {
     const studentOfEnrolment = vi
       .fn<StudentRepository['studentOfEnrolment']>()
       .mockResolvedValue(student);
-    const ofRecord = vi
-      .fn<ChildAccess['ofRecord']>()
+    const ofFeesRecord = vi
+      .fn<ChildAccess['ofFeesRecord']>()
       .mockImplementation(async (_principal, find) => {
         expect(await find(tx)).toBe(student);
         return { tenant: { childIds: [student] } } as never;
@@ -45,9 +45,9 @@ describe('PeopleFeePeople.parentContextOfEnrolment', () => {
     const people = new PeopleFeePeople(
       { studentOfEnrolment } as unknown as StudentRepository,
       {} as StudentReadAccess,
-      { ofRecord } as unknown as ChildAccess,
+      { ofFeesRecord } as unknown as ChildAccess,
     );
-    return { people, studentOfEnrolment, ofRecord, find: vi.fn().mockResolvedValue(enrolment) };
+    return { people, studentOfEnrolment, ofFeesRecord, find: vi.fn().mockResolvedValue(enrolment) };
   }
 
   it('finds the child of the record through the enrolment it belongs to', async () => {
@@ -56,12 +56,45 @@ describe('PeopleFeePeople.parentContextOfEnrolment', () => {
     expect(context.tenant).toEqual({ childIds: ['student-1'] });
     expect(t.find).toHaveBeenCalledWith(tx);
     expect(t.studentOfEnrolment).toHaveBeenCalledWith(tx, 'enrolment-1');
-    expect(t.ofRecord.mock.calls[0]![0]).toBe(principal);
+    expect(t.ofFeesRecord.mock.calls[0]![0]).toBe(principal);
   });
 
   it('finds no child when the record belongs to no enrolment the parent can see', async () => {
     const t = build(undefined, undefined);
     await t.people.parentContextOfEnrolment(principal, t.find);
     expect(t.studentOfEnrolment).not.toHaveBeenCalled();
+  });
+});
+
+describe('PeopleFeePeople.contextOf', () => {
+  const read = (roleCode: number) => {
+    const contextOf = vi
+      .fn<StudentReadAccess['contextOf']>()
+      .mockResolvedValue({ tenant: { staff: true } } as never);
+    const ofFees = vi
+      .fn<ChildAccess['ofFees']>()
+      .mockResolvedValue({ tenant: { childIds: ['stu-1'] } } as never);
+    const people = new PeopleFeePeople(
+      {} as StudentRepository,
+      { contextOf } as unknown as StudentReadAccess,
+      { ofFees } as unknown as ChildAccess,
+    );
+    return { people, contextOf, ofFees, principal: { personId: 'p-1', roleCode } as Principal };
+  };
+
+  it('opens a parent’s read through the fees door of their children, which includes one who has left', async () => {
+    const t = read(5);
+    const context = await t.people.contextOf(t.principal, 'stu-1');
+    expect(context.tenant).toEqual({ childIds: ['stu-1'] });
+    expect(t.ofFees).toHaveBeenCalledWith(t.principal, 'stu-1');
+    expect(t.contextOf).not.toHaveBeenCalled();
+  });
+
+  it('leaves everyone else to the student read access', async () => {
+    const t = read(3);
+    const context = await t.people.contextOf(t.principal, 'stu-1');
+    expect(context.tenant).toEqual({ staff: true });
+    expect(t.contextOf).toHaveBeenCalledWith(t.principal, 'stu-1');
+    expect(t.ofFees).not.toHaveBeenCalled();
   });
 });

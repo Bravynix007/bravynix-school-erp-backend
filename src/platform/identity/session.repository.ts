@@ -40,6 +40,11 @@ export interface GuardedChild {
   childBlocked: boolean;
   /** The child's Institution has its students blocked (section `students`). */
   studentsBlocked: boolean;
+  /**
+   * The child has left and still owes fees: the parent sees the Fees tab, read-only, and nothing else about the child
+   * (product decision of 6 Dec 2026).
+   */
+  feesOnly: boolean;
 }
 
 export interface NewSession {
@@ -156,11 +161,12 @@ export class SessionRepository {
   }
 
   /**
-   * The active students a person guards, in any Society (role 5, API design 6.3). Sign-in and the request have no
-   * tenant for a parent, so the definer function reads each child under the child's own Society and Institution.
+   * The students a person guards, in any Society (role 5, API design 6.3): the active ones, then the ones who left and
+   * still owe fees (`feesOnly`). Sign-in and the request have no tenant for a parent, so the definer functions read each
+   * child under the child's own Society and Institution.
    */
   async guardedChildren(db: Db, userId: string): Promise<GuardedChild[]> {
-    const { rows } = await sql<{
+    interface ChildRow {
       student_id: string;
       society_id: string;
       institution_id: string;
@@ -168,12 +174,20 @@ export class SessionRepository {
       first_name: string;
       last_name: string | null;
       photo_file_id: string | null;
-      class_name: string | null;
-      section_name: string | null;
       child_blocked: boolean;
       students_blocked: boolean;
-    }>`select * from app_children(${userId}::uuid)`.execute(db);
-    return rows.map((row) => ({
+    }
+    const active = await sql<
+      ChildRow & { class_name: string | null; section_name: string | null }
+    >`select * from app_children(${userId}::uuid)`.execute(db);
+    const owing = await sql<ChildRow>`select * from app_children_owing(${userId}::uuid)`.execute(
+      db,
+    );
+    const child = (
+      row: ChildRow,
+      place: { className: string | null; sectionName: string | null },
+      feesOnly: boolean,
+    ): GuardedChild => ({
       studentId: row.student_id,
       societyId: row.society_id,
       institutionId: row.institution_id,
@@ -181,11 +195,17 @@ export class SessionRepository {
       firstName: row.first_name,
       lastName: row.last_name,
       photoFileId: row.photo_file_id,
-      className: row.class_name,
-      sectionName: row.section_name,
+      ...place,
       childBlocked: row.child_blocked,
       studentsBlocked: row.students_blocked,
-    }));
+      feesOnly,
+    });
+    return [
+      ...active.rows.map((row) =>
+        child(row, { className: row.class_name, sectionName: row.section_name }, false),
+      ),
+      ...owing.rows.map((row) => child(row, { className: null, sectionName: null }, true)),
+    ];
   }
 
   /** The active staff records of a person, as role 4 entries; read through the definer function, since sign-in has no role set. */
