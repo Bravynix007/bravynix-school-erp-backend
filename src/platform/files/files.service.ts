@@ -16,6 +16,7 @@ import {
   PRIVATE_BUCKET,
   PUBLIC_BUCKET,
   PURPOSES,
+  TICKET_SECONDS,
   type FilePurpose,
 } from './file-purposes.js';
 import type { RequestUploadDto } from './files.dto.js';
@@ -28,8 +29,6 @@ import {
   type UploadTicket,
 } from './object-storage.js';
 
-/** How long an upload ticket and a download link last (API design 15.1, 15.3). */
-const TICKET_SECONDS = 300;
 /** A file never confirmed is swept away after this long (DDD 16.3). */
 const PENDING_HOURS = 24;
 const DAY_MS = 86_400_000;

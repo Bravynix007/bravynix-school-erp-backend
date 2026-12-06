@@ -5,13 +5,15 @@ import {
   MAX_FILE_BYTES,
   PURPOSE_CODES,
   PURPOSES,
+  TICKET_SECONDS,
+  UPLOAD_PURPOSE_CODES,
 } from './file-purposes.js';
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
-    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 10, 12]);
+    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 8, 10, 12]);
   });
 
   it.each([
@@ -58,6 +60,23 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       });
     },
   );
+
+  it('the receipt PDF is made by the worker: private, a PDF, with a name, and nobody uploads it', () => {
+    expect(PURPOSES[FilePurpose.FeeReceiptPdf]).toEqual({
+      contentTypes: ['application/pdf'],
+      uploadRoles: [],
+      auditedDownload: false,
+      keepsName: true,
+      isPublic: false,
+      keepDays: null,
+    });
+    expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.FeeReceiptPdf);
+    expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 10, 12]);
+  });
+
+  it('a download link lasts five minutes', () => {
+    expect(TICKET_SECONDS).toBe(300);
+  });
 
   it('keeps only the event image public of the purposes registered (DDD 16.1)', () => {
     const publicPurposes = PURPOSE_CODES.filter((code) => PURPOSES[code].isPublic);

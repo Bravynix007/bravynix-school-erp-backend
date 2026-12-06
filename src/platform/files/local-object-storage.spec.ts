@@ -108,6 +108,12 @@ describe('LocalObjectStorage', () => {
       expect(await storage.write('s/i/3/once', Buffer.from('again'))).toBe(true);
     });
 
+    it('stores what the server made, and storing it again under the key keeps the first', async () => {
+      await storage.store('s/i/8/made', Buffer.from('first'), 'application/pdf');
+      await storage.store('s/i/8/made', Buffer.from('second'), 'application/pdf');
+      expect((await storage.read('s/i/8/made'))?.toString()).toBe('first');
+    });
+
     it('reading a key that is a folder of keys, or runs through an object, is null', async () => {
       await storage.write('s/i/3/one', Buffer.from('bytes'));
       expect(await storage.read('s/i')).toBeNull();

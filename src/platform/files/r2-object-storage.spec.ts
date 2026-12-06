@@ -2,6 +2,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   NoSuchKey,
+  PutObjectCommand,
   type S3Client,
 } from '@aws-sdk/client-s3';
 import { FixedClock } from '../../common/time/clock.js';
@@ -119,6 +120,20 @@ describe('R2ObjectStorage', () => {
       expect(await gone.store.read(PUBLIC_KEY)).toBeNull();
       const down = answering(() => Promise.reject(new Error('R2 is down')));
       await expect(down.store.read(PUBLIC_KEY)).rejects.toThrow('R2 is down');
+    });
+
+    it('store puts the bytes the server made, with their type and size, in the bucket of the key', async () => {
+      const { spy, store } = answering(() => Promise.resolve({}));
+      await store.store(PRIVATE_KEY, Buffer.from('%PDF-'), 'application/pdf');
+      const command = spy.mock.calls[0]![0] as PutObjectCommand;
+      expect(command).toBeInstanceOf(PutObjectCommand);
+      expect(command.input).toMatchObject({
+        Bucket: 'priv',
+        Key: PRIVATE_KEY,
+        Body: Buffer.from('%PDF-'),
+        ContentType: 'application/pdf',
+        ContentLength: 5,
+      });
     });
 
     it('remove deletes the object from the bucket its key belongs to', async () => {

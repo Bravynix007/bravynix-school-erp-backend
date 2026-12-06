@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { DatabaseService } from '../../platform/database/index.js';
 import { ScopeService, type InstitutionContext } from '../../platform/tenancy/index.js';
 import { FeeAccountRepository } from './fee-account.repository.js';
+import { FeePeople } from './fee-people.js';
 import { FeeReceiptRepository } from './fee-receipt.repository.js';
 
 /**
@@ -18,6 +20,7 @@ export class FeeAccountAccess {
     private readonly scope: ScopeService,
     private readonly accounts: FeeAccountRepository,
     private readonly receipts: FeeReceiptRepository,
+    private readonly people: FeePeople,
   ) {}
 
   async ofAccount(principal: Principal, accountId: string): Promise<InstitutionContext> {
@@ -29,7 +32,15 @@ export class FeeAccountAccess {
     return this.scope.requireInstitution(principal, found.institution_id);
   }
 
+  /** An Owner or an Admin of the receipt's Institution, or the parent of the student it was paid for (PRD 8.4). */
   async ofReceipt(principal: Principal, receiptId: string): Promise<InstitutionContext> {
+    if (principal.roleCode === RoleCode.StudentParent) {
+      return this.people.parentContextOfEnrolment(principal, async (tx) => {
+        const receipt = await this.receipts.find(tx, receiptId);
+        const account = receipt && (await this.accounts.find(tx, receipt.fee_account_id));
+        return account?.student_enrolment_id;
+      });
+    }
     const { tenant } = await this.scope.forPrincipal(principal);
     const found = await this.database.transaction(tenant, (tx) =>
       this.receipts.find(tx, receiptId),

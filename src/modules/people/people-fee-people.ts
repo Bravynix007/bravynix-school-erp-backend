@@ -10,6 +10,7 @@ import {
   type FeeStudent,
   type FeeStudentSortField,
 } from '../fees/index.js';
+import { ChildAccess } from './child-access.js';
 import { StudentReadAccess } from './student-read-access.js';
 import { StudentRepository } from './student.repository.js';
 
@@ -19,6 +20,7 @@ export class PeopleFeePeople extends FeePeople {
   constructor(
     private readonly students: StudentRepository,
     private readonly access: StudentReadAccess,
+    private readonly children: ChildAccess,
   ) {
     super();
   }
@@ -76,6 +78,18 @@ export class PeopleFeePeople extends FeePeople {
 
   contextOf(principal: Principal, studentId: string): Promise<InstitutionContext> {
     return this.access.contextOf(principal, studentId);
+  }
+
+  parentContextOfEnrolment(
+    principal: Principal,
+    findEnrolment: (tx: Tx) => Promise<string | undefined>,
+  ): Promise<InstitutionContext> {
+    return this.children.ofRecord(principal, async (tx) => {
+      const enrolmentId = await findEnrolment(tx);
+      return enrolmentId === undefined
+        ? undefined
+        : this.students.studentOfEnrolment(tx, enrolmentId);
+    });
   }
 
   describe(tx: Tx, studentEnrolmentId: string): Promise<FeeStudentName | undefined> {

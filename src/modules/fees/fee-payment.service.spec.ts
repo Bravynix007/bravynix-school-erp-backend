@@ -2,6 +2,7 @@ import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
 import type { Clock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
+import type { JobQueue } from '../../platform/jobs/index.js';
 import type { Tx } from '../../platform/database/index.js';
 import type { FileDirectory } from '../../platform/files/index.js';
 import type { IdempotencyService } from '../../platform/idempotency/index.js';
@@ -91,6 +92,10 @@ function build(
     options.fileRefused ? Promise.reject(AppException.notFound()) : Promise.resolve(),
   );
   const audit = { record: vi.fn<AuditService['record']>().mockResolvedValue('audit-1') };
+  const enqueue = vi.fn<JobQueue['enqueue']>((_tx, _request) => {
+    order.push('job-queued');
+    return Promise.resolve('job-1');
+  });
   const run = vi.fn<IdempotencyService['run']>((_call, work) =>
     work(tx).then((done) => done.result as never),
   );
@@ -153,6 +158,7 @@ function build(
     { nextFeeReceipt } as unknown as NumberSequenceService,
     { run } as unknown as IdempotencyService,
     audit as unknown as AuditService,
+    { enqueue } as unknown as JobQueue,
     { todayIst: () => '2026-06-01' } as unknown as Clock,
   );
   return {
@@ -163,6 +169,7 @@ function build(
     nextFeeReceipt,
     requireReady,
     audit,
+    enqueue,
     run,
     sections,
     people,
@@ -179,7 +186,13 @@ describe('FeePaymentService.record', () => {
   it('holds the account, takes the number and writes the receipt, the paid sum and the audit, in that order', async () => {
     const t = build();
     const res = await t.service.record(principal, 'key', 'acc-1', sent({ note: 'Term 1' }));
-    expect(t.order).toEqual(['account-locked', 'number-taken', 'receipt-inserted', 'paid-set']);
+    expect(t.order).toEqual([
+      'account-locked',
+      'number-taken',
+      'receipt-inserted',
+      'paid-set',
+      'job-queued',
+    ]);
     expect(res.options).toMatchObject({ status: 201, code: 'PAYMENT_RECORDED' });
     expect(t.run.mock.calls[0]![0]).toMatchObject({
       operation: 'fees.record_payment',
@@ -206,6 +219,18 @@ describe('FeePaymentService.record', () => {
         before: { paid_amount: '200.00' },
       }),
     );
+  });
+
+  it('queues the job that draws the PDF in the same transaction, for the receipt just made', async () => {
+    const t = build();
+    await t.service.record(principal, 'key', 'acc-1', sent());
+    expect(t.enqueue).toHaveBeenCalledWith(tx, {
+      kind: 'fees.render_receipt',
+      societyId: expect.any(String) as string,
+      institutionId: 'inst',
+      startedBy: 'admin-1',
+      payload: { receiptId: 'rec-1', cancelled: false },
+    });
   });
 
   it('freezes what the receipt shows, without the note', async () => {

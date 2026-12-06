@@ -92,6 +92,10 @@ export class LocalObjectStorage extends ObjectStorage {
     await rm(this.pathOf(key), { force: true });
   }
 
+  async store(key: string, bytes: Buffer, _contentType: string): Promise<void> {
+    await this.write(key, bytes);
+  }
+
   /**
    * Stores the bytes of an accepted upload, unless an object is already there: an address sends one object once,
    * so a file that was sent, and perhaps confirmed, is never replaced. False when it was already there.

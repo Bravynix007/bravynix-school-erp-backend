@@ -1,6 +1,7 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { ScopeService } from '../../platform/tenancy/index.js';
+import type { FeePeople } from './fee-people.js';
 import { FeeAccountAccess } from './fee-account-access.js';
 import type { FeeAccountRepository, FeeAccountRow } from './fee-account.repository.js';
 import type { FeeReceiptRepository, FeeReceiptRow } from './fee-receipt.repository.js';
@@ -30,13 +31,17 @@ function build(found?: { institution_id: string }) {
   const receipts = {
     find: vi.fn<FeeReceiptRepository['find']>().mockResolvedValue(found as FeeReceiptRow),
   };
+  const parentContextOfEnrolment = vi
+    .fn<FeePeople['parentContextOfEnrolment']>()
+    .mockResolvedValue({ tenant: { childIds: ['kid-1'] } } as never);
   const access = new FeeAccountAccess(
     database as unknown as DatabaseService,
     scope as unknown as ScopeService,
     accounts as unknown as FeeAccountRepository,
     receipts as unknown as FeeReceiptRepository,
+    { parentContextOfEnrolment } as unknown as FeePeople,
   );
-  return { access, scope, accounts, receipts, database };
+  return { access, scope, accounts, receipts, database, parentContextOfEnrolment };
 }
 
 describe('FeeAccountAccess', () => {
@@ -54,6 +59,31 @@ describe('FeeAccountAccess', () => {
     await t.access.ofReceipt(principal, 'rec-1');
     expect(t.receipts.find).toHaveBeenCalledWith(tx, 'rec-1');
     expect(t.scope.requireInstitution).toHaveBeenCalledWith(principal, 'inst-2');
+  });
+
+  it("opens a receipt for the parent of the student it was paid for, through the child's enrolment", async () => {
+    const t = build({ institution_id: 'inst-1' });
+    t.accounts.find.mockResolvedValue({ student_enrolment_id: 'enrol-1' } as FeeAccountRow);
+    t.receipts.find.mockResolvedValue({ fee_account_id: 'acc-1' } as FeeReceiptRow);
+    const parent = { personId: 'parent-1', roleCode: 5 } as Principal;
+    const context = await t.access.ofReceipt(parent, 'rec-1');
+    expect(context.tenant).toEqual({ childIds: ['kid-1'] });
+    const find = t.parentContextOfEnrolment.mock.calls[0]![1];
+    expect(await find(tx)).toBe('enrol-1');
+    expect(t.receipts.find).toHaveBeenCalledWith(tx, 'rec-1');
+    expect(t.accounts.find).toHaveBeenCalledWith(tx, 'acc-1');
+    expect(t.scope.forPrincipal).not.toHaveBeenCalled();
+  });
+
+  it('finds no enrolment for a parent when the receipt or its account cannot be seen', async () => {
+    const t = build();
+    const parent = { personId: 'parent-1', roleCode: 5 } as Principal;
+    await t.access.ofReceipt(parent, 'rec-1');
+    const find = t.parentContextOfEnrolment.mock.calls[0]![1];
+    expect(await find(tx)).toBeUndefined();
+    t.receipts.find.mockResolvedValue({ fee_account_id: 'acc-1' } as FeeReceiptRow);
+    t.accounts.find.mockResolvedValue(undefined);
+    expect(await find(tx)).toBeUndefined();
   });
 
   it('is 404 for an account or a receipt the caller cannot see, and asks the scope nothing', async () => {

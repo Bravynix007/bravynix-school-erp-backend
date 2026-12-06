@@ -47,6 +47,9 @@ export abstract class ObjectStorage {
   /** The whole object (at most 5 MB), or null when nothing was uploaded under `key`. */
   abstract read(key: string): Promise<Buffer | null>;
 
+  /** Stores bytes the server made itself (a receipt PDF) under `key`; one that is stored again under it is kept as it is. */
+  abstract store(key: string, bytes: Buffer, contentType: string): Promise<void>;
+
   /** A link that downloads the object as an attachment of a fixed type, so a browser never runs it. */
   abstract createDownload(input: {
     key: string;

@@ -1,7 +1,10 @@
 import type { FeeAccountResource } from './fee-read.resource.js';
 import type { FeeReceiptRow } from './fee-receipt.repository.js';
 
-/** A receipt as the admin sees it (API design 10.20, 10.21). The note and the reason are the admin's, never a parent's. */
+/**
+ * A receipt (API design 10.20, 10.21). The note, the cancel reason and the payment proof are the admin's: a parent's
+ * receipt leaves them out.
+ */
 export interface FeeReceiptResource {
   id: string;
   feeAccountId: string;
@@ -10,16 +13,16 @@ export interface FeeReceiptResource {
   paidDate: string;
   paymentMode: number;
   referenceNo: string | null;
-  note: string | null;
-  proofFileId: string | null;
+  note?: string | null;
+  proofFileId?: string | null;
   /** 1 Active, 0 Cancelled. */
   receiptStatus: number;
   cancelledAt: Date | null;
-  cancelReason: string | null;
+  cancelReason?: string | null;
   isPdfReady: boolean;
 }
 
-export function feeReceiptResource(row: FeeReceiptRow): FeeReceiptResource {
+export function feeReceiptResource(row: FeeReceiptRow, forParent = false): FeeReceiptResource {
   return {
     id: row.id,
     feeAccountId: row.fee_account_id,
@@ -28,11 +31,11 @@ export function feeReceiptResource(row: FeeReceiptRow): FeeReceiptResource {
     paidDate: row.paid_date,
     paymentMode: row.payment_mode,
     referenceNo: row.reference_no,
-    note: row.note,
-    proofFileId: row.proof_file_id,
+    ...(forParent
+      ? {}
+      : { note: row.note, proofFileId: row.proof_file_id, cancelReason: row.cancel_reason }),
     receiptStatus: row.receipt_status,
     cancelledAt: row.cancelled_at,
-    cancelReason: row.cancel_reason,
     isPdfReady: row.receipt_pdf_file_id !== null,
   };
 }

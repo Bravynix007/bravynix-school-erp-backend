@@ -1,12 +1,15 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { IsIn, IsInt, IsString, IsUUID, Length, Max, Min } from 'class-validator';
-import { PURPOSE_CODES } from './file-purposes.js';
+import { UPLOAD_PURPOSE_CODES } from './file-purposes.js';
 
 /** FIL-01 body (API design 15.1). The size is checked against the 5 MB limit by the service, so it is a 413. */
 export class RequestUploadDto {
-  @ApiProperty({ enum: PURPOSE_CODES, description: 'DDD 16.2: 3 Student photo ... 12 Import CSV' })
+  @ApiProperty({
+    enum: UPLOAD_PURPOSE_CODES,
+    description: 'DDD 16.2: 3 Student photo ... 12 Import CSV',
+  })
   @IsInt()
-  @IsIn(PURPOSE_CODES)
+  @IsIn(UPLOAD_PURPOSE_CODES)
   purpose!: number;
 
   @ApiProperty({ format: 'uuid' })

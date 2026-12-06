@@ -63,6 +63,7 @@ import * as m0061 from './2026_11_29_0061_exams_result_publications.js';
 import * as m0062 from './2026_11_29_0062_exams_results_parent_read.js';
 import * as m0063 from './2026_12_01_0063_fees_structures_accounts.js';
 import * as m0064 from './2026_12_01_0064_fees_receipt_number_prefix.js';
+import * as m0065 from './2026_12_01_0065_fees_receipt_pdf_parent_read.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -137,6 +138,7 @@ const migrations: Record<string, Migration> = {
   '2026_11_29_0062_exams_results_parent_read': m0062,
   '2026_12_01_0063_fees_structures_accounts': m0063,
   '2026_12_01_0064_fees_receipt_number_prefix': m0064,
+  '2026_12_01_0065_fees_receipt_pdf_parent_read': m0065,
 };
 
 export const migrationProvider: MigrationProvider = {

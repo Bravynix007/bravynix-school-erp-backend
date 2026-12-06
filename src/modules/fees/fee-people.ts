@@ -73,6 +73,15 @@ export abstract class FeePeople {
    */
   abstract contextOf(principal: Principal, studentId: string): Promise<InstitutionContext>;
 
+  /**
+   * The context of a parent reading a record of their own child's account (404 for any other, 403 `CHILD_ACCESS_BLOCKED`
+   * for a blocked one). `findEnrolment` finds the enrolment the record belongs to, under the parent's own children only.
+   */
+  abstract parentContextOfEnrolment(
+    principal: Principal,
+    findEnrolment: (tx: Tx) => Promise<string | undefined>,
+  ): Promise<InstitutionContext>;
+
   /** Who an enrolment is, for a receipt to name: the student, the class of the enrolment and the section now. */
   abstract describe(tx: Tx, studentEnrolmentId: string): Promise<FeeStudentName | undefined>;
 

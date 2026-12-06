@@ -279,3 +279,109 @@ describe('FileDirectory.contentOf', () => {
     expect(await directory(undefined).contentOf(tx, 'file-1')).toBeNull();
   });
 });
+
+describe('FileDirectory.storeMade, discard and linkTo', () => {
+  const made = {
+    societyId: 'society-1',
+    institutionId: 'institution-1',
+    purpose: FilePurpose.FeeReceiptPdf,
+    token: 'job-1',
+    fileName: 'receipt.pdf',
+    bytes: Buffer.from('%PDF-1.3'),
+  };
+  const KEY = 'society-1/institution-1/8/job-1';
+
+  const world = (found?: FileRow) => {
+    const files = {
+      find: vi.fn<FilesRepository['find']>(() => Promise.resolve(found)),
+      findByKey: vi.fn<FilesRepository['findByKey']>(() => Promise.resolve(found)),
+      insert: vi.fn<FilesRepository['insert']>((_tx, values) =>
+        Promise.resolve({ ...values, id: values.id } as FileRow),
+      ),
+      update: vi.fn<FilesRepository['update']>(() => Promise.resolve({} as FileRow)),
+    };
+    const storage = {
+      store: vi.fn<ObjectStorage['store']>(() => Promise.resolve()),
+      createDownload: vi.fn<ObjectStorage['createDownload']>((input) =>
+        Promise.resolve({ url: `https://store.test/${input.key}`, expiresAt: input.expiresAt }),
+      ),
+    };
+    return {
+      files,
+      storage,
+      directory: new FileDirectory(
+        files as unknown as FilesRepository,
+        storage as unknown as ObjectStorage,
+        clock,
+      ),
+    };
+  };
+
+  it('stores the bytes under a key made from the token and records a Ready private file with a checksum', async () => {
+    const { files, storage, directory: made1 } = world();
+    const id = await made1.storeMade(tx, made);
+    expect(storage.store).toHaveBeenCalledWith(KEY, made.bytes, 'application/pdf');
+    const row = files.insert.mock.calls[0]![1];
+    expect(row).toMatchObject({
+      id,
+      society_id: 'society-1',
+      institution_id: 'institution-1',
+      created_by: null,
+      storage_bucket: 1,
+      object_key: KEY,
+      purpose: 8,
+      content_type: 'application/pdf',
+      size_bytes: 8,
+      original_filename: 'receipt.pdf',
+      file_status: 2,
+      confirmed_at: clock.now(),
+    });
+    expect(row.checksum_sha256?.length).toBe(32);
+  });
+
+  it('finds the file a job already made and makes no second one', async () => {
+    const { files, storage, directory: made2 } = world(ready({ id: 'file-9' }));
+    expect(await made2.storeMade(tx, made)).toBe('file-9');
+    expect(files.findByKey).toHaveBeenCalledWith(tx, KEY);
+    expect(storage.store).not.toHaveBeenCalled();
+    expect(files.insert).not.toHaveBeenCalled();
+  });
+
+  it('lets a file go by giving it a delete_after of now', async () => {
+    const { files, directory: made3 } = world();
+    await made3.discard(tx, 'file-1');
+    expect(files.update).toHaveBeenCalledWith(tx, 'file-1', { delete_after: clock.now() });
+  });
+
+  it('links a Ready file of the purpose for five minutes, under the name it keeps', async () => {
+    const { storage, directory: made4 } = world(
+      ready({
+        purpose: 8,
+        object_key: KEY,
+        content_type: 'application/pdf',
+        original_filename: 'r.pdf',
+      }),
+    );
+    const ticket = await made4.linkTo(tx, 'file-1', FilePurpose.FeeReceiptPdf);
+    expect(ticket).toEqual({
+      url: `https://store.test/${KEY}`,
+      expiresAt: new Date(clock.now().getTime() + 300_000),
+    });
+    expect(storage.createDownload).toHaveBeenCalledWith({
+      key: KEY,
+      contentType: 'application/pdf',
+      fileName: 'r.pdf',
+      expiresAt: new Date(clock.now().getTime() + 300_000),
+    });
+  });
+
+  it.each([
+    ['not there', undefined],
+    ['Pending', ready({ purpose: 8, file_status: 1 })],
+    ['another purpose', ready({ purpose: 3 })],
+    ['past its delete_after', ready({ purpose: 8, delete_after: clock.now() })],
+  ])('gives no link to a file that is %s', async (_name, found) => {
+    const { directory: made5 } = world(found);
+    expect(await made5.linkTo(tx, 'file-1', FilePurpose.FeeReceiptPdf)).toBeNull();
+  });
+});

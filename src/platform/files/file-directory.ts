@@ -1,12 +1,20 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
+import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import type { Tx } from '../database/index.js';
-import { PUBLIC_BUCKET, type FilePurpose } from './file-purposes.js';
+import {
+  PRIVATE_BUCKET,
+  PUBLIC_BUCKET,
+  PURPOSES,
+  TICKET_SECONDS,
+  type FilePurpose,
+} from './file-purposes.js';
 import { FilesRepository, isDue } from './files.repository.js';
-import { ObjectStorage } from './object-storage.js';
+import { ObjectStorage, type DownloadTicket } from './object-storage.js';
 
 const READY = 2;
 
@@ -104,6 +112,74 @@ export class FileDirectory {
   async contentOf(tx: Tx, fileId: string): Promise<Buffer | null> {
     const file = await this.files.find(tx, fileId);
     return file?.file_status === READY ? this.storage.read(file.object_key) : null;
+  }
+
+  /**
+   * A file the server made itself (a receipt PDF), stored and recorded as Ready in one step, with no uploader. The
+   * object's key is made from `token` (the job that made it), so a job that is claimed again finds the file it made
+   * and makes no second one. The ID of the file.
+   */
+  async storeMade(
+    tx: Tx,
+    made: {
+      societyId: string;
+      institutionId: string;
+      purpose: FilePurpose;
+      token: string;
+      fileName: string;
+      bytes: Buffer;
+    },
+  ): Promise<string> {
+    const key = `${made.societyId}/${made.institutionId}/${made.purpose}/${made.token}`;
+    const found = await this.files.findByKey(tx, key);
+    if (found) return found.id;
+    const rule = PURPOSES[made.purpose];
+    const contentType = rule.contentTypes[0]!;
+    await this.storage.store(key, made.bytes, contentType);
+    const now = this.clock.now();
+    const row = await this.files.insert(tx, {
+      id: newId(),
+      society_id: made.societyId,
+      institution_id: made.institutionId,
+      created_by: null,
+      storage_bucket: rule.isPublic ? PUBLIC_BUCKET : PRIVATE_BUCKET,
+      object_key: key,
+      purpose: made.purpose,
+      content_type: contentType,
+      size_bytes: made.bytes.length,
+      original_filename: made.fileName,
+      checksum_sha256: createHash('sha256').update(made.bytes).digest(),
+      file_status: READY,
+      confirmed_at: now,
+    });
+    return row.id;
+  }
+
+  /** Lets go of a file nothing needs any more: the worker removes its object at its next sweep (DDD 16.4). */
+  async discard(tx: Tx, fileId: string): Promise<void> {
+    await this.files.update(tx, fileId, { delete_after: this.clock.now() });
+  }
+
+  /**
+   * A five-minute link to a Ready file of the purpose, for the module that owns the record that points at it: that
+   * module has already checked who may see the record. `null` when the file is gone, is not Ready or is another purpose.
+   */
+  async linkTo(tx: Tx, fileId: string, purpose: FilePurpose): Promise<DownloadTicket | null> {
+    const file = await this.files.find(tx, fileId);
+    if (
+      !file ||
+      file.file_status !== READY ||
+      file.purpose !== purpose ||
+      isDue(file, this.clock.now())
+    ) {
+      return null;
+    }
+    return this.storage.createDownload({
+      key: file.object_key,
+      contentType: file.content_type,
+      fileName: file.original_filename,
+      expiresAt: new Date(this.clock.now().getTime() + TICKET_SECONDS * 1000),
+    });
   }
 
   /** The files the caller can see among `ids`, by ID. */

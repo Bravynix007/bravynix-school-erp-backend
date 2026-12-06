@@ -453,7 +453,7 @@ describe('FilesService', () => {
 
     it('is 404 for a purpose nobody registered', async () => {
       expect(
-        await fail(build(file({ file_status: 2, purpose: 8 })).service.download(admin(), 'file-1')),
+        await fail(build(file({ file_status: 2, purpose: 9 })).service.download(admin(), 'file-1')),
       ).toMatchObject({ status: 404 });
     });
 
