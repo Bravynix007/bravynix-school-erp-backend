@@ -20,7 +20,7 @@ describe('FeeReceiptRepository', () => {
       /reverse\(split_part\(reverse\(receipt_no\), '\/', 2\)\)/,
     );
     expect(found.queries[0]!.sql).toMatch(
-      /where "academic_year_id" = \$1 order by "receipt_seq" limit \$2$/,
+      /where "institution_id" = \$1 and "academic_year_id" = \$2 order by "receipt_seq" limit \$3$/,
     );
     expect(await repository.labelOf(sqlRecorder().tx, 'inst-1', 'year-1')).toBeUndefined();
   });
