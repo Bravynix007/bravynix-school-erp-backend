@@ -129,4 +129,25 @@ describe('FeeAccountRepository', () => {
     expect(queries[0]!.sql).toContain('numeric(20,2)');
     expect(queries[0]!.sql).toContain('"account_status" = $2');
   });
+
+  it('reads one account, held for the change only when asked', async () => {
+    const read = sqlRecorder([[{ id: 'a1' }]]);
+    expect(await repository.find(read.tx, 'a1')).toEqual({ id: 'a1' });
+    expect(read.queries[0]!.sql).not.toContain('for update');
+    const held = sqlRecorder();
+    await repository.find(held.tx, 'a1', true);
+    expect(held.queries[0]!.sql).toMatch(/where "id" = \$1 for update$/);
+  });
+
+  it('sets the student’s own discount on one category of one account', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.setLineDiscount(tx, 'a1', 'c1', {
+      student_discount_amount: '500.00',
+      updated_by: 'p1',
+    });
+    expect(queries[0]!.sql).toContain(
+      'update "student_fee_account_lines" set "student_discount_amount" = $1',
+    );
+    expect(queries[0]!.sql).toContain('"fee_account_id" = $3 and "fee_structure_category_id" = $4');
+  });
 });

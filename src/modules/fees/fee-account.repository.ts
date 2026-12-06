@@ -68,6 +68,12 @@ export class FeeAccountRepository {
       .execute();
   }
 
+  /** One account, without a lock when `lock` is false (a read to find its structure), else held for the change. */
+  find(tx: Tx, id: string, lock = false): Promise<FeeAccountRow | undefined> {
+    const query = tx.selectFrom('student_fee_accounts').selectAll().where('id', '=', id);
+    return (lock ? query.forUpdate() : query).executeTakeFirst();
+  }
+
   /** The accounts that bill through a structure (the open ones only, when asked), locked in ID order. */
   ofStructure(tx: Tx, feeStructureId: string, openOnly = false): Promise<FeeAccountRow[]> {
     return tx
@@ -118,6 +124,24 @@ export class FeeAccountRepository {
       .where('fee_account_id', 'in', accountIds)
       .orderBy('fee_account_id')
       .orderBy('instalment_no')
+      .execute();
+  }
+
+  /** Sets what the student's own discount on one category of the account is. */
+  async setLineDiscount(
+    tx: Tx,
+    accountId: string,
+    categoryId: string,
+    changes: Pick<
+      Updateable<StudentFeeAccountLinesTable>,
+      'student_discount_amount' | 'updated_by'
+    >,
+  ): Promise<void> {
+    await tx
+      .updateTable('student_fee_account_lines')
+      .set(changes)
+      .where('fee_account_id', '=', accountId)
+      .where('fee_structure_category_id', '=', categoryId)
       .execute();
   }
 

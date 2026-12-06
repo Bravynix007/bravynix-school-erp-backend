@@ -371,20 +371,12 @@ export class FeeStructureService {
     return { id, status: 0 };
   }
 
-  /**
-   * The structure held for a change (DDD 13.1): the class, then the class structure when this is a section's, then the
-   * structure itself; 404 when it is gone or deactivated.
-   */
+  /** The structure held for a change (DDD 13.1, `FeeStructureRepository.hold`); 404 when it is gone or deactivated. */
   private async lockedActive(tx: Tx, id: string): Promise<FeeStructureRow> {
     const seen = await this.structures.find(tx, id);
     if (!seen || seen.status === 0) throw AppException.notFound();
-    await this.structures.lockClass(tx, seen.institution_id, seen.academic_year_id, seen.class_id);
-    // The class structure before the section's, the order `place` and FEE-02 take them in.
-    if (seen.section_id !== null) {
-      await this.structures.classStructure(tx, seen.academic_year_id, seen.class_id, true);
-    }
-    const row = await this.structures.find(tx, id, true);
-    if (!row || row.status === 0) throw AppException.notFound();
+    const row = await this.structures.hold(tx, seen);
+    if (!row) throw AppException.notFound();
     return row;
   }
 

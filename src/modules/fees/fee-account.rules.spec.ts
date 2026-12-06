@@ -1,7 +1,9 @@
 import {
+  discountRoom,
   figuresOf,
   instalmentStatus,
   linesFor,
+  planEdited,
   planInstalments,
   splitEqually,
 } from './fee-account.rules.js';
@@ -208,5 +210,69 @@ describe('instalmentStatus', () => {
     ['2026-06-15', 1000n, 0n, '2026-01-01', 'upcoming'],
   ] as const)('%s due %s paid %s on %s is %s', (dueDate, due, paid, today, status) => {
     expect(instalmentStatus(dueDate, due, paid, today)).toBe(status);
+  });
+});
+
+describe('planEdited', () => {
+  const dates = [
+    { instalmentNo: 1, dueDate: '2026-06-15' },
+    { instalmentNo: 2, dueDate: '2026-09-15' },
+    { instalmentNo: 3, dueDate: '2026-12-15' },
+  ];
+
+  it('takes the amounts given, marks only the ones that differ from the equal split as set, and adds up', () => {
+    const planned = planEdited(
+      9000n,
+      0n,
+      dates,
+      new Map([
+        [1, 3000n],
+        [2, 1000n],
+        [3, 5000n],
+      ]),
+    );
+    expect(planned.map((entry) => [entry.amountDue, entry.overridden])).toEqual([
+      [3000n, false],
+      [1000n, true],
+      [5000n, true],
+    ]);
+  });
+
+  it('fills what is paid into the oldest instalment first, by the amounts given', () => {
+    const planned = planEdited(
+      9000n,
+      4000n,
+      dates,
+      new Map([
+        [1, 1000n],
+        [2, 1000n],
+        [3, 7000n],
+      ]),
+    );
+    expect(planned.map((entry) => entry.amountPaid)).toEqual([1000n, 1000n, 2000n]);
+  });
+});
+
+describe('discountRoom', () => {
+  const lines = linesFor(categories, new Map([['transport', 100_000n]]));
+
+  it('is what the category still costs after its own discount, when the account has more than that left', () => {
+    // Tuition costs 28,000.00 after its own 2,000.00 off; nothing else takes it down.
+    expect(discountRoom(lines, 'tuition', 0n)).toBe(2_800_000n);
+  });
+
+  it('is what the account has left to pay when that is less, after the other discounts and the concession', () => {
+    // 42,000.00 less 2,000.00 and the student's 1,000.00 on Transport leaves 39,000.00; a 38,000.00 concession
+    // leaves 1,000.00 for any further discount.
+    expect(discountRoom(lines, 'tuition', 3_800_000n)).toBe(100_000n);
+  });
+
+  it('does not count the discount being replaced', () => {
+    expect(discountRoom(lines, 'transport', 0n)).toBe(1_200_000n);
+  });
+
+  it('is nothing for an account with nothing left, and undefined for a category it has no line for', () => {
+    expect(discountRoom(lines, 'tuition', 3_900_000n)).toBe(0n);
+    expect(discountRoom(lines, 'books', 0n)).toBeUndefined();
   });
 });

@@ -126,6 +126,35 @@ export function planInstalments(
       amounts.set(plan[index]!.instalmentNo, { amount, overridden: false });
     });
   }
+  return fillOldestFirst(plan, amounts, paid);
+}
+
+/**
+ * The instalments of an account as an admin set them (PRD 8.4): `amounts` by instalment number, one for each of the
+ * plan, adding up to `total`. An instalment is marked as set by the admin only when it is not what the equal split
+ * would give, so the ones left alone go on following the total. What was paid fills the oldest first.
+ */
+export function planEdited(
+  total: bigint,
+  paid: bigint,
+  plan: readonly { instalmentNo: number; dueDate: string }[],
+  amounts: ReadonlyMap<number, bigint>,
+): PlannedInstalment[] {
+  const equal = splitEqually(total, plan.length);
+  const given = new Map(
+    plan.map(({ instalmentNo }, index) => {
+      const amount = amounts.get(instalmentNo)!;
+      return [instalmentNo, { amount, overridden: amount !== equal[index] }];
+    }),
+  );
+  return fillOldestFirst(plan, given, paid);
+}
+
+function fillOldestFirst(
+  plan: readonly { instalmentNo: number; dueDate: string }[],
+  amounts: ReadonlyMap<number, { amount: bigint; overridden: boolean }>,
+  paid: bigint,
+): PlannedInstalment[] {
   let remaining = paid;
   return plan.map(({ instalmentNo, dueDate }) => {
     const { amount, overridden } = amounts.get(instalmentNo)!;
@@ -133,6 +162,27 @@ export function planInstalments(
     remaining -= amountPaid;
     return { instalmentNo, dueDate, amountDue: amount, amountPaid, overridden };
   });
+}
+
+/**
+ * The most a student's own discount on one category can be: what the category costs after its own discount, and what
+ * the account has left to pay after the other discounts and the extra concession (so the total never goes below 0).
+ * `undefined` when the account has no such category.
+ */
+export function discountRoom(
+  lines: readonly LineFigures[],
+  categoryId: string,
+  concession: bigint,
+): bigint | undefined {
+  const line = lines.find((entry) => entry.categoryId === categoryId);
+  if (!line) return undefined;
+  const without = lines.map((entry) =>
+    entry === line ? { ...entry, studentDiscount: 0n } : entry,
+  );
+  const left = figuresOf(without, 0n).total - concession;
+  const own = line.base - line.structureDiscount;
+  const room = left < own ? left : own;
+  return room > 0n ? room : 0n;
 }
 
 /** How many days before its due date an instalment reads as due (the reminder window of PRD 8.6). */
