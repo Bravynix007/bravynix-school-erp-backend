@@ -10,6 +10,7 @@ import { AuditService } from '../../platform/audit/index.js';
 import { insertStamp, type Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
 import { IdempotencyService } from '../../platform/idempotency/index.js';
+import { JobQueue } from '../../platform/jobs/index.js';
 import { NumberSequenceService, academicYearLabel } from '../../platform/numbering/index.js';
 import { InstitutionDirectory } from '../../platform/tenancy/index.js';
 import {
@@ -27,6 +28,7 @@ import { feeAccountResource } from './fee-read.resource.js';
 import { FeeReceiptRepository } from './fee-receipt.repository.js';
 import { paymentOutcome, type PaymentOutcome } from './fee-receipt.resource.js';
 import { fullName, type ReceiptSnapshot } from './fee-receipt.snapshot.js';
+import { RENDER_RECEIPT_JOB, type RenderReceiptPayload } from './receipt-pdf.processor.js';
 
 /** The name the idempotency store keeps with a payment (API design 14.5). */
 const RECORD_OPERATION = 'fees.record_payment';
@@ -54,6 +56,7 @@ export class FeePaymentService {
     private readonly numbers: NumberSequenceService,
     private readonly idempotency: IdempotencyService,
     private readonly audit: AuditService,
+    private readonly jobs: JobQueue,
     private readonly clock: Clock,
   ) {}
 
@@ -182,6 +185,14 @@ export class FeePaymentService {
         reference_no: receipt.reference_no,
         paid_amount: updated.paid_amount,
       },
+    });
+    // The worker draws the PDF; the receipt reads "preparing" until it has (DDD 13.5).
+    await this.jobs.enqueue(tx, {
+      kind: RENDER_RECEIPT_JOB,
+      societyId: receipt.society_id,
+      institutionId: receipt.institution_id,
+      startedBy: principal.personId,
+      payload: { receiptId: receipt.id, cancelled: false } satisfies RenderReceiptPayload,
     });
     return {
       receiptId: receipt.id,

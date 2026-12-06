@@ -350,6 +350,14 @@ describe('StudentRepository.enrolmentIn', () => {
     expect(withLeft.queries[0]!.sql).not.toContain('"s"."status"');
   });
 
+  it('reads the student of an enrolment, and nothing for one that cannot be seen', async () => {
+    const found = recorder([[{ student_id: 'student-1' }]]);
+    expect(await repository.studentOfEnrolment(found.tx, 'enrolment-1')).toBe('student-1');
+    expect(found.queries[0]!.sql).toContain('"id" = $1');
+    expect(found.queries[0]!.parameters).toEqual(['enrolment-1']);
+    expect(await repository.studentOfEnrolment(recorder().tx, 'enrolment-1')).toBeUndefined();
+  });
+
   it('reads who an enrolment is: the student, the class of the enrolment and the section of the latest placement', async () => {
     const found = recorder([
       [

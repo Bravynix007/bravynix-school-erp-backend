@@ -19,6 +19,14 @@ export class FilesRepository {
     return tx.selectFrom('files').selectAll().where('id', '=', id).executeTakeFirst();
   }
 
+  findByKey(tx: Tx, objectKey: string): Promise<FileRow | undefined> {
+    return tx
+      .selectFrom('files')
+      .selectAll()
+      .where('object_key', '=', objectKey)
+      .executeTakeFirst();
+  }
+
   findMany(tx: Tx, ids: readonly string[]): Promise<FileRow[]> {
     if (ids.length === 0) return Promise.resolve([]);
     return tx.selectFrom('files').selectAll().where('id', 'in', ids).execute();
@@ -37,5 +45,15 @@ export class FilesRepository {
       .where('file_status', '=', 1)
       .returningAll()
       .executeTakeFirst();
+  }
+
+  /** Changes a file whatever its status; the file must exist. */
+  update(tx: Tx, id: string, changes: FileChanges): Promise<FileRow> {
+    return tx
+      .updateTable('files')
+      .set(changes)
+      .where('id', '=', id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
   }
 }

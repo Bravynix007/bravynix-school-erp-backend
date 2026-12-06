@@ -2,6 +2,8 @@ import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
 import type { Clock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
+import type { FileDirectory } from '../../platform/files/index.js';
+import type { JobQueue } from '../../platform/jobs/index.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { FeeAccountAccess } from './fee-account-access.js';
 import type { FeeAccountPaid } from './fee-account-paid.js';
@@ -67,6 +69,11 @@ function build(
     return Promise.resolve({ ...held, paid_amount: `${paid / 100n}.00` } as FeeAccountRow);
   });
   const audit = { record: vi.fn<AuditService['record']>().mockResolvedValue('audit-1') };
+  const enqueue = vi.fn<JobQueue['enqueue']>().mockResolvedValue('job-1');
+  const linkTo = vi.fn<FileDirectory['linkTo']>().mockResolvedValue({
+    url: 'https://store.test/pdf',
+    expiresAt: new Date('2026-06-01T05:35:00Z'),
+  });
   const database = {
     transaction: vi.fn<(tenant: unknown, work: (tx: Tx) => unknown) => unknown>((_t, work) =>
       work(tx),
@@ -81,9 +88,11 @@ function build(
     { find, update } as unknown as FeeReceiptRepository,
     { set } as unknown as FeeAccountPaid,
     audit as unknown as AuditService,
+    { enqueue } as unknown as JobQueue,
+    { linkTo } as unknown as FileDirectory,
     { todayIst: () => '2026-06-01', now: () => now } as unknown as Clock,
   );
-  return { service, order, update, set, audit };
+  return { service, order, update, set, audit, enqueue, linkTo };
 }
 
 const refusal = async (work: Promise<unknown>) => {
@@ -102,6 +111,63 @@ describe('FeeReceiptService.one', () => {
     expect(
       (await refusal(build({ receipt: undefined }).service.one(principal, 'rec-1'))).status,
     ).toBe(404);
+  });
+});
+
+describe('FeeReceiptService.one for a parent', () => {
+  const parent = { personId: 'parent-1', roleCode: 5 } as Principal;
+
+  it('leaves out the note, the proof and the cancel reason', async () => {
+    const t = build({
+      receipt: receipt({
+        note: 'Paid by uncle',
+        proof_file_id: 'proof-1',
+        receipt_status: 0,
+        cancel_reason: 'Cheque bounced',
+      }),
+    });
+    const res = await t.service.one(parent, 'rec-1');
+    expect(res).toMatchObject({ id: 'rec-1', receiptStatus: 0 });
+    expect(res).not.toHaveProperty('note');
+    expect(res).not.toHaveProperty('proofFileId');
+    expect(res).not.toHaveProperty('cancelReason');
+    const admin = await t.service.one(principal, 'rec-1');
+    expect(admin).toMatchObject({
+      note: 'Paid by uncle',
+      proofFileId: 'proof-1',
+      cancelReason: 'Cheque bounced',
+    });
+  });
+});
+
+describe('FeeReceiptService.download (FEE-15)', () => {
+  it('gives the link of the PDF the worker drew, from the files of its own purpose', async () => {
+    const t = build({ receipt: receipt({ receipt_pdf_file_id: 'pdf-1' }) });
+    const ticket = await t.service.download(principal, 'rec-1');
+    expect(ticket.url).toBe('https://store.test/pdf');
+    expect(t.linkTo).toHaveBeenCalledWith(tx, 'pdf-1', 8);
+  });
+
+  it('is 409 FILE_NOT_READY with Retry-After 5 while there is no PDF yet', async () => {
+    const t = build();
+    const error = await refusal(t.service.download(principal, 'rec-1'));
+    expect([error.status, error.code, error.options.retryAfterSeconds]).toEqual([
+      409,
+      'FILE_NOT_READY',
+      5,
+    ]);
+    expect(t.linkTo).not.toHaveBeenCalled();
+  });
+
+  it('is 409 as well when the file is gone or not Ready', async () => {
+    const t = build({ receipt: receipt({ receipt_pdf_file_id: 'pdf-1' }) });
+    t.linkTo.mockResolvedValue(null);
+    expect((await refusal(t.service.download(principal, 'rec-1'))).code).toBe('FILE_NOT_READY');
+  });
+
+  it('is 404 for a receipt that cannot be seen', async () => {
+    const t = build({ receipt: undefined });
+    expect((await refusal(t.service.download(principal, 'rec-1'))).status).toBe(404);
   });
 });
 
@@ -142,6 +208,18 @@ describe('FeeReceiptService.cancel', () => {
     );
   });
 
+  it('queues the job that draws the PDF again with the cancelled stamp', async () => {
+    const t = build();
+    await t.service.cancel(principal, 'rec-1', { reason: 'Cheque bounced' });
+    expect(t.enqueue).toHaveBeenCalledWith(tx, {
+      kind: 'fees.render_receipt',
+      societyId: expect.any(String) as string,
+      institutionId: expect.any(String) as string,
+      startedBy: 'admin-1',
+      payload: { receiptId: 'rec-1', cancelled: true },
+    });
+  });
+
   it('is 409 ALREADY_CANCELLED for a receipt that was cancelled, and changes nothing', async () => {
     const t = build({ receipt: receipt({ receipt_status: 0 }) });
     const error = await refusal(t.service.cancel(principal, 'rec-1', { reason: 'Again please' }));
@@ -149,6 +227,7 @@ describe('FeeReceiptService.cancel', () => {
     expect(t.set).not.toHaveBeenCalled();
     expect(t.update).not.toHaveBeenCalled();
     expect(t.audit.record).not.toHaveBeenCalled();
+    expect(t.enqueue).not.toHaveBeenCalled();
   });
 
   it.each([

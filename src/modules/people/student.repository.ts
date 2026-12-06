@@ -420,6 +420,16 @@ export class StudentRepository {
     return row?.id;
   }
 
+  /** The student of an enrolment. */
+  async studentOfEnrolment(tx: Tx, enrolmentId: string): Promise<string | undefined> {
+    const row = await tx
+      .selectFrom('student_enrolments')
+      .select('student_id')
+      .where('id', '=', enrolmentId)
+      .executeTakeFirst();
+    return row?.student_id;
+  }
+
   /** Who an enrolment is, for a receipt to name: the student, the class of the enrolment and the section now. */
   async describeEnrolment(
     tx: Tx,

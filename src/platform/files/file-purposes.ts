@@ -13,6 +13,7 @@ export const FilePurpose = {
   StudentDocument: 5,
   StaffDocument: 6,
   PaymentProof: 7,
+  FeeReceiptPdf: 8,
   EventImage: 10,
   ImportCsv: 12,
 } as const;
@@ -78,6 +79,15 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     isPublic: false,
     keepDays: null,
   },
+  // Made by the worker from a frozen receipt (DDD 16.2): nobody uploads it, and it is read through FEE-15.
+  [FilePurpose.FeeReceiptPdf]: {
+    contentTypes: ['application/pdf'],
+    uploadRoles: [],
+    auditedDownload: false,
+    keepsName: true,
+    isPublic: false,
+    keepDays: null,
+  },
   [FilePurpose.EventImage]: {
     contentTypes: IMAGE_TYPES,
     uploadRoles: ADMINS,
@@ -97,6 +107,14 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
 };
 
 export const PURPOSE_CODES = Object.keys(PURPOSES).map(Number) as FilePurpose[];
+
+/** The purposes a person may ask to upload for; the rest are made by the system. */
+export const UPLOAD_PURPOSE_CODES = PURPOSE_CODES.filter(
+  (code) => PURPOSES[code].uploadRoles.length > 0,
+);
+
+/** How long a download link and an upload ticket last (API design 15.1, 15.3). */
+export const TICKET_SECONDS = 300;
 
 /** Where a file lives (DDD 16.1): documents and photos of people are private; logos, event images and banners are public. */
 export const PRIVATE_BUCKET = 1;

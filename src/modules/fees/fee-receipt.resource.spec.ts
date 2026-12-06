@@ -40,6 +40,25 @@ describe('feeReceiptResource', () => {
     expect(feeReceiptResource(row({ receipt_pdf_file_id: 'f1' })).isPdfReady).toBe(true);
   });
 
+  it('leaves the note, the proof and the cancel reason out of a parent’s receipt', () => {
+    const parent = feeReceiptResource(
+      row({ proof_file_id: 'p1', receipt_status: 0, cancel_reason: 'Bounced' }),
+      true,
+    );
+    expect(parent).toEqual({
+      id: 'r1',
+      feeAccountId: 'a1',
+      receiptNo: 'GVS/2026-27/000001',
+      amount: '1000.00',
+      paidDate: '2026-05-20',
+      paymentMode: 3,
+      referenceNo: 'UPI-1',
+      receiptStatus: 0,
+      cancelledAt: null,
+      isPdfReady: false,
+    });
+  });
+
   it('shows who cancelled it, when and why', () => {
     const at = new Date('2026-06-01T05:00:00Z');
     expect(

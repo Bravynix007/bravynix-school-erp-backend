@@ -16,6 +16,12 @@ import {
   type UploadTicket,
 } from './object-storage.js';
 
+/**
+ * The longest a server-made object may take to be put. The receipt job holds the receipt row while it stores the PDF, and
+ * a lock wait is refused after 5 seconds (`LOCK_TIMEOUT`), so a put that hangs must end before a cancel gives up waiting.
+ */
+export const STORE_TIMEOUT_MS = 3000;
+
 /** The two buckets and the address the public one is read at (DDD 16.1). */
 export interface R2Buckets {
   privateBucket: string;
@@ -124,6 +130,19 @@ export class R2ObjectStorage extends ObjectStorage {
       if (error instanceof NoSuchKey) return null;
       throw error;
     }
+  }
+
+  async store(key: string, bytes: Buffer, contentType: string): Promise<void> {
+    await this.client.send(
+      new PutObjectCommand({
+        Bucket: this.bucketOf(key),
+        Key: key,
+        Body: bytes,
+        ContentType: contentType,
+        ContentLength: bytes.length,
+      }),
+      { abortSignal: AbortSignal.timeout(STORE_TIMEOUT_MS) },
+    );
   }
 
   async remove(key: string): Promise<void> {

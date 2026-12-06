@@ -1,11 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { toCents } from '../../common/money/money.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditService } from '../../platform/audit/index.js';
 import { DatabaseService, updateStamp } from '../../platform/database/index.js';
+import { FileDirectory, FilePurpose, type DownloadTicket } from '../../platform/files/index.js';
+import { JobQueue } from '../../platform/jobs/index.js';
 import { FeeAccountAccess } from './fee-account-access.js';
 import { FeeAccountPaid } from './fee-account-paid.js';
 import { FeeAccountRepository } from './fee-account.repository.js';
@@ -18,11 +21,12 @@ import {
   type FeeReceiptResource,
   type PaymentOutcome,
 } from './fee-receipt.resource.js';
+import { RENDER_RECEIPT_JOB, type RenderReceiptPayload } from './receipt-pdf.processor.js';
 
 /**
- * FEE-13 and FEE-14 (API design 10.21, PRD 8.4): one receipt, and cancelling it. A cancelled receipt stays, with who
- * cancelled it and why, and its number is never given again; the amount comes off what the student has paid, so the
- * balance goes back up and the instalments fill again, oldest first.
+ * FEE-13 to FEE-15 (API design 10.21, PRD 8.4): one receipt, cancelling it and downloading its PDF. A cancelled
+ * receipt stays, with who cancelled it and why, and its number is never given again; the amount comes off what the
+ * student has paid, so the balance goes back up and the instalments fill again, oldest first.
  */
 @Injectable()
 export class FeeReceiptService {
@@ -33,17 +37,45 @@ export class FeeReceiptService {
     private readonly receipts: FeeReceiptRepository,
     private readonly paid: FeeAccountPaid,
     private readonly audit: AuditService,
+    private readonly jobs: JobQueue,
+    private readonly files: FileDirectory,
     private readonly clock: Clock,
   ) {}
 
-  /** FEE-13: one receipt; 404 for one the caller does not reach. */
+  /**
+   * FEE-13: one receipt, without the note, the reason and the proof for a parent; 404 for one the caller does not
+   * reach.
+   */
   async one(principal: Principal, receiptId: string): Promise<FeeReceiptResource> {
     const context = await this.access.ofReceipt(principal, receiptId);
     return this.database.transaction(context.tenant, async (tx) => {
       const receipt = await this.receipts.find(tx, receiptId);
       if (!receipt) throw AppException.notFound();
-      return feeReceiptResource(receipt);
+      return feeReceiptResource(receipt, principal.roleCode === RoleCode.StudentParent);
     });
+  }
+
+  /**
+   * FEE-15: a five-minute link to the receipt's PDF, for an Owner or an Admin of the Institution and for the parent
+   * of the student. 409 `FILE_NOT_READY` with `Retry-After: 5` while the worker has not drawn it. A cancelled
+   * receipt's PDF still downloads, and carries the cancelled stamp once the worker has drawn it again.
+   */
+  async download(principal: Principal, receiptId: string): Promise<DownloadTicket> {
+    const context = await this.access.ofReceipt(principal, receiptId);
+    const ticket = await this.database.transaction(context.tenant, async (tx) => {
+      const receipt = await this.receipts.find(tx, receiptId);
+      if (!receipt) throw AppException.notFound();
+      return receipt.receipt_pdf_file_id === null
+        ? null
+        : this.files.linkTo(tx, receipt.receipt_pdf_file_id, FilePurpose.FeeReceiptPdf);
+    });
+    if (!ticket) {
+      throw new AppException(HttpStatus.CONFLICT, ErrorCode.FILE_NOT_READY, {
+        message: 'The receipt is being prepared; try again in a few seconds',
+        retryAfterSeconds: 5,
+      });
+    }
+    return ticket;
   }
 
   /**
@@ -89,6 +121,14 @@ export class FeeReceiptService {
           cancel_reason: cancelled.cancel_reason,
           paid_amount: updated.paid_amount,
         },
+      });
+      // The PDF is drawn again with the cancelled stamp; until then the old one still downloads.
+      await this.jobs.enqueue(tx, {
+        kind: RENDER_RECEIPT_JOB,
+        societyId: receipt.society_id,
+        institutionId: receipt.institution_id,
+        startedBy: principal.personId,
+        payload: { receiptId: receipt.id, cancelled: true } satisfies RenderReceiptPayload,
       });
       return paymentOutcome(
         cancelled,
