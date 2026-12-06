@@ -29,26 +29,31 @@ describe('PeopleFeePeople.describe', () => {
   });
 });
 
+function build(enrolment: string | undefined, student: string | undefined) {
+  const studentOfEnrolment = vi
+    .fn<StudentRepository['studentOfEnrolment']>()
+    .mockResolvedValue(student);
+  const ofFeesRecord = vi
+    .fn<ChildAccess['ofFeesRecord']>()
+    .mockImplementation(async (_principal, find) => {
+      expect(await find(tx)).toBe(student);
+      return { tenant: { childIds: [student] } } as never;
+    });
+  const people = new PeopleFeePeople(
+    { studentOfEnrolment } as unknown as StudentRepository,
+    {} as StudentReadAccess,
+    { ofFeesRecord } as unknown as ChildAccess,
+  );
+  return {
+    people,
+    studentOfEnrolment,
+    ofFeesRecord,
+    find: vi.fn<(tx: Tx) => Promise<string | undefined>>().mockResolvedValue(enrolment),
+  };
+}
+
 describe('PeopleFeePeople.parentContextOfEnrolment', () => {
   const principal = { personId: 'parent-1' } as Principal;
-
-  function build(enrolment: string | undefined, student: string | undefined) {
-    const studentOfEnrolment = vi
-      .fn<StudentRepository['studentOfEnrolment']>()
-      .mockResolvedValue(student);
-    const ofFeesRecord = vi
-      .fn<ChildAccess['ofFeesRecord']>()
-      .mockImplementation(async (_principal, find) => {
-        expect(await find(tx)).toBe(student);
-        return { tenant: { childIds: [student] } } as never;
-      });
-    const people = new PeopleFeePeople(
-      { studentOfEnrolment } as unknown as StudentRepository,
-      {} as StudentReadAccess,
-      { ofFeesRecord } as unknown as ChildAccess,
-    );
-    return { people, studentOfEnrolment, ofFeesRecord, find: vi.fn().mockResolvedValue(enrolment) };
-  }
 
   it('finds the child of the record through the enrolment it belongs to', async () => {
     const t = build('enrolment-1', 'student-1');
