@@ -28,5 +28,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+  // Production migrations only add (SDD 16.6).
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to drop the receipt PDF parent read in production');
+  }
   await sql`drop policy if exists files_select_receipt_child on files`.execute(db);
 }
