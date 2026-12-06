@@ -56,7 +56,7 @@ export function receiptLines(snapshot: ReceiptSnapshot): { label: string; value:
   return lines;
 }
 
-type Pdf = InstanceType<typeof PDFDocument>;
+export type Pdf = InstanceType<typeof PDFDocument>;
 
 /** The name of the font a run is set in, registering a Noto Sans with the document the first time it is used. */
 function fontNameOf(document: Pdf, registered: Set<string>, run: TextRun): string {
@@ -70,7 +70,7 @@ function fontNameOf(document: Pdf, registered: Set<string>, run: TextRun): strin
 }
 
 /** A run as it is set: its text, the registered font and the layout features switched off for it. */
-interface SetRun {
+export interface SetRun {
   text: string;
   font: string;
   /**
@@ -84,10 +84,16 @@ interface SetRun {
  * The runs of `text` as they will be set. A run whose font cannot lay it out (a fault in a font or in fontkit) is set as
  * question marks in Helvetica instead, so one name can never keep a receipt from being drawn.
  */
-function settle(document: Pdf, registered: Set<string>, text: string, size: number): SetRun[] {
+export function settle(
+  document: Pdf,
+  registered: Set<string>,
+  text: string,
+  size: number,
+  off: typeof FEATURES_OFF = FEATURES_OFF,
+): SetRun[] {
   return runsOf(text).map((run) => {
     const font = fontNameOf(document, registered, run);
-    const features = (run.font === BASE_FONT ? undefined : FEATURES_OFF[run.font]) as never;
+    const features = (run.font === BASE_FONT ? undefined : off[run.font]) as never;
     try {
       document.font(font).fontSize(size).widthOfString(run.text, { features });
       return { text: run.text, font, features };
@@ -104,11 +110,13 @@ function settle(document: Pdf, registered: Set<string>, text: string, size: numb
 /**
  * The receipt as a one-page PDF, written from what the receipt froze (DDD 9.9): the same figures and names whenever
  * it is made. A cancelled receipt is stamped with the day it was cancelled and keeps every figure it had. It holds no
- * note and no reason, because a parent can download it.
+ * note and no reason, because a parent can download it. `off` is the layout features switched off per font; a test
+ * passes `{}` to show a run that cannot be laid out is written as question marks and does not stop the receipt.
  */
 export function renderReceiptPdf(
   snapshot: ReceiptSnapshot,
   cancelledOn: string | null,
+  off: typeof FEATURES_OFF = FEATURES_OFF,
 ): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const document = new PDFDocument({
@@ -130,7 +138,7 @@ export function renderReceiptPdf(
       size: number,
       centred = false,
     ): void => {
-      const runs = settle(document, registered, text, size);
+      const runs = settle(document, registered, text, size, off);
       let left = x;
       if (centred) {
         const wide = runs.reduce(

@@ -1,4 +1,5 @@
-import { plain, receiptDate, receiptLines, renderReceiptPdf } from './fee-receipt.pdf.js';
+import PDFDocument from 'pdfkit';
+import { plain, receiptDate, receiptLines, renderReceiptPdf, settle } from './fee-receipt.pdf.js';
 import type { ReceiptSnapshot } from './fee-receipt.snapshot.js';
 
 const snapshot: ReceiptSnapshot = {
@@ -123,6 +124,33 @@ describe('the receipt PDF (DDD 9.9)', () => {
       );
       expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     }
+  });
+
+  it('sets a Gurmukhi and a Telugu name in their own fonts, with no question mark', () => {
+    const cases: [string, string][] = [
+      ['ਹਰਪ੍ਰੀਤ ਸਿੰਘ', 'noto-gurmukhi'],
+      ['శ్రీనివాస్ రెడ్డి', 'noto-telugu'],
+    ];
+    for (const [name, font] of cases) {
+      const set = settle(new PDFDocument(), new Set(), name, 11);
+      expect(set.map((run) => run.text).join('')).toBe(name);
+      expect(set.filter((run) => run.text.trim() !== '').map((run) => run.font)).toEqual(
+        name.split(' ').map(() => font),
+      );
+    }
+  });
+
+  it('writes a run its font cannot lay out as question marks in Helvetica, and still draws the receipt', async () => {
+    // With `abvm` left on, fontkit 2.0.4 throws on these two scripts; that is the fault the fallback is for.
+    const set = settle(new PDFDocument(), new Set(), 'ਹਰਪ੍ਰੀਤ', 11, {});
+    expect(set).toEqual([{ text: '?'.repeat(7), font: 'Helvetica-Bold', features: undefined }]);
+    const pdf = await renderReceiptPdf(
+      { ...snapshot, student: { ...snapshot.student, name: 'శ్రీనివాస్ Asha' } },
+      null,
+      {},
+    );
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.toString('latin1')).not.toMatch(/NotoSansTelugu/);
   });
 
   it('does not stop at a letter no font has, and wraps a long name inside the page', async () => {
