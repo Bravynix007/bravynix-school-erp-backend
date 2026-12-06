@@ -71,22 +71,22 @@ describe('PeopleFeePeople.parentContextOfEnrolment', () => {
   });
 });
 
-describe('PeopleFeePeople.contextOf', () => {
-  const read = (roleCode: number) => {
-    const contextOf = vi
-      .fn<StudentReadAccess['contextOf']>()
-      .mockResolvedValue({ tenant: { staff: true } } as never);
-    const ofFees = vi
-      .fn<ChildAccess['ofFees']>()
-      .mockResolvedValue({ tenant: { childIds: ['stu-1'] } } as never);
-    const people = new PeopleFeePeople(
-      {} as StudentRepository,
-      { contextOf } as unknown as StudentReadAccess,
-      { ofFees } as unknown as ChildAccess,
-    );
-    return { people, contextOf, ofFees, principal: { personId: 'p-1', roleCode } as Principal };
-  };
+const read = (roleCode: number) => {
+  const contextOf = vi
+    .fn<StudentReadAccess['contextOf']>()
+    .mockResolvedValue({ tenant: { staff: true } } as never);
+  const ofFees = vi
+    .fn<ChildAccess['ofFees']>()
+    .mockResolvedValue({ tenant: { childIds: ['stu-1'] } } as never);
+  const people = new PeopleFeePeople(
+    {} as StudentRepository,
+    { contextOf } as unknown as StudentReadAccess,
+    { ofFees } as unknown as ChildAccess,
+  );
+  return { people, contextOf, ofFees, principal: { personId: 'p-1', roleCode } as Principal };
+};
 
+describe('PeopleFeePeople.contextOf', () => {
   it('opens a parent’s read through the fees door of their children, which includes one who has left', async () => {
     const t = read(5);
     const context = await t.people.contextOf(t.principal, 'stu-1');

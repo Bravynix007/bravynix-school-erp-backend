@@ -42,6 +42,8 @@ const access = (children: GuardedChild[]) => {
   };
 };
 
+const left = () => access([child('stu-1'), child('stu-2', { feesOnly: true })]);
+
 describe('ChildAccess', () => {
   it('names the one child in the tenant, with no Institution, and the child’s own Institution and Society', async () => {
     const { access: childAccess } = access([child('stu-1'), child('stu-2')]);
@@ -140,8 +142,6 @@ describe('ChildAccess', () => {
   });
 
   describe('a child who has left and still owes fees', () => {
-    const left = () => access([child('stu-1'), child('stu-2', { feesOnly: true })]);
-
     it('is opened for the Fees tab, and for nothing else (404)', async () => {
       const { access: childAccess } = left();
       await expect(childAccess.ofFees(principal(), 'stu-2')).resolves.toMatchObject({
