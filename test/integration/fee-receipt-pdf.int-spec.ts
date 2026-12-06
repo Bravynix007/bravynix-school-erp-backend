@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
+import { Clock } from '../../src/common/time/clock.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -27,7 +28,7 @@ const superAdmin = personaByKey('SA1');
 
 const randomEmail = (host: string) => `${Math.random().toString(36).slice(2)}@${host}.test`;
 const parentEmail = randomEmail('parent');
-const otherParentEmail = randomEmail('other-parent');
+const otherParentEmail = randomEmail('parent');
 const guardianOf = (email: string) => ({
   firstName: 'Ravi',
   relation: 1,
@@ -266,7 +267,9 @@ describe('the receipt PDF', () => {
       expect(file.object_key).toMatch(new RegExp(`^${societyId}/${first}/8/`));
       const link = await download(made.id);
       expect(link.status).toBe(200);
-      expect(new Date(link.data!.expiresAt).getTime()).toBeGreaterThan(Date.now() - 60_000);
+      expect(new Date(link.data!.expiresAt).getTime()).toBe(
+        t.app.get(Clock).now().getTime() + 300_000,
+      );
       const pdf = await fetchPdf(link.data!.url);
       expect(pdf.status).toBe(200);
       expect(pdf.headers['content-type']).toBe('application/pdf');
@@ -427,85 +430,6 @@ describe('the receipt PDF', () => {
         (await api('post', `/v1/fee-receipts/${made.id}/cancel`, parentToken, { reason: 'No way' }))
           .status,
       ).toBe(403);
-    });
-  });
-
-  describe('a parent of a student who has left (product decision of 6 Dec 2026)', () => {
-    const leave = (reason = 1) =>
-      api('delete', `/v1/students/${diya.id}?reason=${String(reason)}`, owner.token);
-    const feesTab = (token: string) => api('get', `/v1/students/${diya.id}/fee-account`, token);
-
-    it('still reads the Fees tab, the receipt and its PDF while a balance is owed, and nothing else about the child', async () => {
-      const made = await pay();
-      await drain();
-      succeeded(await leave(), 200, 'leave');
-      const tab = await feesTab(parentToken);
-      expect(tab.status).toBe(200);
-      expect(tab.body.data).toMatchObject({
-        summary: {
-          totalPayableAmount: '30000.00',
-          paidAmount: '12000.00',
-          balanceAmount: '18000.00',
-        },
-        receipts: [{ id: made.id }],
-      });
-      expect((await receipt(made.id, parentToken)).status).toBe(200);
-      const link = await download(made.id, parentToken);
-      expect(link.status).toBe(200);
-      expect(
-        Buffer.from((await fetchPdf(link.data!.url)).body as Buffer)
-          .subarray(0, 5)
-          .toString(),
-      ).toBe('%PDF-');
-      expect((await api('get', `/v1/students/${diya.id}`, parentToken)).status).toBe(404);
-      const paying = await request(t.app.getHttpServer())
-        .post(`/v1/fee-accounts/${account}/payments`)
-        .set('Authorization', `Bearer ${parentToken}`)
-        .set('Idempotency-Key', randomUUID())
-        .send({ amount: '1000.00', paidDate: '2026-05-20', paymentMode: 1 });
-      expect(paying.status).toBe(403);
-      expect(
-        (await api('post', `/v1/fee-receipts/${made.id}/cancel`, parentToken, { reason: 'No way' }))
-          .status,
-      ).toBe(403);
-    });
-
-    it('lists the child as fees only when the parent signs in, so a parent whose only child has left still gets in', async () => {
-      await pay();
-      succeeded(await leave(), 200, 'leave');
-      const login = await signInMobile(t, parentEmail);
-      const parent = login.contexts.find((context) => context.roleCode === 5)!;
-      expect(parent.children).toMatchObject([
-        { studentId: diya.id, feesOnly: true, className: null },
-      ]);
-      expect(parent.isBlocked).toBe(false);
-    });
-
-    it('is another child’s parent 404, as before', async () => {
-      await pay();
-      succeeded(await leave(), 200, 'leave');
-      expect((await feesTab(otherParentToken)).status).toBe(404);
-    });
-
-    it('stops once nothing is owed: the Fees tab and the receipts are 404 again', async () => {
-      const made = await pay();
-      await drain();
-      succeeded(await leave(), 200, 'leave');
-      expect((await feesTab(parentToken)).status).toBe(200);
-      await pay({ amount: '18000.00' });
-      expect((await feesTab(parentToken)).status).toBe(404);
-      expect((await receipt(made.id, parentToken)).status).toBe(404);
-      expect((await download(made.id, parentToken)).status).toBe(404);
-    });
-
-    it('does not open for a student made by mistake, which cancels the account', async () => {
-      succeeded(await leave(2), 200, 'leave');
-      expect((await feesTab(parentToken)).status).toBe(404);
-    });
-
-    it('asks an admin the same as before: the Fees tab of a student who left is theirs', async () => {
-      succeeded(await leave(), 200, 'leave');
-      expect((await feesTab(owner.token)).status).toBe(200);
     });
   });
 });

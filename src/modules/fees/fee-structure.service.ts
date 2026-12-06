@@ -251,6 +251,9 @@ export class FeeStructureService {
           body.instalments !== undefined && planChanges(body.instalments, current.plan);
         if (!changesCategories && !changesPlan) return { ...current, affected: undefined };
 
+        // The accounts are held before the receipts are counted: a payment holds its account, so one that is in flight
+        // commits first and is counted, and one that comes later waits.
+        const open = await this.accounts.ofStructure(tx, id, true);
         const paid = await this.accounts.paidCount(tx, id);
         if (paid > 0 && body.confirmAffectsPaidAccounts !== true) {
           throw new AppException(409, ErrorCode.CONFIRMATION_REQUIRED, {
@@ -288,7 +291,6 @@ export class FeeStructureService {
           ...(changesPlan ? { instalment_count: body.instalments!.length } : {}),
           ...updateStamp(principal.personId),
         });
-        const open = await this.accounts.ofStructure(tx, id, true);
         const affected = await this.sync.bill(
           tx,
           { row: updated, categories, plan },
@@ -332,6 +334,9 @@ export class FeeStructureService {
         'academicYearId',
       );
       const current = await this.loaded(tx, row);
+      // The accounts are held before the receipts are counted, so a payment in flight is counted (a payment holds its
+      // account) and a later one waits for this to finish and finds the account closed.
+      const open = await this.accounts.ofStructure(tx, id, true);
       if ((await this.accounts.paidCount(tx, id)) > 0) {
         throw AppException.conflict(ErrorCode.FEE_STRUCTURE_IN_USE);
       }
@@ -343,7 +348,6 @@ export class FeeStructureService {
         status: 0,
         ...updateStamp(principal.personId),
       });
-      const open = await this.accounts.ofStructure(tx, id, true);
       let moved = 0;
       if (fallback) {
         moved = await this.sync.bill(

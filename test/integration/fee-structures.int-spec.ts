@@ -242,37 +242,68 @@ describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () =>
     });
   const accountOf = async (studentId: string) =>
     (await accounts()).find((account) => account.student_id === studentId);
-  /** Takes a payment of `amount` on the account, as the payment endpoint will (Phase 7 B5): a receipt and the total. */
+  /** Writes a payment as the payment endpoint does (Phase 7 B5): the account held, then a receipt and the total. */
+  const writePayment = async (
+    tx: Parameters<Parameters<DatabaseService['transaction']>[1]>[0],
+    accountId: string,
+    amount: string,
+    no: string,
+    seq: number,
+  ) => {
+    const account = await tx
+      .selectFrom('student_fee_accounts')
+      .select(['academic_year_id'])
+      .where('id', '=', accountId)
+      .forUpdate()
+      .executeTakeFirstOrThrow();
+    await tx
+      .insertInto('fee_receipts')
+      .values({
+        society_id: societyA,
+        institution_id: first,
+        academic_year_id: account.academic_year_id,
+        fee_account_id: accountId,
+        receipt_no: no,
+        receipt_seq: seq,
+        amount,
+        paid_date: '2026-06-10',
+        payment_mode: 1,
+        receipt_snapshot: JSON.stringify({}),
+        created_by: owner.person,
+        updated_by: owner.person,
+      })
+      .execute();
+    await tx
+      .updateTable('student_fee_accounts')
+      .set({ paid_amount: amount })
+      .where('id', '=', accountId)
+      .execute();
+  };
   const pay = (accountId: string, amount: string, no = 'T/2026-27/000001', seq = 1) =>
-    database.transaction(asOwner(), async (tx) => {
-      const account = await tx
-        .selectFrom('student_fee_accounts')
-        .select(['academic_year_id'])
-        .where('id', '=', accountId)
-        .executeTakeFirstOrThrow();
-      await tx
-        .insertInto('fee_receipts')
-        .values({
-          society_id: societyA,
-          institution_id: first,
-          academic_year_id: account.academic_year_id,
-          fee_account_id: accountId,
-          receipt_no: no,
-          receipt_seq: seq,
-          amount,
-          paid_date: '2026-06-10',
-          payment_mode: 1,
-          receipt_snapshot: JSON.stringify({}),
-          created_by: owner.person,
-          updated_by: owner.person,
-        })
-        .execute();
-      await tx
-        .updateTable('student_fee_accounts')
-        .set({ paid_amount: amount })
-        .where('id', '=', accountId)
-        .execute();
+    database.transaction(asOwner(), (tx) => writePayment(tx, accountId, amount, no, seq));
+  /**
+   * Holds a payment that has its receipt written and is not committed, sends `request`, waits until the request is
+   * waiting on a lock, then commits the payment. What the request answers is what it makes of a payment that landed
+   * while it ran.
+   */
+  const requestDuringPayment = async <Answer>(
+    accountId: string,
+    request: () => Promise<Answer>,
+  ): Promise<Answer> => {
+    let answer: Promise<Answer> | undefined;
+    await database.transaction(asOwner(), async (tx) => {
+      await writePayment(tx, accountId, '1000.00', 'T/2026-27/000001', 1);
+      answer = request();
+      for (let tries = 0; tries < 100; tries += 1) {
+        const { rows } = await sql<{ waiting: number }>`
+          select count(*)::int as waiting from pg_locks where not granted`.execute(ownerDb);
+        if (rows[0]!.waiting > 0) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
     });
+    if (!answer) throw new Error('the request was never sent');
+    return answer;
+  };
 
   beforeAll(async () => {
     await runMigrations(migrationUrl, 'latest');
@@ -1375,6 +1406,23 @@ describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () =>
       });
     });
 
+    it('asks for the confirmation of a payment that landed while the edit waited for the accounts', async () => {
+      const structure = await added(await add());
+      const account = (await accountOf(diya))!;
+      const res = await requestDuringPayment(account.id, () =>
+        edit(structure.id, {
+          version: 1,
+          categories: sentBack(structure, { Transport: { amount: '14000.00' } }),
+        }),
+      );
+      expect([res.status, res.body.code, res.body.data]).toEqual([
+        409,
+        'CONFIRMATION_REQUIRED',
+        { paidAccountCount: 1 },
+      ]);
+      expect((await stored(structure.id)).version).toBe(1);
+    });
+
     it('asks for a confirmation while students have paid (409 CONFIRMATION_REQUIRED), then recomputes with it', async () => {
       const structure = await added(await add());
       await pay((await accountOf(diya))!.id, '15000.00', 'T/2026-27/000001', 1);
@@ -1682,6 +1730,15 @@ describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () =>
           .execute();
       });
       expect((await remove(structure.id)).status).toBe(200);
+    });
+
+    it('counts the receipts after it holds the accounts, so a payment in flight keeps the structure (409 FEE_STRUCTURE_IN_USE)', async () => {
+      const structure = await added(await add());
+      const account = (await accountOf(diya))!;
+      const res = await requestDuringPayment(account.id, () => remove(structure.id));
+      expect([res.status, res.body.code]).toEqual([409, 'FEE_STRUCTURE_IN_USE']);
+      expect((await stored(structure.id)).status).toBe(1);
+      expect(await accountOf(diya)).toMatchObject({ account_status: 1, paid_amount: '1000.00' });
     });
 
     it('refuses a teacher and a parent (403), others (404), and an ID that is not there', async () => {

@@ -393,12 +393,111 @@ describe('fee payments and receipts', () => {
       expect(codeOf(over)).toEqual([422, 'AMOUNT_EXCEEDS_BALANCE']);
     });
 
-    it('keeps the prefix of the year as it was on its first receipt, and counts each Institution on its own', async () => {
+    it('keeps the prefix of the year as it was on its first receipt', async () => {
       const id = await accountId(diya);
       await pay(id, { amount: '1000.00' });
       await run(sql`update institutions set code = ${`${code}Z`} where id = ${first}`);
       const second = outcome(await pay(id, { amount: '1000.00' }));
       expect(second.receipt.receiptNo).toBe(`${code}/2026-27/000002`);
+    });
+
+    it('counts each Institution on its own: the second Institution’s first receipt is 000001', async () => {
+      const categoryId = (await kit.masters(admin, 'class-categories')).find(
+        (c) => c.code === 'HIGH_SCHOOL',
+      )!.id;
+      const classes = await kit.masters(admin, 'predefined-classes');
+      const sectionCodes = await kit.masters(admin, 'predefined-sections');
+      const other = await kit.institution(owner.token, categoryId);
+      const otherYear = await kit.year(owner.token, other, {
+        startDate: '2026-04-01',
+        endDate: '2027-03-31',
+      });
+      const otherClass = await kit.klass(
+        owner.token,
+        other,
+        classes.find((c) => c.code === 'C09')!.id,
+      );
+      const place = {
+        academicYearId: otherYear,
+        classId: otherClass,
+        sectionId: await kit.section(
+          owner.token,
+          otherClass,
+          sectionCodes.find((c) => c.code === 'A')!.id,
+        ),
+      };
+      const gita = await kit.student(owner.token, other, place, {
+        firstName: 'Gita',
+        enrolment: { ...place, rollNumber: '1' },
+      });
+      succeeded(
+        await api('post', '/v1/fee-structures', owner.token, {
+          institutionId: other,
+          academicYearId: otherYear,
+          classId: otherClass,
+          applyTo: 1,
+          categories: [{ categoryName: 'Tuition', amount: '5000.00', displayOrder: 0 }],
+          instalments: [{ instalmentNo: 1, dueDate: '2026-05-10' }],
+        }),
+        201,
+        'fee structure',
+      );
+      const otherAccount = (
+        await database.transaction(
+          { societyId, institutionIds: [other], roleCode: 2, personId: owner.person },
+          (tx) =>
+            sql<{ id: string }>`select a.id from student_fee_accounts a
+              join student_enrolments e on e.id = a.student_enrolment_id
+             where e.student_id = ${gita.id}`.execute(tx),
+        )
+      ).rows[0]!.id;
+      const otherCode = (
+        await run(sql<{ code: string }>`select code from institutions where id = ${other}`)
+      ).rows[0]!.code;
+      const id = await accountId(diya);
+      expect(outcome(await pay(id, { amount: '1000.00' })).receipt.receiptNo).toBe(
+        `${code}/2026-27/000001`,
+      );
+      expect(outcome(await pay(id, { amount: '1000.00' })).receipt.receiptNo).toBe(
+        `${code}/2026-27/000002`,
+      );
+      expect(outcome(await pay(otherAccount, { amount: '1000.00' })).receipt.receiptNo).toBe(
+        `${otherCode}/2026-27/000001`,
+      );
+    });
+
+    it('keeps numbering a year under the label of its first receipt when AY-03 changes the dates', async () => {
+      const id = await accountId(diya);
+      expect(outcome(await pay(id, { amount: '1000.00' })).receipt.receiptNo).toBe(
+        `${code}/2026-27/000001`,
+      );
+      // Ending the year in the same calendar year would give it the label `2026`, and a new counter that starts at 1.
+      const edited = await api('patch', `/v1/academic-years/${year}`, owner.token, {
+        version: 1,
+        endDate: '2026-12-31',
+      });
+      succeeded(edited, 200, 'academic year');
+      const next = await pay(id, { amount: '1000.00' });
+      expect(next.status).toBe(201);
+      expect(outcome(next).receipt.receiptNo).toBe(`${code}/2026-27/000002`);
+      expect(
+        (await receiptRows(id)).map((row) => row.receipt_snapshot.academicYear as string),
+      ).toEqual(['2026-27', '2026-27']);
+      expect(await sequences()).toMatchObject([{ period_key: '2026-27', next_value: 3 }]);
+    });
+
+    it('numbers a year that has no receipt yet from its current dates', async () => {
+      succeeded(
+        await api('patch', `/v1/academic-years/${year}`, owner.token, {
+          version: 1,
+          endDate: '2026-12-31',
+        }),
+        200,
+        'academic year',
+      );
+      expect(outcome(await pay(await accountId(diya))).receipt.receiptNo).toBe(
+        `${code}/2026/000001`,
+      );
     });
 
     it('gives a 50-character Institution code its whole number', async () => {
