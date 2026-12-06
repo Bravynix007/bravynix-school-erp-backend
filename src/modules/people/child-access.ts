@@ -16,7 +16,8 @@ import type { InstitutionContext } from '../../platform/tenancy/index.js';
  * is 403 `CHILD_ACCESS_BLOCKED` (DDD D-02), each on that child only: the siblings keep working.
  *
  * The result is the same shape as an Institution context, so the reads that serve both staff and parents run
- * unchanged. Its tenant names the one child (`childIds`) and no Institution, so only the policies written for a
+ * unchanged. A child who has left and still owes is listed for the Fees tab only (`ofFees`, `ofFeesRecord`); every other
+ * request about that child is 404. Its tenant names the one child (`childIds`) and no Institution, so only the policies written for a
  * parent's own child match.
  */
 @Injectable()
@@ -30,8 +31,26 @@ export class ChildAccess {
   ) {}
 
   async of(principal: Principal, studentId: string): Promise<InstitutionContext> {
+    return this.contextOf(principal, studentId, false);
+  }
+
+  /**
+   * As `of`, for the Fees tab and the receipts only: a child who has left and still owes fees is one the parent reads here
+   * (and nowhere else), read-only. It is the one door the other children's fees open through as well.
+   */
+  async ofFees(principal: Principal, studentId: string): Promise<InstitutionContext> {
+    return this.contextOf(principal, studentId, true);
+  }
+
+  private async contextOf(
+    principal: Principal,
+    studentId: string,
+    withLeft: boolean,
+  ): Promise<InstitutionContext> {
     if (principal.roleCode !== RoleCode.StudentParent) throw AppException.forbidden();
-    const child = (await this.guarded(principal)).find((found) => found.studentId === studentId);
+    const child = (await this.guarded(principal)).find(
+      (found) => found.studentId === studentId && (withLeft || !found.feesOnly),
+    );
     if (!child) throw AppException.notFound();
     if (child.studentsBlocked) throw AppException.sectionBlocked(BlockSection.Students);
     if (child.childBlocked) throw AppException.forbidden(ErrorCode.CHILD_ACCESS_BLOCKED);
@@ -55,14 +74,32 @@ export class ChildAccess {
     principal: Principal,
     find: (tx: Tx) => Promise<string | undefined>,
   ): Promise<InstitutionContext> {
+    return this.recordContext(principal, find, false);
+  }
+
+  /** As `ofRecord`, for a record of the fees: the children who have left and still owe are among those looked in. */
+  async ofFeesRecord(
+    principal: Principal,
+    find: (tx: Tx) => Promise<string | undefined>,
+  ): Promise<InstitutionContext> {
+    return this.recordContext(principal, find, true);
+  }
+
+  private async recordContext(
+    principal: Principal,
+    find: (tx: Tx) => Promise<string | undefined>,
+    withLeft: boolean,
+  ): Promise<InstitutionContext> {
     if (principal.roleCode !== RoleCode.StudentParent) throw AppException.forbidden();
-    const childIds = (await this.guarded(principal)).map((child) => child.studentId);
+    const childIds = (await this.guarded(principal))
+      .filter((child) => withLeft || !child.feesOnly)
+      .map((child) => child.studentId);
     const studentId = await this.database.transaction(
       { personId: principal.personId, roleCode: RoleCode.StudentParent, childIds },
       find,
     );
     if (!studentId) throw AppException.notFound();
-    return this.of(principal, studentId);
+    return this.contextOf(principal, studentId, withLeft);
   }
 
   private guarded(principal: Principal): Promise<readonly GuardedChild[]> {

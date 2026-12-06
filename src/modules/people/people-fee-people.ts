@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { RoleCode } from '../../common/auth/roles.js';
 import type { SortKey } from '../../common/pagination/pagination.js';
 import type { Tx } from '../../platform/database/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
@@ -76,15 +77,18 @@ export class PeopleFeePeople extends FeePeople {
     };
   }
 
+  /** A parent also reads the fees of a child who has left and still owes (product decision of 6 Dec 2026). */
   contextOf(principal: Principal, studentId: string): Promise<InstitutionContext> {
-    return this.access.contextOf(principal, studentId);
+    return principal.roleCode === RoleCode.StudentParent
+      ? this.children.ofFees(principal, studentId)
+      : this.access.contextOf(principal, studentId);
   }
 
   parentContextOfEnrolment(
     principal: Principal,
     findEnrolment: (tx: Tx) => Promise<string | undefined>,
   ): Promise<InstitutionContext> {
-    return this.children.ofRecord(principal, async (tx) => {
+    return this.children.ofFeesRecord(principal, async (tx) => {
       const enrolmentId = await findEnrolment(tx);
       return enrolmentId === undefined
         ? undefined
