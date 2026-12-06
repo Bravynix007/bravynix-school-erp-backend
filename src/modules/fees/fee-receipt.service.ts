@@ -24,9 +24,9 @@ import {
 import { RENDER_RECEIPT_JOB, type RenderReceiptPayload } from './receipt-pdf.processor.js';
 
 /**
- * FEE-13 to FEE-15 (API design 10.21, PRD 8.4): one receipt, cancelling it and downloading its PDF. A cancelled receipt stays, with who
- * cancelled it and why, and its number is never given again; the amount comes off what the student has paid, so the
- * balance goes back up and the instalments fill again, oldest first.
+ * FEE-13 to FEE-15 (API design 10.21, PRD 8.4): one receipt, cancelling it and downloading its PDF. A cancelled
+ * receipt stays, with who cancelled it and why, and its number is never given again; the amount comes off what the
+ * student has paid, so the balance goes back up and the instalments fill again, oldest first.
  */
 @Injectable()
 export class FeeReceiptService {
@@ -42,7 +42,10 @@ export class FeeReceiptService {
     private readonly clock: Clock,
   ) {}
 
-  /** FEE-13: one receipt, without the note, the reason and the proof for a parent; 404 for one the caller does not reach. */
+  /**
+   * FEE-13: one receipt, without the note, the reason and the proof for a parent; 404 for one the caller does not
+   * reach.
+   */
   async one(principal: Principal, receiptId: string): Promise<FeeReceiptResource> {
     const context = await this.access.ofReceipt(principal, receiptId);
     return this.database.transaction(context.tenant, async (tx) => {
@@ -53,9 +56,9 @@ export class FeeReceiptService {
   }
 
   /**
-   * FEE-15: a five-minute link to the receipt's PDF, for an Owner or an Admin of the Institution and for the parent of
-   * the student. 409 `FILE_NOT_READY` with `Retry-After: 5` while the worker has not drawn it. A cancelled receipt's PDF
-   * still downloads, and carries the cancelled stamp once the worker has drawn it again.
+   * FEE-15: a five-minute link to the receipt's PDF, for an Owner or an Admin of the Institution and for the parent
+   * of the student. 409 `FILE_NOT_READY` with `Retry-After: 5` while the worker has not drawn it. A cancelled
+   * receipt's PDF still downloads, and carries the cancelled stamp once the worker has drawn it again.
    */
   async download(principal: Principal, receiptId: string): Promise<DownloadTicket> {
     const context = await this.access.ofReceipt(principal, receiptId);

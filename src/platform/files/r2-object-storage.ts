@@ -17,6 +17,12 @@ import {
 } from './object-storage.js';
 
 /** The two buckets and the address the public one is read at (DDD 16.1). */
+/**
+ * The longest a server-made object may take to be put. The receipt job holds the receipt row while it stores the PDF, and
+ * a lock wait is refused after 5 seconds (`LOCK_TIMEOUT`), so a put that hangs must end before a cancel gives up waiting.
+ */
+export const STORE_TIMEOUT_MS = 3000;
+
 export interface R2Buckets {
   privateBucket: string;
   publicBucket: string;
@@ -135,6 +141,7 @@ export class R2ObjectStorage extends ObjectStorage {
         ContentType: contentType,
         ContentLength: bytes.length,
       }),
+      { abortSignal: AbortSignal.timeout(STORE_TIMEOUT_MS) },
     );
   }
 

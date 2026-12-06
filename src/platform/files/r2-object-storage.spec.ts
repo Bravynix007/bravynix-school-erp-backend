@@ -7,7 +7,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { FixedClock } from '../../common/time/clock.js';
 import { MAX_FILE_BYTES } from './file-purposes.js';
-import { createR2Client, R2ObjectStorage } from './r2-object-storage.js';
+import { createR2Client, R2ObjectStorage, STORE_TIMEOUT_MS } from './r2-object-storage.js';
 
 const clock = new FixedClock();
 const buckets = {
@@ -34,8 +34,8 @@ const ticket = (key: string) =>
     expiresAt: in5Minutes(),
   });
 
-const answering = (send: (command: unknown) => Promise<unknown>) => {
-  const spy = vi.fn<(command: unknown) => Promise<unknown>>(send);
+const answering = (send: (command: unknown, options?: unknown) => Promise<unknown>) => {
+  const spy = vi.fn<(command: unknown, options?: unknown) => Promise<unknown>>(send);
   return {
     spy,
     store: new R2ObjectStorage({ send: spy } as unknown as S3Client, buckets, clock),
@@ -134,6 +134,15 @@ describe('R2ObjectStorage', () => {
         ContentType: 'application/pdf',
         ContentLength: 5,
       });
+    });
+
+    it('store gives up after 3 seconds, so a put that hangs never holds a receipt past a lock wait', async () => {
+      const { spy, store } = answering(() => Promise.resolve({}));
+      await store.store(PRIVATE_KEY, Buffer.from('%PDF-'), 'application/pdf');
+      const options = spy.mock.calls[0]![1] as { abortSignal: AbortSignal };
+      expect(STORE_TIMEOUT_MS).toBeLessThan(5000);
+      expect(options.abortSignal).toBeInstanceOf(AbortSignal);
+      expect(options.abortSignal.aborted).toBe(false);
     });
 
     it('remove deletes the object from the bucket its key belongs to', async () => {

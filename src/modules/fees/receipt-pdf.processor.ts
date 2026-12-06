@@ -37,10 +37,11 @@ export function receiptFileName(receiptNo: string): string {
 
 /**
  * The worker side of a receipt (SDD 11.5, DDD 13.5): draws the PDF from the receipt's frozen snapshot, stores it, and
- * links it to the receipt. A receipt that already has its PDF is skipped, unless a cancel queued this job: then the PDF is
- * drawn again with the cancelled stamp, and the old file is let go. The file's key is made from the job, so a job that is
- * claimed again finds the file it made and does not make another. The receipt is held while it is drawn, so a cancel that
- * arrives in the meantime is seen.
+ * links it to the receipt. A receipt that already has its PDF is skipped, unless a cancel queued this job: then the
+ * PDF is drawn again with the cancelled stamp, and the old file is let go. The file's key is made from the job, so a
+ * job that is claimed again finds the file it made and does not make another. The receipt is held while it is drawn,
+ * so a cancel that arrives in the meantime is seen; the put to the store is bounded (`STORE_TIMEOUT_MS`) so that
+ * hold ends before a cancel's lock wait does.
  */
 @Injectable()
 export class ReceiptPdfProcessor implements JobHandler, OnModuleInit {
