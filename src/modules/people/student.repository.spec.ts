@@ -381,3 +381,28 @@ describe('StudentRepository.enrolmentIn', () => {
     expect(await repository.describeEnrolment(recorder().tx, 'enrolment-1')).toBeUndefined();
   });
 });
+
+describe('StudentRepository.feeGuardians', () => {
+  const repository = new StudentRepository();
+
+  it('asks nothing for no enrolment', async () => {
+    const { tx, queries } = recorder();
+    expect(await repository.feeGuardians(tx, [])).toEqual([]);
+    expect(queries).toHaveLength(0);
+  });
+
+  it('reaches the guardians with a login of active students, and of those who left and may still owe', async () => {
+    const { tx, queries } = recorder([
+      [{ enrolmentId: 'e1', studentId: 's1', first_name: 'Diya', userId: 'u1' }],
+    ]);
+    expect(await repository.feeGuardians(tx, ['e1'])).toEqual([
+      { enrolmentId: 'e1', studentId: 's1', firstName: 'Diya', userId: 'u1' },
+    ]);
+    const { sql, parameters } = queries[0]!;
+    expect(sql).toMatch(/"g"\."status" = \$2 and "g"\."user_id" is not null/);
+    expect(sql).toMatch(
+      /"s"\."status" = \$3 or \("s"\."status" = \$4 and "s"\."inactive_reason" in \(\$5, \$6, \$7\)\)/,
+    );
+    expect(parameters).toEqual(['e1', 1, 1, 0, 1, 3, 4]);
+  });
+});

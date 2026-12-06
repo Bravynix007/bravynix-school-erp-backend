@@ -668,6 +668,41 @@ export class StudentRepository {
     return guardians;
   }
 
+  /**
+   * The students of these enrolments whom a fee notice can reach, each with the people with a login who guard them:
+   * active students, and students who left, finished or were let go (reasons 1, 3 and 4) as long as they owe, since a
+   * parent still reads the Fees tab of such a child (product decision of 6 Dec 2026). A student with no guardian who
+   * can sign in is left out.
+   */
+  async feeGuardians(
+    tx: Tx,
+    enrolmentIds: readonly string[],
+  ): Promise<{ enrolmentId: string; studentId: string; firstName: string; userId: string }[]> {
+    if (enrolmentIds.length === 0) return [];
+    const rows = await tx
+      .selectFrom('student_enrolments as e')
+      .innerJoin('students as s', 's.id', 'e.student_id')
+      .innerJoin('student_guardians as g', 'g.student_id', 's.id')
+      .select(['e.id as enrolmentId', 's.id as studentId', 's.first_name', 'g.user_id as userId'])
+      .distinct()
+      .where('e.id', 'in', enrolmentIds)
+      .where('g.status', '=', 1)
+      .where('g.user_id', 'is not', null)
+      .where((eb) =>
+        eb.or([
+          eb('s.status', '=', 1),
+          eb.and([eb('s.status', '=', 0), eb('s.inactive_reason', 'in', [1, 3, 4])]),
+        ]),
+      )
+      .execute();
+    return rows.map((row) => ({
+      enrolmentId: row.enrolmentId,
+      studentId: row.studentId,
+      firstName: row.first_name,
+      userId: row.userId!,
+    }));
+  }
+
   /** Students of the filter, each with the placement shown: the year named, else the latest. */
   private listed(tx: Tx, filter: StudentFilter) {
     return tx

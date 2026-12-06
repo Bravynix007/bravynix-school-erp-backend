@@ -6,6 +6,7 @@ import type { Tx } from '../../platform/database/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import {
   FeePeople,
+  type FeeGuardians,
   type FeeListedStudent,
   type FeeStudentName,
   type FeeStudent,
@@ -102,5 +103,21 @@ export class PeopleFeePeople extends FeePeople {
 
   enrolmentIn(tx: Tx, studentId: string, academicYearId: string): Promise<string | undefined> {
     return this.students.enrolmentIn(tx, studentId, academicYearId);
+  }
+
+  async guardiansOf(tx: Tx, studentEnrolmentIds: readonly string[]): Promise<FeeGuardians[]> {
+    const rows = await this.students.feeGuardians(tx, studentEnrolmentIds);
+    const byEnrolment = new Map<string, FeeGuardians>();
+    for (const row of rows) {
+      const found = byEnrolment.get(row.enrolmentId) ?? {
+        studentEnrolmentId: row.enrolmentId,
+        studentId: row.studentId,
+        firstName: row.firstName,
+        userIds: [],
+      };
+      found.userIds.push(row.userId);
+      byEnrolment.set(row.enrolmentId, found);
+    }
+    return [...byEnrolment.values()];
   }
 }

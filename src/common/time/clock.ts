@@ -51,6 +51,11 @@ export function toIstDate(instant: Date): string {
   return new Date(instant.getTime() + IST_OFFSET_MS).toISOString().slice(0, 10);
 }
 
+/** The UTC instant the calendar day `date` (`YYYY-MM-DD`) begins in India Standard Time. */
+export function startOfIstDay(date: string): Date {
+  return new Date(Date.parse(`${date}T00:00:00.000Z`) - IST_OFFSET_MS);
+}
+
 /** The UTC instant of the next midnight IST after `instant`. */
 export function nextIstMidnight(instant: Date): Date {
   const istDay = toIstDate(instant);

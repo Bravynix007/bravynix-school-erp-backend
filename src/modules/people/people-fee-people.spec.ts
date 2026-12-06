@@ -103,3 +103,23 @@ describe('PeopleFeePeople.contextOf', () => {
     expect(t.ofFees).not.toHaveBeenCalled();
   });
 });
+
+describe('PeopleFeePeople.guardiansOf', () => {
+  it('groups the guardians of each student, from People’s own repository', async () => {
+    const feeGuardians = vi.fn<StudentRepository['feeGuardians']>().mockResolvedValue([
+      { enrolmentId: 'e1', studentId: 's1', firstName: 'Diya', userId: 'u1' },
+      { enrolmentId: 'e1', studentId: 's1', firstName: 'Diya', userId: 'u2' },
+      { enrolmentId: 'e2', studentId: 's2', firstName: 'Ravi', userId: 'u1' },
+    ]);
+    const people = new PeopleFeePeople(
+      { feeGuardians } as unknown as StudentRepository,
+      {} as StudentReadAccess,
+      {} as ChildAccess,
+    );
+    expect(await people.guardiansOf(tx, ['e1', 'e2'])).toEqual([
+      { studentEnrolmentId: 'e1', studentId: 's1', firstName: 'Diya', userIds: ['u1', 'u2'] },
+      { studentEnrolmentId: 'e2', studentId: 's2', firstName: 'Ravi', userIds: ['u1'] },
+    ]);
+    expect(feeGuardians).toHaveBeenCalledWith(tx, ['e1', 'e2']);
+  });
+});

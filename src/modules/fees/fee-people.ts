@@ -29,6 +29,14 @@ export interface FeeStudentName {
   sectionId: string | null;
 }
 
+/** A student a fee notice is about, and the people with a login who guard them. */
+export interface FeeGuardians {
+  studentEnrolmentId: string;
+  studentId: string;
+  firstName: string;
+  userIds: string[];
+}
+
 export type FeeStudentSortField = 'name' | 'rollNumber' | 'admissionNo';
 
 /**
@@ -74,8 +82,9 @@ export abstract class FeePeople {
   abstract contextOf(principal: Principal, studentId: string): Promise<InstitutionContext>;
 
   /**
-   * The context of a parent reading a record of their own child's account (404 for any other, 403 `CHILD_ACCESS_BLOCKED`
-   * for a blocked one). `findEnrolment` finds the enrolment the record belongs to, under the parent's own children only.
+   * The context of a parent reading a record of their own child's account (404 for any other, 403
+   * `CHILD_ACCESS_BLOCKED` for a blocked one). `findEnrolment` finds the enrolment the record belongs to, under the
+   * parent's own children only.
    */
   abstract parentContextOfEnrolment(
     principal: Principal,
@@ -91,4 +100,10 @@ export abstract class FeePeople {
     studentId: string,
     academicYearId: string,
   ): Promise<string | undefined>;
+
+  /**
+   * Who a notice about these enrolments' fees reaches: the students who are active, or who left and still owe, each
+   * with the people with a login who guard them. A student nobody can sign in for is left out.
+   */
+  abstract guardiansOf(tx: Tx, studentEnrolmentIds: readonly string[]): Promise<FeeGuardians[]>;
 }
