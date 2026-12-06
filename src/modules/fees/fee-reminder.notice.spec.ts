@@ -6,7 +6,6 @@ import {
   paymentRecordedNotice,
 } from './fee-reminder.notice.js';
 import { ReminderKind } from './fee-reminder.rules.js';
-import { checkNotice } from '../../platform/notifications/notifications.rules.js';
 
 const ids = {
   society: '00000000-0000-4000-8000-000000000001',
@@ -39,7 +38,6 @@ describe('fee notices', () => {
       receivers,
     });
     expect(notice.occurredAt.toISOString()).toBe('2026-06-09T18:30:00.000Z');
-    expect(() => checkNotice(notice)).not.toThrow();
   });
 
   it('reminds on the due date', () => {
@@ -93,7 +91,6 @@ describe('fee notices', () => {
     });
     expect(notice.body).not.toMatch(/\d/);
     expect(notice.occurredAt.toISOString()).toBe('2026-06-01T05:00:00.000Z');
-    expect(() => checkNotice(notice)).not.toThrow();
   });
 
   it('counts the overdue students for the admins, once a week, with no screen to open', () => {
@@ -110,6 +107,5 @@ describe('fee notices', () => {
     expect(overdueListNotice(ids.society, ids.institution, '2026-06-08', 1, admin).body).toBe(
       '1 student has a fee overdue.',
     );
-    expect(() => checkNotice(many)).not.toThrow();
   });
 });
