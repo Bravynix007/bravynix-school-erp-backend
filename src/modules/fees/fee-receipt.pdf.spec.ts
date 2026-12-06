@@ -69,11 +69,45 @@ describe('the receipt PDF (DDD 9.9)', () => {
     expect(lines.find((line) => line.label === 'Admission ID')?.value).toBe('-');
   });
 
+  it('hands a name in an Indian script on as written, for the page to set in its own font', () => {
+    const lines = receiptLines({ ...snapshot, student: { ...snapshot.student, name: 'आशा राव' } });
+    expect(lines.find((line) => line.label === 'Student')?.value).toBe('आशा राव');
+  });
+
   it('renders a PDF, and a longer one when the receipt is cancelled', async () => {
     const active = await renderReceiptPdf(snapshot, null);
     const cancelled = await renderReceiptPdf(snapshot, '2026-06-02');
     expect(active.subarray(0, 5).toString()).toBe('%PDF-');
     expect(cancelled.subarray(0, 5).toString()).toBe('%PDF-');
     expect(cancelled.length).toBeGreaterThan(active.length);
+  });
+
+  it('uses no embedded font for Latin text, and a Noto Sans for each Indian script a name is written in', async () => {
+    const latin = (await renderReceiptPdf(snapshot, null)).toString('latin1');
+    expect(latin).not.toMatch(/NotoSans/);
+    const named = await renderReceiptPdf(
+      {
+        ...snapshot,
+        institution: { name: 'श्री सरस्वती विद्या मंदिर', code: 'SSV' },
+        student: { ...snapshot.student, name: 'ಆಶಾ ರಾವ್ அருள்மொழி Śrīnivāsa' },
+      },
+      null,
+    );
+    const fonts = named.toString('latin1');
+    for (const font of ['NotoSansDevanagari', 'NotoSansKannada', 'NotoSansTamil', 'NotoSans-']) {
+      expect(fonts).toContain(font);
+    }
+  });
+
+  it('does not stop at a letter no font has, and wraps a long name inside the page', async () => {
+    const pdf = await renderReceiptPdf(
+      {
+        ...snapshot,
+        student: { ...snapshot.student, name: `李 ${'Venkata Subramanian '.repeat(6)}` },
+      },
+      null,
+    );
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.toString('latin1')).not.toMatch(/NotoSans/);
   });
 });

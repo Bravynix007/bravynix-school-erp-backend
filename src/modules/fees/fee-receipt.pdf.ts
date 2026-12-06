@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { BASE_FONT, fontFileOf, runsOf, type TextRun } from './fee-receipt.fonts.js';
 import type { ReceiptSnapshot } from './fee-receipt.snapshot.js';
 
 const MODE_NAMES: Readonly<Record<number, string>> = {
@@ -7,6 +8,9 @@ const MODE_NAMES: Readonly<Record<number, string>> = {
   3: 'UPI',
   4: 'Cheque',
 };
+
+/** The ascender of Helvetica (its AFM). Every run is set on the baseline Helvetica would have, so fonts never step. */
+const HELVETICA_ASCENDER = 718;
 
 const LEFT = 56;
 const RIGHT = 539;
@@ -19,11 +23,11 @@ export function receiptDate(day: string): string {
 }
 
 /**
- * Text the built-in Helvetica can write: anything outside Latin-1 becomes `?`, since that font has no other letters
- * (and no rupee sign, so amounts are written `Rs.`).
+ * Text a PDF's metadata can hold: anything outside Latin-1 becomes `?`. What the page shows is not held to this; it is
+ * written in the font of each script (`runsOf`).
  */
 export function plain(text: string): string {
-  return text.replace(/[^\x20-\x7E -ÿ]/g, '?');
+  return text.replace(/[^\x20-\x7E -ÿ]/g, '?');
 }
 
 /** The lines the receipt shows, in order: what each means and the value the snapshot froze. */
@@ -49,7 +53,20 @@ export function receiptLines(snapshot: ReceiptSnapshot): { label: string; value:
     { label: 'Total paid so far', value: `Rs. ${snapshot.paidAmount}` },
     { label: 'Balance', value: `Rs. ${snapshot.balanceAmount}` },
   );
-  return lines.map(({ label, value }) => ({ label, value: plain(value) }));
+  return lines;
+}
+
+type Pdf = InstanceType<typeof PDFDocument>;
+
+/** The name of the font a run is set in, registering a Noto Sans with the document the first time it is used. */
+function fontNameOf(document: Pdf, registered: Set<string>, run: TextRun): string {
+  if (run.font === BASE_FONT) return 'Helvetica-Bold';
+  const name = `noto-${run.font}`;
+  if (!registered.has(name)) {
+    document.registerFont(name, fontFileOf(run.font));
+    registered.add(name);
+  }
+  return name;
 }
 
 /**
@@ -71,11 +88,40 @@ export function renderReceiptPdf(
     document.on('data', (part: Buffer) => parts.push(part));
     document.on('end', () => resolve(Buffer.concat(parts)));
     document.on('error', reject);
+    const registered = new Set<string>();
+    /** Writes `text` in the font of each of its scripts, on one line when it fits (`width` wraps it when it does not). */
+    const write = (
+      text: string,
+      x: number,
+      y: number,
+      width: number,
+      size: number,
+      centred = false,
+    ): void => {
+      const runs = runsOf(text);
+      const fonts = runs.map((run) => fontNameOf(document, registered, run));
+      let left = x;
+      if (centred) {
+        const wide = runs.reduce(
+          (sum, run, index) =>
+            sum + document.font(fonts[index]!).fontSize(size).widthOfString(run.text),
+          0,
+        );
+        if (wide < width) left = x + (width - wide) / 2;
+      }
+      runs.forEach((run, index) => {
+        const options = {
+          width,
+          continued: index < runs.length - 1,
+          baseline: (-HELVETICA_ASCENDER * size) / 1000,
+        };
+        document.font(fonts[index]!).fontSize(size);
+        if (index === 0) document.text(run.text, left, y, options);
+        else document.text(run.text, options);
+      });
+    };
 
-    document
-      .font('Helvetica-Bold')
-      .fontSize(18)
-      .text(plain(snapshot.institution.name), { align: 'center' });
+    write(snapshot.institution.name, LEFT, document.y, RIGHT - LEFT, 18, true);
     document.moveDown(0.3).font('Helvetica').fontSize(13).text('Fee receipt', { align: 'center' });
     document.moveDown(1);
     document.moveTo(LEFT, document.y).lineTo(RIGHT, document.y).stroke();
@@ -86,10 +132,8 @@ export function renderReceiptPdf(
       document.font('Helvetica').fontSize(11).fillColor('#555555').text(label, LEFT, top, {
         width: LABEL_WIDTH,
       });
-      document
-        .font('Helvetica-Bold')
-        .fillColor('#000000')
-        .text(value, LEFT + LABEL_WIDTH, top, { width: RIGHT - LEFT - LABEL_WIDTH });
+      document.fillColor('#000000');
+      write(value, LEFT + LABEL_WIDTH, top, RIGHT - LEFT - LABEL_WIDTH, 11);
       document.moveDown(0.6);
     }
 
