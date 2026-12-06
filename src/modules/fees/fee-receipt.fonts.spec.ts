@@ -68,6 +68,22 @@ describe('the fonts of a receipt', () => {
     expect(runsOf('A\u0304')).toEqual([{ font: 'latinExt', text: '\u0100' }]);
   });
 
+  it('takes the letters under a dot or below from Latin Extended Additional (Kṛṣṇa, Śrīnivāsa)', () => {
+    // U+1E5B, U+1E63 and U+1E47 are above U+024F: a range that stops there prints "K???a".
+    expect(runsOf('Kṛṣṇa')).toEqual([
+      { font: BASE_FONT, text: 'K' },
+      { font: 'latinExt', text: 'ṛṣṇ' },
+      { font: BASE_FONT, text: 'a' },
+    ]);
+  });
+
+  it('sends to Helvetica what it writes and the Latin Extended file lacks, and to a question mark what neither has', () => {
+    // Œ œ Š š Ž ž € are in Helvetica's Windows ANSI set, so they are set in it and not in the subset.
+    expect(runsOf('Œuvre Šimša Žák €')).toEqual([{ font: BASE_FONT, text: 'Œuvre Šimša Žák €' }]);
+    // The dotless i and the Vietnamese letters are in no file a receipt carries.
+    expect(runsOf('ı ạ')).toEqual([{ font: BASE_FONT, text: '? ?' }]);
+  });
+
   it('keeps a joiner inside the Indian word it shapes, and drops one anywhere else', () => {
     const joined = 'क्\u200dष';
     expect(runsOf(joined)).toEqual([{ font: 'devanagari', text: joined }]);

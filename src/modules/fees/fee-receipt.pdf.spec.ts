@@ -99,6 +99,32 @@ describe('the receipt PDF (DDD 9.9)', () => {
     }
   });
 
+  it('draws a name in every script, the Gurmukhi and Telugu conjuncts that stopped fontkit among them', async () => {
+    const names = [
+      'ਹਰਪ੍ਰੀਤ ਸਿੰਘ',
+      'ਗੁਰਪ੍ਰੀਤ ਕੌਰ',
+      'ਸਿੰਘ',
+      'శ్రీనివాస్ రెడ్డి',
+      'శ్రీనివాస్',
+      'లక్ష్మి',
+      'आशा कुमारी',
+      'অনন্যা রায়',
+      'અનન્યા પટેલ',
+      'ଅନନ୍ୟା ଦାସ',
+      'அருள்மொழி',
+      'ಅನನ್ಯಾ ರಾವ್',
+      'അനന്യ നായർ',
+      'Kṛṣṇa Œuvre Šimša',
+    ];
+    for (const name of names) {
+      const pdf = await renderReceiptPdf(
+        { ...snapshot, student: { ...snapshot.student, name } },
+        '2026-06-02',
+      );
+      expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    }
+  });
+
   it('does not stop at a letter no font has, and wraps a long name inside the page', async () => {
     const pdf = await renderReceiptPdf(
       {
