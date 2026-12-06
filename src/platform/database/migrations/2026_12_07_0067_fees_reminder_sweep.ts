@@ -5,8 +5,8 @@ import { sql, type Kysely } from 'kysely';
  * (PRD 8.6), and no tenant to ask under. `maintenance.fee_reminder_institutions(p_from, p_through)` answers it: each
  * Society and Institution that has an active account with an instalment still unpaid and due from `p_from` to
  * `p_through`, whose Institution is active. Like the other sweep functions it runs as the table owner, whom forced
- * row-level security binds, so the owner role gets read policies on the three tables it reads; the app role gets none of
- * them and may only call the function. The reminders themselves are written per Institution, under its own tenant
+ * row-level security binds, so the owner role gets read policies on the three tables it reads; the app role gets
+ * none of them and may only call the function. The reminders themselves are written per Institution, under its own tenant
  * settings.
  */
 export async function up(db: Kysely<unknown>): Promise<void> {

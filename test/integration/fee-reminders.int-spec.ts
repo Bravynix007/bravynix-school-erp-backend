@@ -290,6 +290,26 @@ describe('fee reminders', () => {
     expect((await inbox(owner.token)).filter((n) => n.title === 'Fees overdue')).toHaveLength(2);
   });
 
+  it('leaves a student whose record was made by mistake out of the weekly count, for the account is closed', async () => {
+    // Both students owe an overdue instalment; Eshan's enrolment is cancelled, which closes the account.
+    succeeded(await api('delete', `/v1/students/${eshan.id}?reason=2`, owner.token), 200, 'cancel');
+    await sweepAndWrite();
+    const monday = (await inbox(owner.token)).filter((n) => n.title === 'Fees overdue');
+    expect(monday).toMatchObject([{ body: '1 student has a fee overdue.' }]);
+  });
+
+  it('queues nothing for an Institution that was deactivated, whatever is due in it', async () => {
+    succeeded(
+      await api('delete', `/v1/institutions/${first}`, owner.token),
+      200,
+      'deactivate Institution',
+    );
+    expect(await sweepAndWrite()).toBe(0);
+    const queued = await sql<{ n: number }>`select count(*)::int as n from jobs
+      where society_id = ${societyId} and kind = 'fees.send_reminders'`.execute(ownerDb);
+    expect(queued.rows[0]!.n).toBe(0);
+  });
+
   it('is queued by the worker once a day, from 9 in the morning in India', async () => {
     const runner = t.app.get(FeeReminderRunner);
     const run = vi.spyOn(sweep, 'run');

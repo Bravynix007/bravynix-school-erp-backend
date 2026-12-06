@@ -41,8 +41,8 @@ function payloadOf(job: ClaimedJob): SendRemindersPayload {
 /**
  * The worker side of the fee reminders (PRD 8.6, plan B7). For one Institution and one day it tells the guardians of
  * each unpaid instalment that is due in 3 days, due today or newly overdue (once per instalment: the notice's key and
- * time are the instalment's, so a job that runs again, or the next day's job, adds nothing twice), and on the weekly day
- * it tells the Institution's admins how many students have a fee overdue. The notices are jobs saved in this job's
+ * time are the instalment's, so a job that runs again, or the next day's job, adds nothing twice), and on the weekly
+ * day it tells the Institution's admins how many students have a fee overdue. The notices are jobs saved in this job's
  * transaction, so a job that fails writes none. No late fee is charged or mentioned.
  */
 @Injectable()

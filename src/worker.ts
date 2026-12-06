@@ -9,8 +9,8 @@ import { SweepsRunner } from './platform/sweeps/index.js';
 
 /**
  * The background worker (SDD 11.2, plan decision 5): the same code base as the API, started apart from it. It listens
- * on no port; it takes jobs from the queue and sweeps what is past its keeping, hourly, queues the fee reminders once a day, until it is told to stop, and
- * finishes the job in hand first.
+ * on no port; it takes jobs from the queue, sweeps what is past its keeping hourly and queues the fee reminders once
+ * a day, until it is told to stop, and finishes the job in hand first.
  */
 async function work(): Promise<void> {
   const app = await NestFactory.createApplicationContext(AppModule, { bufferLogs: true });

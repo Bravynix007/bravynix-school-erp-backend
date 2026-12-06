@@ -671,8 +671,8 @@ export class StudentRepository {
   /**
    * The students of these enrolments whom a fee notice can reach, each with the people with a login who guard them:
    * active students, and students who left, finished or were let go (reasons 1, 3 and 4) as long as they owe, since a
-   * parent still reads the Fees tab of such a child (product decision of 6 Dec 2026). A student with no guardian who can
-   * sign in is left out.
+   * parent still reads the Fees tab of such a child (product decision of 6 Dec 2026). A student with no guardian who
+   * can sign in is left out.
    */
   async feeGuardians(
     tx: Tx,

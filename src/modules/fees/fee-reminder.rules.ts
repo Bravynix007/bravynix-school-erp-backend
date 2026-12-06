@@ -19,7 +19,7 @@ export const WEEKLY_LIST_DAY = 1;
 export const ReminderKind = { Before: 1, Due: 2, Overdue: 3 } as const;
 export type ReminderKind = (typeof ReminderKind)[keyof typeof ReminderKind];
 
-/** The due dates a sweep on `today` looks at: from the oldest overdue day it still catches to the first reminder day. */
+/** The due dates a sweep on `today` looks at: from the oldest overdue day it still catches to the first reminder. */
 export function reminderWindow(today: string): { from: string; through: string } {
   return {
     from: addDays(today, -OVERDUE_LOOK_BACK_DAYS),
