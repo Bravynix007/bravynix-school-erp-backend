@@ -41,9 +41,21 @@ describe('the receipt PDF (DDD 9.9)', () => {
       'Total paid so far',
       'Balance',
     ]);
-    expect(lines.find((line) => line.label === 'Class')?.value).toBe('Class 5 - A');
-    expect(lines.find((line) => line.label === 'Payment mode')?.value).toBe('UPI');
-    expect(lines.find((line) => line.label === 'Amount received')?.value).toBe('Rs. 6000.00');
+    // Every value is pinned, so a line that shows the wrong figure (the balance as what was paid) is caught.
+    expect(lines).toEqual([
+      { label: 'Receipt no.', value: 'GPS/2026-27/000007' },
+      { label: 'Date of payment', value: '01-06-2026' },
+      { label: 'Student', value: 'Asha Rao' },
+      { label: 'Admission ID', value: 'A-101' },
+      { label: 'Class', value: 'Class 5 - A' },
+      { label: 'Academic year', value: '2026-27' },
+      { label: 'Payment mode', value: 'UPI' },
+      { label: 'Reference', value: 'UPI-9921' },
+      { label: 'Amount received', value: 'Rs. 6000.00' },
+      { label: 'Total fee payable', value: 'Rs. 30000.00' },
+      { label: 'Total paid so far', value: 'Rs. 8000.00' },
+      { label: 'Balance', value: 'Rs. 22000.00' },
+    ]);
     const cash = receiptLines({ ...snapshot, paymentMode: 1, referenceNo: null });
     expect(cash.map((line) => line.label)).not.toContain('Reference');
   });

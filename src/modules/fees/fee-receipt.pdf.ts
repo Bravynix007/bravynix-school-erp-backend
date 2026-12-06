@@ -53,9 +53,9 @@ export function receiptLines(snapshot: ReceiptSnapshot): { label: string; value:
 }
 
 /**
- * The receipt as a one-page PDF, written from what the receipt froze (DDD 9.9): the same figures and names whenever it is
- * made. A cancelled receipt is stamped with the day it was cancelled and keeps every figure it had. It holds no note and no
- * reason, because a parent can download it.
+ * The receipt as a one-page PDF, written from what the receipt froze (DDD 9.9): the same figures and names whenever
+ * it is made. A cancelled receipt is stamped with the day it was cancelled and keeps every figure it had. It holds no
+ * note and no reason, because a parent can download it.
  */
 export function renderReceiptPdf(
   snapshot: ReceiptSnapshot,

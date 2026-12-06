@@ -15,7 +15,10 @@ import { FeeReceiptService } from './fee-receipt.service.js';
 
 const WRITERS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
-/** FEE-12 to FEE-15 (API design 10.20, 10.21): paying an account, and reading, cancelling and downloading a receipt (PRD 8.4). */
+/**
+ * FEE-12 to FEE-15 (API design 10.20, 10.21): paying an account, and reading, cancelling and downloading a receipt
+ * (PRD 8.4).
+ */
 @ApiTags('Fees')
 @Controller()
 export class FeePaymentController {
