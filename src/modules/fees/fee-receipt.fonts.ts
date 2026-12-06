@@ -26,6 +26,17 @@ const FONT_FILES = {
 
 export type ScriptFont = keyof typeof FONT_FILES;
 
+/**
+ * Layout features switched off for a font. The Gurmukhi and Telugu fonts hold, in `abvm` (above-base marks), a base glyph
+ * with no anchor, which is valid OpenType and which HarfBuzz skips, but fontkit 2.0.4 (under pdfkit) reads it and stops
+ * with a TypeError, so a name like ਹਰਪ੍ਰੀਤ would never draw. Without `abvm` those names set correctly, and the Noto fonts
+ * keep their marks in place through `mark` and `mkmk`.
+ */
+export const FEATURES_OFF: Readonly<Partial<Record<ScriptFont, Record<string, boolean>>>> = {
+  gurmukhi: { abvm: false },
+  telugu: { abvm: false },
+};
+
 /** A stretch of text written in one font. */
 export interface TextRun {
   font: typeof BASE_FONT | ScriptFont;
@@ -50,23 +61,42 @@ const INDIC: readonly (readonly [from: number, to: number, font: ScriptFont])[] 
   [0x0d00, 0x0d7f, 'malayalam'],
 ];
 
-/** Typographic quotes and dashes that Helvetica writes (O’Brien, "Rao – Sharma"). */
-const BASE_PUNCTUATION = new Set([0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2026]);
+/**
+ * What Helvetica writes beyond Latin-1, from its Windows ANSI set: typographic quotes and dashes (O’Brien, "Rao – Sharma"),
+ * Š š Ž ž Œ œ Ÿ, and the signs a name seldom holds but a school may type (€ ™ • † ‡ ‰ ‹ › ƒ ˆ ˜).
+ */
+const BASE_EXTRAS = new Set([
+  0x152, 0x153, 0x160, 0x161, 0x178, 0x17d, 0x17e, 0x192, 0x2c6, 0x2dc, 0x2013, 0x2014, 0x2018,
+  0x2019, 0x201a, 0x201c, 0x201d, 0x201e, 0x2020, 0x2021, 0x2022, 0x2026, 0x2030, 0x2039, 0x203a,
+  0x20ac, 0x2122,
+]);
 
 /** The zero-width joiner and non-joiner, which shape a conjunct inside a word of an Indian script. */
 const JOINERS = new Set([0x200c, 0x200d]);
+
+/**
+ * Whether the Latin Extended file has the letter. The file is a subset: it holds U+0100 to U+024F and U+1E00 to U+1E9F
+ * and U+1EF2 to U+1EFF (the Vietnamese letters of U+1EA0 to U+1EF1 are in another file, which a receipt does not carry),
+ * less the dotless i (U+0131), which it lacks.
+ */
+function hasLatinExt(point: number): boolean {
+  if (point === 0x131) return false;
+  return (
+    (point >= 0x100 && point <= 0x24f) ||
+    (point >= 0x1e00 && point <= 0x1e9f) ||
+    (point >= 0x1ef2 && point <= 0x1eff)
+  );
+}
 
 function fontOf(point: number): TextRun['font'] | undefined {
   if (
     (point >= 0x20 && point <= 0x7e) ||
     (point >= 0xa0 && point <= 0xff) ||
-    BASE_PUNCTUATION.has(point)
+    BASE_EXTRAS.has(point)
   ) {
     return BASE_FONT;
   }
-  if ((point >= 0x100 && point <= 0x24f) || (point >= 0x1e00 && point <= 0x1eff)) {
-    return 'latinExt';
-  }
+  if (hasLatinExt(point)) return 'latinExt';
   return INDIC.find(([from, to]) => point >= from && point <= to)?.[2];
 }
 
