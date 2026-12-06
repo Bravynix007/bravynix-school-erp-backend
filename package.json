@@ -58,7 +58,7 @@
     "express": "^5.3.0",
     "helmet": "^8.3.0",
     "jose": "^6.2.13",
-    "kysely": "^0.29.7",
+    "kysely": "^0.29.9",
     "nestjs-pino": "^5.3.1",
     "nodemailer": "^10.2.1",
     "pdfkit": "^0.17.2",
