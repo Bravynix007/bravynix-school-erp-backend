@@ -420,6 +420,40 @@ export class StudentRepository {
     return row?.id;
   }
 
+  /** Who an enrolment is, for a receipt to name: the student, the class of the enrolment and the section now. */
+  async describeEnrolment(
+    tx: Tx,
+    enrolmentId: string,
+  ): Promise<
+    | {
+        firstName: string;
+        lastName: string | null;
+        admissionNo: string | null;
+        classId: string;
+        sectionId: string | null;
+      }
+    | undefined
+  > {
+    const section = sql<string | null>`(
+      select p.section_id from student_section_placements p
+      where p.student_enrolment_id = e.id
+      order by p.start_date desc, p.created_at desc, p.id desc
+      limit 1
+    )`;
+    return tx
+      .selectFrom('student_enrolments as e')
+      .innerJoin('students as s', 's.id', 'e.student_id')
+      .select([
+        's.first_name as firstName',
+        's.last_name as lastName',
+        's.admission_no as admissionNo',
+        'e.class_id as classId',
+        section.as('sectionId'),
+      ])
+      .where('e.id', '=', enrolmentId)
+      .executeTakeFirst();
+  }
+
   /** The roll numbers now held in the section in the year: the open placements. */
   async rollNumbersIn(tx: Tx, academicYearId: string, sectionId: string): Promise<string[]> {
     const rows = await tx

@@ -15,6 +15,7 @@ const en: Catalogue = {
   PROMOTED: 'Promoted',
   ATTENDANCE_SUBMITTED: 'Attendance submitted',
   FEE_STRUCTURE_ADDED: 'Fees structure added successfully',
+  PAYMENT_RECORDED: 'Payment recorded',
   NO_FEE_STRUCTURE: 'No fees structure',
   MALFORMED_JSON: 'The request body is not valid JSON',
   VALIDATION_FAILED: 'Please correct the highlighted fields',
@@ -181,6 +182,9 @@ const en: Catalogue = {
   INSTALMENT_DATES_NOT_ASCENDING: 'Each instalment must fall after the one before it',
   WOULD_OVERPAY:
     'This change would leave a student having paid more than the fees; cancel or adjust a receipt first',
+  AMOUNT_EXCEEDS_BALANCE: 'The amount is more than the student still owes',
+  ACCOUNT_CLOSED: 'This fee account is closed',
+  ALREADY_CANCELLED: 'This receipt is already cancelled',
   // Files (API design 15)
   ALREADY_CONFIRMED: 'This file has already been confirmed',
   FILE_TOO_LARGE: 'The file is larger than 5 MB',

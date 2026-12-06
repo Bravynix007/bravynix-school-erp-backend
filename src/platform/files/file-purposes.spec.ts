@@ -11,7 +11,7 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
-    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 10, 12]);
+    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 10, 12]);
   });
 
   it.each([
@@ -31,6 +31,14 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       [...IMAGE_TYPES, 'application/pdf'],
       true,
       true,
+      null,
+    ],
+    [
+      'payment proof',
+      FilePurpose.PaymentProof,
+      [...IMAGE_TYPES, 'application/pdf'],
+      true,
+      false,
       null,
     ],
     ['event image', FilePurpose.EventImage, [...IMAGE_TYPES], false, false, null],

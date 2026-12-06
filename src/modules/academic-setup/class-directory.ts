@@ -27,6 +27,12 @@ export class ClassDirectory {
     if (found.status === 0) throw AppException.referenceInactive(field);
   }
 
+  /** The name the class is shown with; `undefined` when the caller cannot see it or it belongs to another Institution. */
+  async displayNameOf(tx: Tx, classId: string, institutionId: string): Promise<string | undefined> {
+    const found = await this.classes.find(tx, classId);
+    return found?.institution_id === institutionId ? found.display_name : undefined;
+  }
+
   /**
    * Whether this class is the last one the Institution runs, so a student leaving it has completed school there
    * (DDD 9.6, outcome 4); `undefined` when the caller cannot see the class or it belongs to another Institution.

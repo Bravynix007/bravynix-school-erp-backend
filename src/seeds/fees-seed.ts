@@ -133,7 +133,7 @@ async function insertFeeAccount(
          payment_mode, receipt_snapshot)
       values (${account.id}, ${societyId}, ${structure.institutionId}, ${structure.academicYearId}, ${account.id},
         ${account.payment.receiptNo}, 1, ${account.payment.amount}, '2026-06-10', 1,
-        ${JSON.stringify({ seeded: true })}::jsonb)
+        ${JSON.stringify({ seeded: true, academicYear: '2026-27' })}::jsonb)
       on conflict (id) do nothing
     `.execute(db);
     await sql`

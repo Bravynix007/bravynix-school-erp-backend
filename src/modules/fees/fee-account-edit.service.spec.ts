@@ -3,8 +3,8 @@ import { AppException } from '../../common/http/app-exception.js';
 import type { Clock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
-import type { ScopeService } from '../../platform/tenancy/index.js';
 import type { AcademicYearDirectory } from '../academic-setup/index.js';
+import type { FeeAccountAccess } from './fee-account-access.js';
 import { FeeAccountEditService } from './fee-account-edit.service.js';
 import type {
   AccountInstalmentRow,
@@ -113,17 +113,14 @@ function build(
       work(tx),
     ),
   };
-  const scope = {
-    forPrincipal: vi.fn<ScopeService['forPrincipal']>().mockResolvedValue({ tenant: {} } as never),
-    requireInstitution: vi
-      .fn<ScopeService['requireInstitution']>()
-      .mockResolvedValue({ tenant: {} } as never),
+  const access = {
+    ofAccount: vi.fn<FeeAccountAccess['ofAccount']>().mockResolvedValue({ tenant: {} } as never),
   };
   const service = new FeeAccountEditService(
     database as unknown as DatabaseService,
     accounts as unknown as FeeAccountRepository,
     structures as unknown as FeeStructureRepository,
-    scope as unknown as ScopeService,
+    access as unknown as FeeAccountAccess,
     years as unknown as AcademicYearDirectory,
     audit as unknown as AuditService,
     { todayIst: () => '2026-06-01' } as unknown as Clock,
@@ -134,7 +131,7 @@ function build(
     accounts,
     audit,
     years,
-    scope,
+    access,
     update,
     setLineDiscount,
     upsertInstalments,
@@ -165,7 +162,7 @@ describe('FeeAccountEditService.setConcession', () => {
       additionalConcessionAmount: '200.00',
       concessionNote: ' Sibling ',
     });
-    expect(t.order).toEqual(['account-read', 'account-read', 'structure-held', 'account-locked']);
+    expect(t.order).toEqual(['account-read', 'structure-held', 'account-locked']);
     expect(t.update).toHaveBeenCalledWith(
       tx,
       'acc-1',

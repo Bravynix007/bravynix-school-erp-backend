@@ -78,3 +78,24 @@ describe('ClassDirectory.ofPredefined', () => {
     expect(idsOfPredefined).toHaveBeenCalledWith(tx, ['p-1', 'p-2']);
   });
 });
+
+const findClass = (found?: { institution_id: string; display_name: string }) => {
+  const read = vi.fn<ClassRepository['find']>().mockResolvedValue(found as never);
+  return { directory: new ClassDirectory({ find: read } as unknown as ClassRepository), read };
+};
+
+describe('ClassDirectory.displayNameOf', () => {
+  it('is the name the class is shown with', async () => {
+    const t = findClass({ institution_id: 'institution-1', display_name: '9th Grade' });
+    expect(await t.directory.displayNameOf(tx, 'class-9', 'institution-1')).toBe('9th Grade');
+    expect(t.read).toHaveBeenCalledWith(tx, 'class-9');
+  });
+
+  it('is undefined for a class the caller cannot see, and for one of another Institution', async () => {
+    expect(
+      await findClass().directory.displayNameOf(tx, 'class-9', 'institution-1'),
+    ).toBeUndefined();
+    const abroad = findClass({ institution_id: 'institution-2', display_name: '9th Grade' });
+    expect(await abroad.directory.displayNameOf(tx, 'class-9', 'institution-1')).toBeUndefined();
+  });
+});

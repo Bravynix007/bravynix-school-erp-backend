@@ -150,6 +150,31 @@ export function planEdited(
   return fillOldestFirst(plan, given, paid);
 }
 
+/**
+ * The instalments of an account with what has been paid spread over them again, oldest first: the amounts due stay as
+ * they are (a payment, or the cancelling of a receipt, never changes what is owed).
+ */
+export function repaid(
+  held: readonly {
+    instalmentNo: number;
+    dueDate: string;
+    amountDue: bigint;
+    overridden: boolean;
+  }[],
+  paid: bigint,
+): PlannedInstalment[] {
+  return fillOldestFirst(
+    held,
+    new Map(
+      held.map((entry) => [
+        entry.instalmentNo,
+        { amount: entry.amountDue, overridden: entry.overridden },
+      ]),
+    ),
+    paid,
+  );
+}
+
 function fillOldestFirst(
   plan: readonly { instalmentNo: number; dueDate: string }[],
   amounts: ReadonlyMap<number, { amount: bigint; overridden: boolean }>,

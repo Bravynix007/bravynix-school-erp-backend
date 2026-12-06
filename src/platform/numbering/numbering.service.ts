@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { Tx } from '../database/index.js';
 import {
+  FEE_RECEIPT_WIDTH,
   PLATFORM_INVOICE_WIDTH,
   SequenceType,
   financialYearOf,
+  feeReceiptPrefix,
   formatNumber,
   platformInvoicePrefix,
 } from './numbering.rules.js';
@@ -23,27 +25,51 @@ export class NumberSequenceService {
   async nextPlatformInvoice(tx: Tx, day: string): Promise<string> {
     const year = financialYearOf(day);
     const prefix = platformInvoicePrefix(year);
-    const issued = await this.take(tx, SequenceType.PlatformInvoice, year.key, prefix);
-    return formatNumber(prefix, issued, PLATFORM_INVOICE_WIDTH);
+    const taken = await this.take(tx, SequenceType.PlatformInvoice, year.key, prefix);
+    return formatNumber(taken.prefix, taken.issued, PLATFORM_INVOICE_WIDTH);
+  }
+
+  /**
+   * The next receipt number of an Institution's academic year, for example `GVS/2026-27/000123`, and the number alone
+   * (`receipt_seq`). The counter starts at 1 each year. The prefix is frozen when the year's first receipt is numbered,
+   * so a later change of the Institution's code never makes two spellings in one year.
+   */
+  async nextFeeReceipt(
+    tx: Tx,
+    scope: { societyId: string; institutionId: string; institutionCode: string; yearLabel: string },
+  ): Promise<{ receiptNo: string; receiptSeq: number }> {
+    const taken = await this.take(
+      tx,
+      SequenceType.FeeReceipt,
+      scope.yearLabel,
+      feeReceiptPrefix(scope.institutionCode, scope.yearLabel),
+      scope,
+    );
+    return {
+      receiptNo: formatNumber(taken.prefix, taken.issued, FEE_RECEIPT_WIDTH),
+      receiptSeq: taken.issued,
+    };
   }
 
   /**
    * One insert that either starts the counter at 1 or moves it on; both lock
-   * the row, and the `returning` clause reads the number this call took.
+   * the row, and the `returning` clause reads the number this call took and the
+   * prefix the counter holds (the one it was started with).
    */
   private async take(
     tx: Tx,
     type: SequenceType,
     periodKey: string,
     prefix: string,
-  ): Promise<number> {
-    const { rows } = await sql<{ issued: number }>`
-      insert into number_sequences (sequence_type, period_key, prefix, next_value)
-      values (${type}, ${periodKey}, ${prefix}, 2)
+    owner?: { societyId: string; institutionId: string },
+  ): Promise<{ issued: number; prefix: string }> {
+    const { rows } = await sql<{ issued: number; prefix: string }>`
+      insert into number_sequences (sequence_type, society_id, institution_id, period_key, prefix, next_value)
+      values (${type}, ${owner?.societyId ?? null}, ${owner?.institutionId ?? null}, ${periodKey}, ${prefix}, 2)
       on conflict on constraint uq_number_sequences_scope
       do update set next_value = number_sequences.next_value + 1
-      returning next_value - 1 as issued
+      returning next_value - 1 as issued, prefix
     `.execute(tx);
-    return Number(rows[0]!.issued);
+    return { issued: Number(rows[0]!.issued), prefix: rows[0]!.prefix };
   }
 }

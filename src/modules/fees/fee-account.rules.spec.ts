@@ -5,6 +5,7 @@ import {
   linesFor,
   planEdited,
   planInstalments,
+  repaid,
   splitEqually,
 } from './fee-account.rules.js';
 
@@ -274,5 +275,51 @@ describe('discountRoom', () => {
   it('is nothing for an account with nothing left, and undefined for a category it has no line for', () => {
     expect(discountRoom(lines, 'tuition', 3_900_000n)).toBe(0n);
     expect(discountRoom(lines, 'books', 0n)).toBeUndefined();
+  });
+});
+
+describe('repaid', () => {
+  const held = [
+    { instalmentNo: 1, dueDate: '2026-06-15', amountDue: 3000n, overridden: false },
+    { instalmentNo: 2, dueDate: '2026-09-15', amountDue: 1000n, overridden: true },
+    { instalmentNo: 3, dueDate: '2026-12-15', amountDue: 5000n, overridden: true },
+  ];
+
+  it('fills what was paid into the oldest instalment first, and leaves what is due as it was', () => {
+    expect(repaid(held, 4500n)).toEqual([
+      {
+        instalmentNo: 1,
+        dueDate: '2026-06-15',
+        amountDue: 3000n,
+        amountPaid: 3000n,
+        overridden: false,
+      },
+      {
+        instalmentNo: 2,
+        dueDate: '2026-09-15',
+        amountDue: 1000n,
+        amountPaid: 1000n,
+        overridden: true,
+      },
+      {
+        instalmentNo: 3,
+        dueDate: '2026-12-15',
+        amountDue: 5000n,
+        amountPaid: 500n,
+        overridden: true,
+      },
+    ]);
+  });
+
+  it('empties every instalment for nothing paid, and fills every one for everything', () => {
+    expect(repaid(held, 0n).map((entry) => entry.amountPaid)).toEqual([0n, 0n, 0n]);
+    expect(repaid(held, 9000n).map((entry) => entry.amountPaid)).toEqual([3000n, 1000n, 5000n]);
+  });
+
+  it('fills again from the oldest when a payment is taken off', () => {
+    const before = repaid(held, 4500n).map((entry) => entry.amountPaid);
+    const after = repaid(held, 4500n - 2000n).map((entry) => entry.amountPaid);
+    expect(before).toEqual([3000n, 1000n, 500n]);
+    expect(after).toEqual([2500n, 0n, 0n]);
   });
 });

@@ -19,6 +19,16 @@ export interface FeeListedStudent extends FeeStudent {
   rollNumber: string;
 }
 
+/** The student of an enrolment as a receipt names them. */
+export interface FeeStudentName {
+  firstName: string;
+  lastName: string | null;
+  admissionNo: string | null;
+  classId: string;
+  /** The section of the enrolment's latest placement; `null` when it was never placed. */
+  sectionId: string | null;
+}
+
 export type FeeStudentSortField = 'name' | 'rollNumber' | 'admissionNo';
 
 /**
@@ -62,6 +72,9 @@ export abstract class FeePeople {
    * own child (404 for any other, 403 `CHILD_ACCESS_BLOCKED` for a blocked one). 404 for a student out of reach.
    */
   abstract contextOf(principal: Principal, studentId: string): Promise<InstitutionContext>;
+
+  /** Who an enrolment is, for a receipt to name: the student, the class of the enrolment and the section now. */
+  abstract describe(tx: Tx, studentEnrolmentId: string): Promise<FeeStudentName | undefined>;
 
   /** The student's active enrolment in the year, if they have one. */
   abstract enrolmentIn(
