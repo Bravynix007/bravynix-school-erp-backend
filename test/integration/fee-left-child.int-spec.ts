@@ -264,6 +264,36 @@ describe('a parent of a student who has left', () => {
       expect((await feesTab(parentToken)).status).toBe(404);
     });
 
+    it('does not open once the account is closed, though a balance is still on it', async () => {
+      const made = await pay();
+      await drain();
+      succeeded(await leave(), 200, 'leave');
+      expect((await feesTab(parentToken)).status).toBe(200);
+      await database.transaction(asOwner(), (tx) =>
+        sql`update student_fee_accounts set account_status = 0 where id = ${account}`.execute(tx),
+      );
+      expect((await feesTab(parentToken)).status).toBe(404);
+      expect((await receipt(made.id, parentToken)).status).toBe(404);
+      expect((await download(made.id, parentToken)).status).toBe(404);
+      const parent = (await signInMobile(t, parentEmail)).contexts.find((c) => c.roleCode === 5);
+      expect(parent?.children ?? []).toEqual([]);
+    });
+
+    it('does not open for a guardian whose link was ended: the child is theirs no more', async () => {
+      const made = await pay();
+      await drain();
+      succeeded(await leave(), 200, 'leave');
+      expect((await feesTab(parentToken)).status).toBe(200);
+      await database.transaction(asOwner(), (tx) =>
+        sql`update student_guardians set status = 0 where student_id = ${diya.id}`.execute(tx),
+      );
+      expect((await feesTab(parentToken)).status).toBe(404);
+      expect((await receipt(made.id, parentToken)).status).toBe(404);
+      expect((await download(made.id, parentToken)).status).toBe(404);
+      const parent = (await signInMobile(t, parentEmail)).contexts.find((c) => c.roleCode === 5);
+      expect(parent?.children ?? []).toEqual([]);
+    });
+
     it('asks an admin the same as before: the Fees tab of a student who left is theirs', async () => {
       succeeded(await leave(), 200, 'leave');
       expect((await feesTab(owner.token)).status).toBe(200);

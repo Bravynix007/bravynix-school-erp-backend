@@ -279,6 +279,27 @@ describe('the receipt PDF', () => {
       expect(bytes.length).toBe(file.size_bytes);
     });
 
+    it('writes the name of a student in an Indian script in its own font, not as question marks', async () => {
+      const current = (await api('get', `/v1/students/${diya.id}`, owner.token)).body.data as {
+        version: number;
+      };
+      succeeded(
+        await api('patch', `/v1/students/${diya.id}`, owner.token, {
+          version: current.version,
+          firstName: 'आशा',
+          lastName: 'ರಾವ್',
+        }),
+        200,
+        'rename',
+      );
+      const made = await pay();
+      await drain();
+      const link = await download(made.id);
+      const bytes = Buffer.from((await fetchPdf(link.data!.url)).body as Buffer).toString('latin1');
+      expect(bytes).toContain('NotoSansDevanagari');
+      expect(bytes).toContain('NotoSansKannada');
+    });
+
     it('does not draw a receipt twice, and a job that is claimed again finds the file it made', async () => {
       const made = await pay();
       await drain();
