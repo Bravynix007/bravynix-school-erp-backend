@@ -51,6 +51,7 @@ function build(
     student?: object | undefined;
     institution?: object | undefined;
     fileRefused?: boolean;
+    firstLabel?: string;
   } = {},
 ) {
   const order: string[] = [];
@@ -76,6 +77,7 @@ function build(
     order.push('receipt-inserted');
     return Promise.resolve({ id: 'rec-1', ...values } as unknown as FeeReceiptRow);
   });
+  const labelOf = vi.fn<FeeReceiptRepository['labelOf']>().mockResolvedValue(options.firstLabel);
   const set = vi.fn<FeeAccountPaid['set']>((_tx, _by, held, paid) => {
     order.push('paid-set');
     return Promise.resolve({
@@ -142,7 +144,7 @@ function build(
         .mockResolvedValue({ tenant: { societyId: 'soc' } } as never),
     } as unknown as FeeAccountAccess,
     accounts as unknown as FeeAccountRepository,
-    { insert } as unknown as FeeReceiptRepository,
+    { insert, labelOf } as unknown as FeeReceiptRepository,
     { set } as unknown as FeeAccountPaid,
     people as unknown as FeePeople,
     institutions as unknown as InstitutionDirectory,
@@ -161,6 +163,7 @@ function build(
     insert,
     set,
     nextFeeReceipt,
+    labelOf,
     requireReady,
     audit,
     run,
