@@ -214,7 +214,11 @@ describe('a parent of a student who has left', () => {
           .subarray(0, 5)
           .toString(),
       ).toBe('%PDF-');
-      expect((await api('get', `/v1/students/${diya.id}`, parentToken)).status).toBe(404);
+      // The profile is no parent endpoint; the attendance calendar is, and it stays shut for a child who has left.
+      expect((await api('get', `/v1/students/${diya.id}`, parentToken)).status).toBe(403);
+      expect(
+        (await api('get', `/v1/students/${diya.id}/attendance?month=2026-05`, parentToken)).status,
+      ).toBe(404);
       const paying = await request(t.app.getHttpServer())
         .post(`/v1/fee-accounts/${account}/payments`)
         .set('Authorization', `Bearer ${parentToken}`)
