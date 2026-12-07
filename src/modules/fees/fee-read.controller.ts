@@ -7,7 +7,7 @@ import { RoleCode } from '../../common/auth/roles.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
 import { FeeAccountQueryDto, FeeSummaryQueryDto } from './fee-read.dto.js';
-import type { FeeAccountTabResource, FeeSummaryResource } from './fee-read.resource.js';
+import type { FeeAccountResource, FeeSummaryResource } from './fee-read.resource.js';
 import { FeeReadService } from './fee-read.service.js';
 
 /** FEE-06 and FEE-07 (API design 9.9, 10.19): the fees of a class, and a student's Fees tab (PRD 8.1, 8.3). */
@@ -34,14 +34,14 @@ export class FeeReadController {
     roles: [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin, RoleCode.StudentParent],
     scope: 'institution',
     operationId: 'FEE-07',
-    rule: 'A student’s Fees tab for a year: summary, breakdown, instalments with their status today, receipts and the Institution’s years to choose among; 200 with no data and code NO_FEE_STRUCTURE when no structure bills the student; an Owner or an Admin of the Institution, a parent for their own child only, without the concession note and the receipts’ notes (404 for another child, 403 CHILD_ACCESS_BLOCKED when blocked); a teacher is 403',
+    rule: 'A student’s Fees tab for a year: summary, breakdown, instalments with their status today, receipts; the years to choose among (those the student has an account in, closed ones too, and the current one) come in `meta.years`, with or without an account; 200 with no data and code NO_FEE_STRUCTURE when no structure bills the student; an Owner or an Admin of the Institution, a parent for their own child only, without the concession note and the receipts’ notes (404 for another child, 403 CHILD_ACCESS_BLOCKED when blocked); a teacher is 403',
   })
   @Get('students/:studentId/fee-account')
   accountOf(
     @CurrentPrincipal() principal: Principal,
     @Param('studentId', UuidParamPipe) studentId: string,
     @Query() query: FeeAccountQueryDto,
-  ): Promise<ApiResult<FeeAccountTabResource | null>> {
+  ): Promise<ApiResult<FeeAccountResource | null>> {
     return this.reads.accountOf(principal, studentId, query);
   }
 }

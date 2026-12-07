@@ -420,6 +420,17 @@ export class StudentRepository {
     return row?.id;
   }
 
+  /** The IDs of the student's active enrolments, one for each academic year they were placed in. */
+  async enrolmentIdsOf(tx: Tx, studentId: string): Promise<string[]> {
+    const rows = await tx
+      .selectFrom('student_enrolments')
+      .select('id')
+      .where('student_id', '=', studentId)
+      .where('status', '=', 1)
+      .execute();
+    return rows.map((row) => row.id);
+  }
+
   /** The student of an enrolment. */
   async studentOfEnrolment(tx: Tx, enrolmentId: string): Promise<string | undefined> {
     const row = await tx

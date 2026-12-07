@@ -21,7 +21,12 @@ export interface WarningMeta {
   warnings: string[];
 }
 
-export type ResultMeta = ListMeta | WarningMeta;
+/** The academic years a screen offers to be chosen among, beside an answer that is about one of them (FEE-07). */
+export interface YearsMeta {
+  years: { id: string; name: string; isCurrent: boolean }[];
+}
+
+export type ResultMeta = ListMeta | WarningMeta | YearsMeta;
 
 /** The meta of a write that went through with these warnings. */
 export const warnings = (...codes: string[]): WarningMeta => ({ warnings: codes });
