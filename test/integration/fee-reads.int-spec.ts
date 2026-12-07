@@ -127,17 +127,17 @@ describe('fee reads', () => {
   const pay = async (
     student: SchoolStudent,
     amount: string,
-    fields: { note?: string; cancelled?: string; paidDate?: string } = {},
+    fields: { note?: string; cancelled?: string; paidDate?: string; reference?: string } = {},
   ) => {
     const id = await accountId(student);
     const receipt = (
       await run(
         sql<{ id: string }>`insert into fee_receipts
             (society_id, institution_id, academic_year_id, fee_account_id, receipt_no, receipt_seq, amount,
-             paid_date, payment_mode, receipt_snapshot, note, created_by, updated_by)
+             paid_date, payment_mode, reference_no, receipt_snapshot, note, created_by, updated_by)
           values (${societyId}, ${first}, ${year}, ${id}, ${`T/${randomUUID().slice(0, 8)}`},
                   ${Math.floor(Math.random() * 1_000_000)}, ${amount}, ${fields.paidDate ?? '2026-05-20'}, 1,
-                  '{}'::jsonb, ${fields.note ?? null}, ${owner.person}, ${owner.person})
+                  ${fields.reference ?? null}, '{}'::jsonb, ${fields.note ?? null}, ${owner.person}, ${owner.person})
           returning id`,
       )
     ).rows[0]!;
@@ -423,7 +423,7 @@ describe('fee reads', () => {
   describe('FEE-07 a student’s Fees tab', () => {
     it('shows the summary, the breakdown, the instalments with their status today and the receipts', async () => {
       await structure();
-      await pay(diya, '9000.00', { note: 'Paid at the desk' });
+      await pay(diya, '9000.00', { note: 'Paid at the desk', reference: 'UPI-8841' });
       const res = await tab(diya);
       expect([res.status, res.body.code]).toEqual([200, 'OK']);
       const data = res.body.data as unknown as {
@@ -439,6 +439,8 @@ describe('fee reads', () => {
         receipts: { amount: string; note?: string; isPdfReady: boolean; receiptStatus: number }[];
       };
       expect(data.id).toBe(await accountId(diya));
+      // The years to choose among come in `meta`, since a parent cannot read AY-01.
+      expect(res.body.meta).toEqual({ years: [{ id: year, name: '2026-2027', isCurrent: true }] });
       expect(data.summary).toEqual({
         totalPayableAmount: '40000.00',
         paidAmount: '9000.00',
@@ -466,7 +468,13 @@ describe('fee reads', () => {
         [4, '10000.00', '0.00', 'upcoming'],
       ]);
       expect(data.receipts).toMatchObject([
-        { amount: '9000.00', note: 'Paid at the desk', isPdfReady: false, receiptStatus: 1 },
+        {
+          amount: '9000.00',
+          note: 'Paid at the desk',
+          referenceNo: 'UPI-8841',
+          isPdfReady: false,
+          receiptStatus: 1,
+        },
       ]);
     });
 
@@ -482,6 +490,58 @@ describe('fee reads', () => {
         ['1000.00', 1],
       ]);
       expect(data.receipts[0]!.cancelReason).toBe('Wrong student');
+    });
+
+    it('offers the years the student has an account in, a closed one too, and the current one, newest first, with or without an account in the year asked for', async () => {
+      await structure();
+      // The year of the account is closed, and a new one is current: arrears are still read (and paid) on the old one.
+      await run(sql`update academic_years set status = 0, is_current = false where id = ${year}`);
+      const next = await kit.year(owner.token, first, {
+        name: '2027-2028',
+        startDate: '2027-04-01',
+        endDate: '2028-03-31',
+      });
+      const expected = {
+        years: [
+          { id: next, name: '2027-2028', isCurrent: true },
+          { id: year, name: '2026-2027', isCurrent: false },
+        ],
+      };
+      for (const token of [owner.token, parentToken]) {
+        const old = await tab(diya, `?academicYearId=${year}`, token);
+        expect([old.status, old.body.code]).toEqual([200, 'OK']);
+        expect(old.body.meta).toEqual(expected);
+        // No account in the current year: no data, and still the list, so the parent can go back to the old one.
+        const current = await tab(diya, '', token);
+        expect([current.status, current.body.code, current.body.data]).toEqual([
+          200,
+          'NO_FEE_STRUCTURE',
+          null,
+        ]);
+        expect(current.body.meta).toEqual(expected);
+      }
+    });
+
+    it('does not offer a year whose only account is closed', async () => {
+      await structure();
+      // The account of the old year is closed (its structure was taken off), and a new year is current.
+      await run(
+        sql`update student_fee_accounts set account_status = 0 where id = ${await accountId(diya)}`,
+      );
+      const next = await kit.year(owner.token, first, {
+        name: '2027-2028',
+        startDate: '2027-04-01',
+        endDate: '2028-03-31',
+      });
+      await run(sql`update academic_years set is_current = false where id = ${year}`);
+      await run(sql`update academic_years set is_current = true where id = ${next}`);
+      for (const token of [owner.token, parentToken]) {
+        const res = await tab(diya, '', token);
+        expect([res.status, res.body.code, res.body.data]).toEqual([200, 'NO_FEE_STRUCTURE', null]);
+        expect(res.body.meta).toEqual({
+          years: [{ id: next, name: '2027-2028', isCurrent: true }],
+        });
+      }
     });
 
     it('says NO_FEE_STRUCTURE for a student no structure bills, for a closed account, and for a year they have no account in', async () => {
@@ -511,7 +571,7 @@ describe('fee reads', () => {
 
     it('shows a parent their own child’s fees without the concession note and the receipts’ notes', async () => {
       await structure();
-      await pay(diya, '1000.00', { note: 'Internal remark' });
+      await pay(diya, '1000.00', { note: 'Internal remark', reference: 'CHQ-204' });
       await run(
         sql`update student_fee_accounts set additional_concession_amount = 500.00,
                    concession_note = 'Staff child', total_payable_amount = 39500.00
@@ -527,9 +587,12 @@ describe('fee reads', () => {
       expect(res.status).toBe(200);
       const parent = res.body.data as unknown as typeof admin1;
       expect(parent.breakdown).toMatchObject({ additionalConcessionAmount: '500.00' });
+      expect(res.body.meta).toEqual({ years: [{ id: year, name: '2026-2027', isCurrent: true }] });
       expect(parent.breakdown).not.toHaveProperty('concessionNote');
       expect(parent.receipts[0]).not.toHaveProperty('note');
       expect(parent.receipts[0]).not.toHaveProperty('cancelReason');
+      // The reference is on the receipt the parent holds (FEE-13 shows it to them as well).
+      expect(parent.receipts[0]).toHaveProperty('referenceNo', 'CHQ-204');
       expect(JSON.stringify(res.body)).not.toContain('Staff child');
       expect(JSON.stringify(res.body)).not.toContain('Internal remark');
     });

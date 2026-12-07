@@ -70,6 +70,15 @@ export class AcademicYearDirectory {
     return rows.map((row) => ({ id: row.id, name: row.name, isCurrent: row.is_current }));
   }
 
+  /**
+   * The years among `ids` (closed ones too, as a closed year still holds arrears) and the current one, the one that
+   * starts latest first, for a screen that offers the years something exists in.
+   */
+  async choicesAmong(tx: Tx, institutionId: string, ids: readonly string[]): Promise<YearChoice[]> {
+    const rows = await this.years.among(tx, institutionId, ids);
+    return rows.map((row) => ({ id: row.id, name: row.name, isCurrent: row.is_current }));
+  }
+
   /** The current academic year of the Institution, or `null` when none is set. */
   async currentId(tx: Tx, institutionId: string): Promise<string | null> {
     return (await this.years.currentOf(tx, institutionId))?.id ?? null;

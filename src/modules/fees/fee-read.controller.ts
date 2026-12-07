@@ -34,7 +34,7 @@ export class FeeReadController {
     roles: [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin, RoleCode.StudentParent],
     scope: 'institution',
     operationId: 'FEE-07',
-    rule: 'A student’s Fees tab for a year: summary, breakdown, instalments with their status today and receipts; 200 with no data and code NO_FEE_STRUCTURE when no structure bills the student; an Owner or an Admin of the Institution, a parent for their own child only, without the concession note and the receipts’ notes (404 for another child, 403 CHILD_ACCESS_BLOCKED when blocked); a teacher is 403',
+    rule: 'A student’s Fees tab for a year: summary, breakdown, instalments with their status today, receipts; the years to choose among (those the student has an account in, closed ones too, and the current one) come in `meta.years`, with or without an account; 200 with no data and code NO_FEE_STRUCTURE when no structure bills the student; an Owner or an Admin of the Institution, a parent for their own child only, without the concession note and the receipts’ notes (404 for another child, 403 CHILD_ACCESS_BLOCKED when blocked); a teacher is 403',
   })
   @Get('students/:studentId/fee-account')
   accountOf(

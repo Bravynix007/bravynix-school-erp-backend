@@ -105,6 +105,10 @@ export class PeopleFeePeople extends FeePeople {
     return this.students.enrolmentIn(tx, studentId, academicYearId);
   }
 
+  enrolmentsOf(tx: Tx, studentId: string): Promise<string[]> {
+    return this.students.enrolmentIdsOf(tx, studentId);
+  }
+
   async guardiansOf(
     tx: Tx,
     studentEnrolmentIds: readonly string[],

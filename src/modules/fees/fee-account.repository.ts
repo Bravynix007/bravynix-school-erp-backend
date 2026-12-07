@@ -34,6 +34,7 @@ export type ReceiptRow = Pick<
   | 'amount'
   | 'paid_date'
   | 'payment_mode'
+  | 'reference_no'
   | 'receipt_status'
   | 'receipt_pdf_file_id'
   | 'note'
@@ -247,6 +248,7 @@ export class FeeAccountRepository {
         'amount',
         'paid_date',
         'payment_mode',
+        'reference_no',
         'receipt_status',
         'receipt_pdf_file_id',
         'note',
@@ -287,6 +289,19 @@ export class FeeAccountRepository {
       .where('student_enrolment_id', 'in', enrolmentIds)
       .where('account_status', '=', 1)
       .execute();
+  }
+
+  /** The academic years in which these enrolments have an open account. */
+  async yearsOfEnrolments(tx: Tx, enrolmentIds: readonly string[]): Promise<string[]> {
+    if (enrolmentIds.length === 0) return [];
+    const rows = await tx
+      .selectFrom('student_fee_accounts')
+      .select('academic_year_id')
+      .distinct()
+      .where('student_enrolment_id', 'in', enrolmentIds)
+      .where('account_status', '=', 1)
+      .execute();
+    return rows.map((row) => row.academic_year_id);
   }
 
   /** What the open accounts of these enrolments come to, as two-decimal strings. */
