@@ -1,4 +1,5 @@
 import type { InboxRow } from './notifications.repository.js';
+import { PREFERENCE_CATEGORIES } from './notifications.dto.js';
 
 /** One notice in the inbox (NTF-01, NTF-03). The screen it opens is `target`; the push text never carries more. */
 export interface NotificationResource {
@@ -33,5 +34,22 @@ export function notificationResource(row: Omit<InboxRow, 'cursorAt'>): Notificat
         : null,
     isRead: row.read_at !== null,
     readAt: row.read_at?.toISOString() ?? null,
+  };
+}
+
+/** ME-05, ME-06: every category with its push on or off; a category the person never changed is on. */
+export interface NotificationPreferencesResource {
+  categories: { category: number; pushEnabled: boolean }[];
+}
+
+export function preferencesResource(
+  rows: { category: number; push_enabled: boolean }[],
+): NotificationPreferencesResource {
+  const off = new Set(rows.filter((row) => !row.push_enabled).map((row) => row.category));
+  return {
+    categories: PREFERENCE_CATEGORIES.map((category) => ({
+      category,
+      pushEnabled: !off.has(category),
+    })),
   };
 }

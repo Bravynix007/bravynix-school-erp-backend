@@ -17,6 +17,9 @@ export const MAX_TITLE = 150;
 export const MAX_BODY = 1000;
 const MAX_SENDER = 200;
 
+/** The category of messages that are never switched off. */
+export const ACCOUNT_CATEGORY = 0;
+
 /** One person who is to get the notice, and the child it is about when it is about one. */
 export interface Receiver {
   userId: string;

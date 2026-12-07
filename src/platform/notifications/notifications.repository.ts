@@ -212,6 +212,51 @@ export class NotificationsRepository {
       .execute();
   }
 
+  /** The caller's own settings: only the categories they changed have a row. */
+  preferences(tx: Tx): Promise<{ category: number; push_enabled: boolean }[]> {
+    return tx
+      .selectFrom('notification_preferences')
+      .select(['category', 'push_enabled'])
+      .orderBy('category')
+      .execute();
+  }
+
+  /** Writes the caller's settings for the categories named; the others keep what they had. */
+  async savePreferences(
+    tx: Tx,
+    userId: string,
+    changes: { category: number; pushEnabled: boolean }[],
+    now: Date,
+  ): Promise<void> {
+    if (changes.length === 0) return;
+    await tx
+      .insertInto('notification_preferences')
+      .values(
+        changes.map((change) => ({
+          user_id: userId,
+          category: change.category,
+          push_enabled: change.pushEnabled,
+          updated_at: now,
+        })),
+      )
+      .onConflict((conflict) =>
+        conflict.columns(['user_id', 'category']).doUpdateSet((eb) => ({
+          push_enabled: eb.ref('excluded.push_enabled'),
+          updated_at: now,
+        })),
+      )
+      .execute();
+  }
+
+  /** Which of these people switched the push of this category off: one read for the whole batch. */
+  async mutedUsers(tx: Tx, category: number, userIds: string[]): Promise<string[]> {
+    if (userIds.length === 0) return [];
+    const { rows } = await sql<{ user_id: string }>`
+      select user_id from maintenance.push_muted_users(${category}::smallint, ${userIds}::uuid[])
+    `.execute(tx);
+    return rows.map((row) => row.user_id);
+  }
+
   /** Removes the tokens a provider said are no longer valid. */
   async removeDevices(tx: Tx, tokens: string[]): Promise<void> {
     if (tokens.length === 0) return;

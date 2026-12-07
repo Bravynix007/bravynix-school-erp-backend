@@ -4,6 +4,7 @@ import { JobRegistry, type ClaimedJob, type JobHandler, type JobLease } from '..
 import { NotificationsRepository } from './notifications.repository.js';
 import {
   FANOUT_BATCH,
+  ACCOUNT_CATEGORY,
   NOTIFY_JOB,
   noticeOfPayload,
   type NoticePayload,
@@ -66,8 +67,15 @@ export class NotifyProcessor implements JobHandler, OnModuleInit {
     receivers: string[],
   ): Promise<void> {
     try {
+      // Settings are read when the push is sent, once for the whole batch, so a switch made after the notice was
+      // queued is honoured. The inbox row is written either way (a muted category drops only the push).
+      const wanted = await this.database.transaction(tenant, async (tx) => {
+        if (notice.category === ACCOUNT_CATEGORY) return receivers;
+        const muted = new Set(await this.repository.mutedUsers(tx, notice.category, receivers));
+        return receivers.filter((receiver) => !muted.has(receiver));
+      });
       const devices = await this.database.transaction(tenant, (tx) =>
-        this.repository.devicesOf(tx, receivers),
+        this.repository.devicesOf(tx, wanted),
       );
       if (devices.length === 0) return;
       const messages: PushMessage[] = devices.map((device) => ({

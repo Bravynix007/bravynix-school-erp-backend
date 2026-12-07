@@ -6,9 +6,17 @@ import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import type { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
-import { ListNotificationsQueryDto, PushDeviceDto, TabQueryDto } from './notifications.dto.js';
+import {
+  ListNotificationsQueryDto,
+  NotificationPreferencesDto,
+  PushDeviceDto,
+  TabQueryDto,
+} from './notifications.dto.js';
 import { NotificationsService } from './notifications.service.js';
-import type { NotificationResource } from './notifications.resource.js';
+import type {
+  NotificationPreferencesResource,
+  NotificationResource,
+} from './notifications.resource.js';
 
 /** The people who have a phone: Owners, Admins, Teachers and Staff, and parents. A Super Admin has no inbox. */
 const MOBILE_ROLES = [
@@ -118,5 +126,34 @@ export class PushDeviceController {
   ): Promise<null> {
     await this.notifications.registerDevice(principal, body);
     return null;
+  }
+
+  @Policy({
+    roles: MOBILE_ROLES,
+    scope: 'self',
+    allowNoContext: true,
+    allowWhenBlocked: true,
+    operationId: 'ME-05',
+    rule: 'The caller’s own notification settings: every category with its push on or off',
+  })
+  @Get('notification-preferences')
+  preferences(@CurrentPrincipal() principal: Principal): Promise<NotificationPreferencesResource> {
+    return this.notifications.preferences(principal);
+  }
+
+  @Policy({
+    roles: MOBILE_ROLES,
+    scope: 'self',
+    allowNoContext: true,
+    allowWhenBlocked: true,
+    operationId: 'ME-06',
+    rule: 'Changes the caller’s own notification settings; the account category cannot be switched off',
+  })
+  @Put('notification-preferences')
+  changePreferences(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: NotificationPreferencesDto,
+  ): Promise<NotificationPreferencesResource> {
+    return this.notifications.changePreferences(principal, body);
   }
 }

@@ -1,9 +1,14 @@
 import { ApiProperty } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
+  IsObject,
   IsString,
   IsUUID,
   Length,
@@ -11,9 +16,17 @@ import {
   MaxLength,
   Min,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
 import { DEFAULT_LIMIT, MAX_LIMIT } from '../../common/pagination/pagination.js';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
+
+/**
+ * The categories a person may switch the push of off (DDD 9.8): 1 Attendance, 2 Diary, 3 Events and holidays,
+ * 4 Exam datesheets and results, 5 Fees, 6 Admission follow-ups, 7 Marks sheets, 8 Announcements, 9 AI reports,
+ * 10 Platform dues. Category 0 (login code, account, access change) is always sent and has no setting.
+ */
+export const PREFERENCE_CATEGORIES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 /** 1 Only for you, 2 All, 3 All teachers, 4 All students (DDD 9.8). */
 export const INBOX_TABS = [1, 2, 3, 4] as const;
@@ -86,4 +99,28 @@ export class PushDeviceDto {
   @MinLength(2)
   @MaxLength(5)
   language?: string;
+}
+
+/** One category of ME-06: its push on or off. Category 0 and any code outside 1 to 10 are 400. */
+export class NotificationPreferenceDto {
+  @ApiProperty({ enum: PREFERENCE_CATEGORIES, description: '1 Attendance ... 10 Platform dues' })
+  @IsInt()
+  @IsIn(PREFERENCE_CATEGORIES)
+  category!: number;
+
+  @ApiProperty()
+  @IsBoolean()
+  pushEnabled!: boolean;
+}
+
+/** ME-06 body: the categories that change; the ones left out keep what they had. */
+export class NotificationPreferencesDto {
+  @ApiProperty({ type: [NotificationPreferenceDto], minItems: 1, maxItems: 10 })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(PREFERENCE_CATEGORIES.length)
+  @IsObject({ each: true })
+  @ValidateNested({ each: true })
+  @Type(() => NotificationPreferenceDto)
+  categories!: NotificationPreferenceDto[];
 }
