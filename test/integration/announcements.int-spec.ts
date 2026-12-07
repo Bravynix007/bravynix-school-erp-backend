@@ -78,6 +78,7 @@ describe('announcements', () => {
   let sectionTen: string;
   let secondStaff: SchoolStaff;
   let colleague: SchoolStaff;
+  let meeraStaff: SchoolStaff;
   const students: Record<'ten' | 'nine' | 'second' | 'both' | 'bothSecond', string> = {
     ten: '',
     nine: '',
@@ -240,6 +241,7 @@ describe('announcements', () => {
     students.bothSecond = await student(placeSecond, second, parents.both, 'BothSecond');
 
     const meera = await kit.staff(owner.token, first, categoryId, { firstName: 'Meera' });
+    meeraStaff = meera;
     colleague = await kit.staff(owner.token, first, categoryId, { firstName: 'Dev' });
     secondStaff = await kit.staff(owner.token, second, categoryId, { firstName: 'Sia' });
     succeeded(
@@ -372,6 +374,19 @@ describe('announcements', () => {
       ).toBe(404);
     });
 
+    it('is 404 for a student who has left and for a staff member who is gone', async () => {
+      succeeded(
+        await api('delete', `/v1/students/${students.ten}?reason=1`, owner.token),
+        200,
+        'student left',
+      );
+      const left = await send({ audienceType: STUDENT, targetStudentId: students.ten });
+      expect(left.status).toBe(404);
+      succeeded(await api('delete', `/v1/staff/${colleague.id}`, owner.token), 200, 'staff gone');
+      const gone = await send({ audienceType: STAFF_MEMBER, targetStaffMemberId: colleague.id });
+      expect(gone.status).toBe(404);
+    });
+
     it('wants the target the type needs and no other', async () => {
       const missing = await send({ audienceType: SECTION });
       expect(missing.status).toBe(403);
@@ -451,6 +466,26 @@ describe('announcements', () => {
         ).status,
       ).toBe(404);
     });
+
+    it('refuses a colleague of another Institution the teacher reaches as an extra one (403, not 404), and a student or section there', async () => {
+      succeeded(
+        await api('put', `/v1/staff/${meeraStaff.id}/institutions`, owner.token, {
+          institutionIds: [second],
+        }),
+        200,
+        'extra Institution',
+      );
+      const refused = await send(
+        { audienceType: STAFF_MEMBER, targetStaffMemberId: secondStaff.id },
+        tokens.teacher!,
+      );
+      expect([refused.status, refused.body.code]).toEqual([403, 'AUDIENCE_NOT_ALLOWED']);
+      const student = await send(
+        { audienceType: STUDENT, targetStudentId: students.second },
+        tokens.teacher!,
+      );
+      expect([student.status, student.body.code]).toEqual([403, 'AUDIENCE_NOT_ALLOWED']);
+    });
   });
 
   describe('who may call it', () => {
@@ -516,6 +551,25 @@ describe('announcements', () => {
         async (tx) => (await sql`select id from announcements`.execute(tx)).rows,
       );
       expect(elsewhere).toEqual([]);
+    });
+
+    it('shows a Society-wide announcement to the Owner and to no Admin or teacher', async () => {
+      await sent({});
+      await sent({ institutionId: first, title: 'Only first' });
+      const read = (personId: string, roleCode: number, institutionIds: string[]) =>
+        database.transaction({ personId, roleCode, societyId, institutionIds }, async (tx) =>
+          (
+            await sql<{
+              institution_id: string | null;
+            }>`select institution_id from announcements`.execute(tx)
+          ).rows
+            .map((row) => row.institution_id)
+            .toSorted(),
+        );
+      expect(await read(owner.person, 2, [first, second])).toEqual([first, null].toSorted());
+      expect(await read(firstAdmin.person, 3, [first])).toEqual([first]);
+      expect(await read(secondAdmin.person, 3, [second])).toEqual([]);
+      expect(await read(meeraStaff.person.id, 4, [first])).toEqual([first]);
     });
 
     it('is never changed or removed by the app role', async () => {
