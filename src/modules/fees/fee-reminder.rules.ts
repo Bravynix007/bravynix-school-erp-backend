@@ -9,19 +9,6 @@ export const REMIND_DAYS_BEFORE = 3;
  */
 export const OVERDUE_LOOK_BACK_DAYS = 7;
 
-/**
- * The hours of the IST day (0 to 23) in which the daily sweep runs, from 8 am up to 9 pm, so a phone is not woken at
- * night (owner decision of 6 Dec 2026). A sweep that did not run in the window is not made up at night: the next day's
- * catches an overdue instalment, which has a look-back.
- */
-export const SWEEP_FROM_HOUR_IST = 8;
-export const SWEEP_UNTIL_HOUR_IST = 21;
-
-/** Whether the IST hour (0 to 23) is inside the hours reminders go out in. */
-export function isReminderHour(hourIst: number): boolean {
-  return hourIst >= SWEEP_FROM_HOUR_IST && hourIst < SWEEP_UNTIL_HOUR_IST;
-}
-
 /** The weekly list of overdue students goes out on this day of the week (0 is Sunday): Monday. */
 export const WEEKLY_LIST_DAY = 1;
 

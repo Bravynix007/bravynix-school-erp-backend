@@ -772,6 +772,14 @@ describe('admissions (PRD 7.13, API design 10.29)', () => {
         );
       expect(await change(mine.id)).toBe(1n);
       expect(await change(bens.id)).toBe(0n);
+      // A teacher cannot hand their own enquiry to a colleague: the new row must still be theirs.
+      await expect(
+        database.transaction(asRole(TEACHER, [first], anna.person.id), (tx) =>
+          sql`update admission_enquiries set assigned_staff_member_id = ${ben.id} where id = ${mine.id}`.execute(
+            tx,
+          ),
+        ),
+      ).rejects.toThrow(/row-level security/);
       await expect(
         database.transaction(asRole(2, [first]), (tx) =>
           sql`update admission_enquiries set converted_student_id = ${newId()}, converted_at = now() where id = ${mine.id}`.execute(
@@ -824,6 +832,52 @@ describe('admissions (PRD 7.13, API design 10.29)', () => {
       // The same day again writes nothing twice.
       await sweepAndWrite();
       expect(await inbox(annaToken)).toHaveLength(1);
+    });
+
+    it('writes no notice for a deactivated staff member', async () => {
+      await added({ followUpDate: TODAY, assignedStaffMemberId: anna.id });
+      expect((await api('delete', `/v1/staff/${anna.id}`, owner.token)).status).toBe(200);
+      // The Institution still has an assigned enquiry due, so its job is queued; the job finds no one to tell.
+      expect(await sweepAndWrite()).toBe(1);
+      const notices = await database.transaction(
+        asRole(2, [first], anna.person.id),
+        async (tx) =>
+          (await sql<{ n: string }>`select count(*) as n from inbox_items`.execute(tx)).rows[0]!.n,
+      );
+      expect(Number(notices)).toBe(0);
+    });
+
+    it('queues nothing for an Institution whose only due enquiry has no one assigned', async () => {
+      await added({ followUpDate: TODAY, institutionId: second, classId: otherClassId });
+      expect(await sweepAndWrite()).toBe(0);
+    });
+
+    it('does not remind an Admitted or closed enquiry, even one that kept its follow-up date', async () => {
+      const kept = await admitted({ followUpDate: TODAY, assignedStaffMemberId: anna.id });
+      const lost = await added({ followUpDate: TODAY, assignedStaffMemberId: anna.id });
+      await follow(lost.id, { version: lost.version, enquiryStatus: 6 });
+      await database.transaction(asRole(2, [first]), (tx) =>
+        sql`update admission_enquiries set follow_up_date = ${TODAY} where id in (${kept.id}, ${lost.id})`.execute(
+          tx,
+        ),
+      );
+      expect(await sweepAndWrite()).toBe(0);
+      expect(await inbox(annaToken)).toEqual([]);
+    });
+
+    it('tells the staff member again when the same enquiry is moved to a later day', async () => {
+      const one = await added({ followUpDate: TODAY, assignedStaffMemberId: anna.id });
+      expect(await sweepAndWrite()).toBe(1);
+      const moved = await follow(one.id, {
+        version: 1,
+        enquiryStatus: 2,
+        followUpDate: '2026-12-06',
+      });
+      expect(moved.status).toBe(200);
+      t.clock.set('2026-12-06T05:00:00.000Z');
+      expect(await sweepAndWrite()).toBe(1);
+      t.clock.set(`${TODAY}T05:00:00.000Z`);
+      expect(await inbox(annaToken)).toHaveLength(2);
     });
 
     it('queues nothing on a day with no follow-up, and tells the next day’s enquiries on that day', async () => {
