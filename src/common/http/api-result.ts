@@ -26,7 +26,12 @@ export interface YearsMeta {
   years: { id: string; name: string; isCurrent: boolean }[];
 }
 
-export type ResultMeta = ListMeta | WarningMeta | YearsMeta;
+/** The cards of the home screen that could not be computed; the rest of the answer is whole (API design 10.27). */
+export interface FailedCardsMeta {
+  failedCards: string[];
+}
+
+export type ResultMeta = ListMeta | WarningMeta | YearsMeta | FailedCardsMeta;
 
 /** The meta of a write that went through with these warnings. */
 export const warnings = (...codes: string[]): WarningMeta => ({ warnings: codes });

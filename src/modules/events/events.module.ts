@@ -13,6 +13,6 @@ import { HolidayCalendar } from './holiday-calendar.js';
   imports: [FilesModule, MastersModule, AcademicSetupModule, NotificationsModule],
   controllers: [EventController],
   providers: [EventRepository, EventService, HolidayCalendar],
-  exports: [HolidayCalendar],
+  exports: [HolidayCalendar, EventService],
 })
 export class EventsModule {}

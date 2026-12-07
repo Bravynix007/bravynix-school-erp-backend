@@ -59,6 +59,7 @@ import { StaffIdentityController } from './staff-identity.controller.js';
 import { StaffIdentityService } from './staff-identity.service.js';
 import { StaffContext } from './staff-context.js';
 import { StaffController } from './staff.controller.js';
+import { HomeCounts } from './home-counts.service.js';
 import { StaffRepository } from './staff.repository.js';
 import { StaffService } from './staff.service.js';
 import { StudentClassroomService } from './student-classroom.service.js';
@@ -105,6 +106,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     ImportController,
   ],
   providers: [
+    HomeCounts,
     StaffRepository,
     StaffContext,
     StaffService,
@@ -162,6 +164,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     { provide: StaffDirectory, useExisting: PeopleStaffDirectory },
   ],
   exports: [
+    HomeCounts,
     TeachingStaff,
     SectionStudents,
     FileReaders,

@@ -29,6 +29,6 @@ import { createPushSender } from './push-sender.factory.js';
     },
   ],
   controllers: [NotificationsController, PushDeviceController],
-  exports: [Notifications],
+  exports: [Notifications, NotificationsService],
 })
 export class NotificationsModule {}

@@ -75,6 +75,17 @@ export class PersonDirectory {
     return people;
   }
 
+  /** The first name a person gave, trimmed, or `null` when they gave none (the greeting of the home screen). */
+  async firstNameOf(id: string, db: Db = this.database.db): Promise<string | null> {
+    const user = await db
+      .selectFrom('users')
+      .select('first_name')
+      .where('id', '=', id)
+      .executeTakeFirst();
+    const name = user?.first_name?.trim();
+    return name ? name : null;
+  }
+
   /** The sign-in emails of these people, by ID, for the one screen that shows a staff member's login to an admin. */
   async emails(ids: readonly string[], db: Db = this.database.db): Promise<Map<string, string>> {
     const wanted = [...new Set(ids)];

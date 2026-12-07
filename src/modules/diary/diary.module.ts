@@ -10,5 +10,6 @@ import { DiaryService } from './diary.service.js';
   imports: [AcademicSetupModule, NotificationsModule],
   controllers: [DiaryController],
   providers: [DiaryRepository, DiaryService],
+  exports: [DiaryService],
 })
 export class DiaryModule {}

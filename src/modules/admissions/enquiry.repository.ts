@@ -39,6 +39,8 @@ export interface EnquiryFilter {
   academicYearId?: string;
   statuses?: readonly number[];
   q?: string;
+  /** Only enquiries with a follow-up date on or before this day. */
+  followUpBy?: string;
 }
 
 /** An open enquiry whose follow-up falls on a day, with the person who is to be told. */
@@ -115,6 +117,7 @@ export class EnquiryRepository {
     if (filter.academicYearId)
       query = query.where('e.academic_year_id', '=', filter.academicYearId);
     if (filter.statuses) query = query.where('e.enquiry_status', 'in', filter.statuses);
+    if (filter.followUpBy) query = query.where('e.follow_up_date', '<=', filter.followUpBy);
     if (filter.q) {
       const pattern = containsPattern(filter.q.toLowerCase());
       query = query.where((eb) =>

@@ -87,3 +87,44 @@ export function enquiryResource(
     ...authorStamps(row, people),
   };
 }
+
+/** An enquiry as a card of the home screen: who, for which class, where it stands and when to follow up (API design 10.27). */
+export interface EnquiryCard {
+  id: string;
+  enquiryNo: string;
+  studentName: string;
+  className: string;
+  enquiryStatus: number;
+  followUpDate: string | null;
+  assignedStaff: { id: string; name: string } | null;
+  createdAt: string;
+}
+
+/** The admissions an Owner or an Admin sees on the home screen. */
+export interface EnquiryOverview {
+  /** Open enquiries (status 1 to 4). */
+  pendingCount: number;
+  /** Up to 3 open enquiries whose follow-up date is today or earlier, the oldest date first. */
+  actionRequired: EnquiryCard[];
+  /** The 3 made last, newest first. */
+  recent: EnquiryCard[];
+}
+
+export function enquiryCard(row: EnquiryView): EnquiryCard {
+  return {
+    id: row.id,
+    enquiryNo: row.enquiry_no,
+    studentName: [row.student_first_name, row.student_last_name].filter(Boolean).join(' '),
+    className: row.class_name,
+    enquiryStatus: row.enquiry_status,
+    followUpDate: row.follow_up_date,
+    assignedStaff:
+      row.assigned_staff_member_id === null
+        ? null
+        : {
+            id: row.assigned_staff_member_id,
+            name: [row.staff_first_name, row.staff_last_name].filter(Boolean).join(' '),
+          },
+    createdAt: row.created_at.toISOString(),
+  };
+}

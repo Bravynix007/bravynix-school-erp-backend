@@ -56,3 +56,11 @@ export function adBannerResource(
     ...authorStamps(row, people),
   };
 }
+
+/** A banner of the home carousel: what the app draws, and where a tap goes (API design 10.27). */
+export interface CarouselBanner {
+  id: string;
+  title: string;
+  image: { id: string; url: string };
+  linkUrl: string | null;
+}

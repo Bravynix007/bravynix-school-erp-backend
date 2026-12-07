@@ -114,6 +114,20 @@ export class DiaryService {
   }
 
   /**
+   * HOME-01 (API design 10.27): the 3 entries a teacher wrote last at an Institution, newest day first; none for a
+   * person with no staff record there. 404 for an Institution the caller does not reach.
+   */
+  async recentOf(principal: Principal, institutionId: string): Promise<DiaryEntryResource[]> {
+    const context = await this.scope.requireInstitution(principal, institutionId);
+    const { rows, names } = await this.database.transaction(context.tenant, async (tx) => {
+      const own = await this.staff.ownRecord(tx, principal.personId);
+      const found = own ? await this.entries.recentBy(tx, institutionId, own.staffMemberId, 3) : [];
+      return { rows: found, names: await this.namesOf(tx, found, false) };
+    });
+    return this.resources(rows, names);
+  }
+
+  /**
    * DIA-05: the active subjects the caller may write the diary for in a section, so the form offers only what DIA-02
    * accepts. An Owner or Admin gets every subject of the Society; a teacher at their home Institution gets every
    * subject when they lead the section (a class teacher covers for a colleague on leave), else the subjects they
