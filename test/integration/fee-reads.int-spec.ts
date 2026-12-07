@@ -127,17 +127,17 @@ describe('fee reads', () => {
   const pay = async (
     student: SchoolStudent,
     amount: string,
-    fields: { note?: string; cancelled?: string; paidDate?: string } = {},
+    fields: { note?: string; cancelled?: string; paidDate?: string; reference?: string } = {},
   ) => {
     const id = await accountId(student);
     const receipt = (
       await run(
         sql<{ id: string }>`insert into fee_receipts
             (society_id, institution_id, academic_year_id, fee_account_id, receipt_no, receipt_seq, amount,
-             paid_date, payment_mode, receipt_snapshot, note, created_by, updated_by)
+             paid_date, payment_mode, reference_no, receipt_snapshot, note, created_by, updated_by)
           values (${societyId}, ${first}, ${year}, ${id}, ${`T/${randomUUID().slice(0, 8)}`},
                   ${Math.floor(Math.random() * 1_000_000)}, ${amount}, ${fields.paidDate ?? '2026-05-20'}, 1,
-                  '{}'::jsonb, ${fields.note ?? null}, ${owner.person}, ${owner.person})
+                  ${fields.reference ?? null}, '{}'::jsonb, ${fields.note ?? null}, ${owner.person}, ${owner.person})
           returning id`,
       )
     ).rows[0]!;
@@ -423,7 +423,7 @@ describe('fee reads', () => {
   describe('FEE-07 a student’s Fees tab', () => {
     it('shows the summary, the breakdown, the instalments with their status today and the receipts', async () => {
       await structure();
-      await pay(diya, '9000.00', { note: 'Paid at the desk' });
+      await pay(diya, '9000.00', { note: 'Paid at the desk', reference: 'UPI-8841' });
       const res = await tab(diya);
       expect([res.status, res.body.code]).toEqual([200, 'OK']);
       const data = res.body.data as unknown as {
@@ -469,7 +469,13 @@ describe('fee reads', () => {
         [4, '10000.00', '0.00', 'upcoming'],
       ]);
       expect(data.receipts).toMatchObject([
-        { amount: '9000.00', note: 'Paid at the desk', isPdfReady: false, receiptStatus: 1 },
+        {
+          amount: '9000.00',
+          note: 'Paid at the desk',
+          referenceNo: 'UPI-8841',
+          isPdfReady: false,
+          receiptStatus: 1,
+        },
       ]);
     });
 
@@ -514,7 +520,7 @@ describe('fee reads', () => {
 
     it('shows a parent their own child’s fees without the concession note and the receipts’ notes', async () => {
       await structure();
-      await pay(diya, '1000.00', { note: 'Internal remark' });
+      await pay(diya, '1000.00', { note: 'Internal remark', reference: 'CHQ-204' });
       await run(
         sql`update student_fee_accounts set additional_concession_amount = 500.00,
                    concession_note = 'Staff child', total_payable_amount = 39500.00
@@ -535,6 +541,8 @@ describe('fee reads', () => {
       expect(parent.breakdown).not.toHaveProperty('concessionNote');
       expect(parent.receipts[0]).not.toHaveProperty('note');
       expect(parent.receipts[0]).not.toHaveProperty('cancelReason');
+      // The reference is on the receipt the parent holds (FEE-13 shows it to them as well).
+      expect(parent.receipts[0]).toHaveProperty('referenceNo', 'CHQ-204');
       expect(JSON.stringify(res.body)).not.toContain('Staff child');
       expect(JSON.stringify(res.body)).not.toContain('Internal remark');
     });
