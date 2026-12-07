@@ -54,31 +54,18 @@ for (const [network, prefix] of [
 for (const [network, prefix] of [
   ['::', 128], // unspecified
   ['::1', 128], // loopback
+  ['::', 96], // IPv4-compatible, deprecated
   ['64:ff9b::', 96], // NAT64: reaches whatever the IPv4 side does
+  ['64:ff9b:1::', 48], // local-use NAT64
   ['100::', 64], // discard
   ['2001:db8::', 32], // documentation
   ['2002::', 16], // 6to4: carries an IPv4 address
   ['fc00::', 7], // unique local
   ['fe80::', 10], // link-local
+  ['fec0::', 10], // site-local, deprecated
   ['ff00::', 8], // multicast
 ] as const) {
   refused.addSubnet(network, prefix, 'ipv6');
-}
-
-/** The IPv4 address an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) stands for, or null. */
-function mappedIpv4(address: string): string | null {
-  // The URL parser writes every IPv6 address in one compressed form, with an embedded IPv4 part as two hex groups.
-  let host: string;
-  try {
-    host = new URL(`https://[${address}]/`).hostname;
-  } catch {
-    return null;
-  }
-  const match = /^\[::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})\]$/.exec(host);
-  if (!match) return null;
-  const high = Number.parseInt(match[1]!, 16);
-  const low = Number.parseInt(match[2]!, 16);
-  return `${String(high >> 8)}.${String(high & 255)}.${String(low >> 8)}.${String(low & 255)}`;
 }
 
 /**
@@ -88,10 +75,7 @@ function mappedIpv4(address: string): string | null {
 export function isPublicAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return !refused.check(address, 'ipv4');
-  if (family === 6) {
-    const mapped = mappedIpv4(address);
-    if (mapped !== null) return isPublicAddress(mapped);
-    return !refused.check(address, 'ipv6');
-  }
+  // An IPv4-mapped address (`::ffff:a.b.c.d`) is judged by the IPv4 list: BlockList applies it to that form itself.
+  if (family === 6) return !refused.check(address, 'ipv6');
   return false;
 }

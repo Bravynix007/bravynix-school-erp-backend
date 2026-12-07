@@ -1,6 +1,8 @@
 import {
   FenceImageFetcher,
   MAX_REDIRECTS,
+  httpsTransportOver,
+  pinnedLookup,
   type ResolvedAddress,
   type Resolver,
   type Transport,
@@ -42,6 +44,9 @@ function fetcherFor(
   });
   return { fetcher: new FenceImageFetcher(resolve, send, timeoutMs), resolve, send };
 }
+
+const neverResolves: Resolver = () => new Promise(() => undefined);
+const neverSends: Transport = () => new Promise(() => undefined);
 
 const refusal = async (work: Promise<unknown>) => {
   try {
@@ -214,9 +219,73 @@ describe('FenceImageFetcher (API design 18.4)', () => {
     );
   });
 
+  it('gives up on a lookup that never answers when the time allowed is over', async () => {
+    const send = vi.fn<Transport>();
+    const fetcher = new FenceImageFetcher(neverResolves, send, 50);
+    const outcome = await Promise.race([
+      refusal(fetcher.fetch('https://example.com/a.jpg')),
+      new Promise((done) => setTimeout(() => done('still waiting'), 1000)),
+    ]);
+    expect(outcome).toBeInstanceOf(UrlFetchFailed);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('gives up on a send that never answers, and on a body that stalls, when the time is over', async () => {
+    const noSend = new FenceImageFetcher(() => Promise.resolve([PUBLIC]), neverSends, 50);
+    expect(await refusal(noSend.fetch('https://example.com/a.jpg'))).toBeInstanceOf(UrlFetchFailed);
+    const stalled: TransportResponse = {
+      status: 200,
+      headers: { 'content-type': 'image/jpeg' },
+      body: (async function* () {
+        yield await Promise.resolve(JPEG);
+        await new Promise(() => undefined);
+      })(),
+      destroy: vi.fn<() => void>(),
+    };
+    const { fetcher } = fetcherFor([stalled], [PUBLIC], 50);
+    expect(await refusal(fetcher.fetch('https://example.com/a.jpg'))).toBeInstanceOf(
+      UrlFetchFailed,
+    );
+    expect(stalled.destroy).toHaveBeenCalled();
+  });
+
   it('sends no body, cookie or credential of its own: it hands the transport the address and the signal only', async () => {
     const { fetcher, send } = fetcherFor([image()]);
     await fetcher.fetch('https://example.com/a.jpg');
     expect(Object.keys(send.mock.calls[0]![0]).toSorted()).toEqual(['address', 'signal', 'url']);
+  });
+});
+
+type LookupAnswer = (error: null, address: string | ResolvedAddress[], family?: number) => void;
+
+describe('the connection to the checked address', () => {
+  const address: ResolvedAddress = { address: '93.184.216.34', family: 4 };
+
+  it('answers the checked address for any name, as a list for `all` and as one address otherwise', () => {
+    const lookup = pinnedLookup(address);
+    const plain = vi.fn<LookupAnswer>();
+    lookup('attacker.example', {}, plain);
+    expect(plain).toHaveBeenCalledExactlyOnceWith(null, '93.184.216.34', 4);
+    const all = vi.fn<LookupAnswer>();
+    lookup('attacker.example', { all: true }, all);
+    expect(all).toHaveBeenCalledExactlyOnceWith(null, [address]);
+  });
+
+  it('is what the real transport connects with', async () => {
+    const captured: { lookup?: unknown } = {};
+    const request = ((options: { lookup?: unknown }) => {
+      captured.lookup = options.lookup;
+      throw new Error('stop before any network');
+    }) as never;
+    await expect(
+      httpsTransportOver(request)({
+        url: new URL('https://example.com/a.jpg'),
+        address,
+        signal: new AbortController().signal,
+      }),
+    ).rejects.toThrow('stop before any network');
+    const answered = vi.fn<LookupAnswer>();
+    (captured.lookup as ReturnType<typeof pinnedLookup>)('example.com', { all: true }, answered);
+    expect(answered).toHaveBeenCalledExactlyOnceWith(null, [address]);
   });
 });

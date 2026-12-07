@@ -34,6 +34,19 @@ export type Transport = (input: {
   signal: AbortSignal;
 }) => Promise<TransportResponse>;
 
+/**
+ * Waits for `work` until `signal` aborts, then gives up with `UrlFetchFailed`. A lookup takes no signal and a stalled
+ * body may never end, so the time allowed is raced against them rather than hoped for.
+ */
+function within<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new UrlFetchFailed());
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new UrlFetchFailed());
+    signal.addEventListener('abort', stop, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
+
 /** Rule 3: redirects followed, each judged again from rule 1. */
 export const MAX_REDIRECTS = 3;
 /** Rule 4: the connect and total time. */
@@ -49,54 +62,61 @@ const dnsResolver: Resolver = async (host) => {
   return found.map((entry) => ({ address: entry.address, family: entry.family as 4 | 6 }));
 };
 
+type LookupCallback = (error: null, address: string | ResolvedAddress[], family?: number) => void;
+
+/**
+ * The `lookup` of the connection: whatever name is asked for, the answer is the one address that was checked. `all: true`
+ * asks for a list, a plain call for one address; both are answered.
+ */
+export function pinnedLookup(
+  address: ResolvedAddress,
+): (name: string, options: { all?: boolean }, callback: LookupCallback) => void {
+  return (_name, options, callback) => {
+    if (options.all) callback(null, [address]);
+    else callback(null, address.address, address.family);
+  };
+}
+
 /** The real send: TLS to the checked address, certificate and name checked as usual, no cookies, no credentials. */
-const httpsTransport: Transport = ({ url, address, signal }) =>
-  new Promise((resolve, reject) => {
-    const host = url.hostname.replace(/^\[|\]$/g, '');
-    const req = request(
-      {
-        host,
-        port: 443,
-        path: `${url.pathname}${url.search}`,
-        method: 'GET',
-        agent: false,
-        signal,
-        // The connection goes to the address that was checked, so a second DNS answer cannot switch it.
-        lookup: (_name, _options, callback) => {
-          // `all: true` asks for a list, a plain call for one address; both are answered.
-          const options = _options as { all?: boolean };
-          if (options.all) {
-            (callback as (e: null, a: ResolvedAddress[]) => void)(null, [address]);
-          } else {
-            (callback as (e: null, a: string, f: number) => void)(
-              null,
-              address.address,
-              address.family,
-            );
+export const httpsTransportOver =
+  (send: typeof request): Transport =>
+  ({ url, address, signal }) =>
+    new Promise((resolve, reject) => {
+      const host = url.hostname.replace(/^\[|\]$/g, '');
+      const req = send(
+        {
+          host,
+          port: 443,
+          path: `${url.pathname}${url.search}`,
+          method: 'GET',
+          agent: false,
+          signal,
+          // The connection goes to the address that was checked, so a second DNS answer cannot switch it.
+          lookup: pinnedLookup(address),
+          ...(isIP(host) === 0 ? { servername: host } : {}),
+          headers: {
+            accept: 'image/jpeg,image/png,image/webp',
+            'user-agent': 'school-erp-image-import',
+          },
+        },
+        (res) => {
+          const headers: Record<string, string | undefined> = {};
+          for (const [name, value] of Object.entries(res.headers)) {
+            headers[name] = Array.isArray(value) ? value[0] : value;
           }
+          resolve({
+            status: res.statusCode ?? 0,
+            headers,
+            body: res as AsyncIterable<Buffer>,
+            destroy: () => res.destroy(),
+          });
         },
-        ...(isIP(host) === 0 ? { servername: host } : {}),
-        headers: {
-          accept: 'image/jpeg,image/png,image/webp',
-          'user-agent': 'school-erp-image-import',
-        },
-      },
-      (res) => {
-        const headers: Record<string, string | undefined> = {};
-        for (const [name, value] of Object.entries(res.headers)) {
-          headers[name] = Array.isArray(value) ? value[0] : value;
-        }
-        resolve({
-          status: res.statusCode ?? 0,
-          headers,
-          body: res as AsyncIterable<Buffer>,
-          destroy: () => res.destroy(),
-        });
-      },
-    );
-    req.on('error', reject);
-    req.end();
-  });
+      );
+      req.on('error', reject);
+      req.end();
+    });
+
+export const httpsTransport = httpsTransportOver(request);
 
 /**
  * Copies the image behind a URL a user typed (FIL-04, API design 18.4). It is the one place the server fetches an
@@ -146,14 +166,14 @@ export class FenceImageFetcher extends ImageFetcher {
   private async once(url: URL, signal: AbortSignal): Promise<TransportResponse> {
     let addresses: ResolvedAddress[];
     try {
-      addresses = await this.resolve(url.hostname);
+      addresses = await within(this.resolve(url.hostname), signal);
     } catch {
       throw new UrlFetchFailed();
     }
     if (addresses.length === 0) throw new UrlFetchFailed();
     if (!addresses.every((entry) => isPublicAddress(entry.address))) throw new UrlNotAllowed();
     try {
-      return await this.send({ url, address: addresses[0]!, signal });
+      return await within(this.send({ url, address: addresses[0]!, signal }), signal);
     } catch {
       throw new UrlFetchFailed();
     }
@@ -165,14 +185,17 @@ export class FenceImageFetcher extends ImageFetcher {
       const declared = (response.headers['content-type'] ?? '').split(';')[0]!.trim().toLowerCase();
       if (response.status !== 200 || !IMAGE_TYPES.has(declared)) throw new UrlFetchFailed();
       const chunks: Buffer[] = [];
-      let size = 0;
-      for await (const chunk of response.body) {
-        if (signal.aborted) throw new UrlFetchFailed();
-        size += chunk.length;
-        if (size > MAX_FILE_BYTES) throw new UrlFetchFailed();
-        chunks.push(chunk);
-      }
-      if (signal.aborted) throw new UrlFetchFailed();
+      await within(
+        (async () => {
+          let size = 0;
+          for await (const chunk of response.body) {
+            size += chunk.length;
+            if (size > MAX_FILE_BYTES) throw new UrlFetchFailed();
+            chunks.push(chunk);
+          }
+        })(),
+        signal,
+      );
       const bytes = Buffer.concat(chunks);
       if (bytes.length === 0 || !matchesDeclaredType(bytes, declared)) throw new UrlFetchFailed();
       return { bytes, contentType: declared as FetchedImage['contentType'] };

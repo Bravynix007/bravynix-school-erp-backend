@@ -21,6 +21,10 @@ export class ImportLimiter {
   /** Counts a try; 429 `RATE_LIMITED` with the seconds to wait when it is over the limit. */
   check(userId: string): void {
     const now = this.clock.now().getTime();
+    // People whose tries are all older than the window are forgotten, so the map does not grow with every person who ever imported.
+    for (const [person, times] of this.tries) {
+      if (times.every((at) => now - at >= WINDOW_MS)) this.tries.delete(person);
+    }
     const recent = (this.tries.get(userId) ?? []).filter((at) => now - at < WINDOW_MS);
     if (recent.length >= IMPORTS_PER_MINUTE) {
       this.tries.set(userId, recent);

@@ -63,10 +63,14 @@ describe('isPublicAddress (rule 2)', () => {
     '2001:db8::1',
     '64:ff9b::7f00:1',
     '2002:7f00:1::1',
+    '::10.0.0.1',
+    '64:ff9b:1::1',
+    'fec0::1',
   ])('refuses %s', (address) => {
     expect(isPublicAddress(address)).toBe(false);
   });
 
+  // The block list applies its IPv4 ranges to the mapped form itself, so no helper of ours is needed for it.
   it('judges an IPv4-mapped IPv6 address by the IPv4 address in it', () => {
     expect(isPublicAddress('::ffff:127.0.0.1')).toBe(false);
     expect(isPublicAddress('::ffff:10.1.2.3')).toBe(false);

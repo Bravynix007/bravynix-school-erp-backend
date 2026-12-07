@@ -1,4 +1,5 @@
 import { Kysely, PostgresDialect, sql } from 'kysely';
+import { newId } from '../../src/common/ids/ids.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -579,6 +580,43 @@ describe('ad banners (PRD 7.14, API design 9.10)', () => {
         /row-level security/,
       );
       await expect(insertBanner(asRole(1, []), first, file)).rejects.toThrow(/row-level security/);
+    });
+
+    it('shows a parent the live-for-parents banners of their child’s Institution and the Society’s, and the pictures of those only', async () => {
+      const child = newId();
+      await database.transaction(asRole(2, [first]), (tx) =>
+        sql`insert into students (id, society_id, institution_id, first_name)
+          values (${child}, ${societyA}, ${first}, 'Diya')`.execute(tx),
+      );
+      const everyone = await added({ title: 'Everyone' });
+      const parents = await added({ title: 'Parents', audience: 2 });
+      const staffOnly = await added({ title: 'Staff only', audience: 3 });
+      const removed = await added({ title: 'Removed' });
+      await api('delete', `/v1/ad-banners/${removed.id}`, owner.token);
+      await added({ title: 'Other school' }, owner.token, second);
+      const wide = await added({ title: 'Wide', scope: 1, institutionId: undefined });
+      // A parent's session has no Society of its own, only its children (API design 6.4).
+      const parent = { personId: newId(), roleCode: 5, childIds: [child] };
+      const seen = await database.transaction(parent, async (tx) => ({
+        titles: (
+          await sql<{ title: string }>`select title from ad_banners order by title`.execute(tx)
+        ).rows.map((r) => r.title),
+        pictures: (
+          await sql<{ id: string }>`select id from files where purpose = 11`.execute(tx)
+        ).rows.map((r) => r.id),
+      }));
+      expect(seen.titles).toEqual(['Everyone', 'Parents', 'Wide']);
+      expect(seen.pictures.toSorted()).toEqual(
+        [everyone, parents, wide].map((banner) => banner.image!.id).toSorted(),
+      );
+      expect(seen.pictures).not.toContain(staffOnly.image!.id);
+      const stranger = { ...parent, childIds: [] };
+      expect(
+        await database.transaction(
+          stranger,
+          async (tx) => (await sql`select 1 from ad_banners`.execute(tx)).rows.length,
+        ),
+      ).toBe(0);
     });
 
     it('shows a banner to its Society and Institution and to nobody else, never lets the app role delete one', async () => {

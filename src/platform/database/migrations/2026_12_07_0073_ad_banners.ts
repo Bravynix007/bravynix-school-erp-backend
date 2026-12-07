@@ -123,7 +123,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     )
   `.execute(db);
   await sql`
-    create index ix_ad_banners_society_dates on ad_banners (society_id, start_date, end_date)
+    create index ix_ad_banners_society_dates on ad_banners (society_id, end_date, start_date)
       where status = 1
   `.execute(db);
   await sql`create index ix_ad_banners_image_file on ad_banners (image_file_id)`.execute(db);

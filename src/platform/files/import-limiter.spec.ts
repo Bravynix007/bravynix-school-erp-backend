@@ -46,4 +46,14 @@ describe('ImportLimiter', () => {
     clock.advance(1000);
     expect(() => limiter.check('user-1')).not.toThrow();
   });
+
+  it('forgets a person whose tries are all older than a minute, so nobody is kept for good', () => {
+    clock.set('2026-12-07T10:00:00.000Z');
+    const limiter = new ImportLimiter(clock);
+    limiter.check('user-1');
+    limiter.check('user-2');
+    clock.advance(61_000);
+    limiter.check('user-3');
+    expect((limiter as unknown as { tries: Map<string, number[]> }).tries.size).toBe(1);
+  });
 });
