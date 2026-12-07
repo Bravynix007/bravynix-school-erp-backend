@@ -276,6 +276,47 @@ describe('fee reminders', () => {
     ]);
   });
 
+  it('does not remind the guardian of a child whose access is blocked, and does again once it is lifted', async () => {
+    succeeded(await api('post', `/v1/students/${diya.id}/block`, owner.token), 200, 'block');
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([]);
+    // The sibling of another family is told as before.
+    expect(titles(await inbox(otherParentToken)).length).toBeGreaterThan(0);
+    succeeded(await api('post', `/v1/students/${diya.id}/unblock`, owner.token), 200, 'unblock');
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([
+      'Fee due soon',
+      'Fee due today',
+      'Fee overdue',
+    ]);
+  });
+
+  it('does not remind anyone of the Institution while its students section is blocked', async () => {
+    const admin = await superAdminToken(t, ownerDb, superAdmin.id);
+    const blocked = await api('post', '/v1/platform/access-blocks', admin, {
+      section: 'students',
+      societyId,
+      institutionId: first,
+      reason: 'Dues',
+    });
+    succeeded(blocked, 201, 'block students');
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([]);
+    expect(titles(await inbox(otherParentToken))).toEqual([]);
+    const lifted = await api(
+      'delete',
+      `/v1/platform/access-blocks/${(blocked.body.data as { id: string }).id}`,
+      admin,
+    );
+    succeeded(lifted, 200, 'lift');
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([
+      'Fee due soon',
+      'Fee due today',
+      'Fee overdue',
+    ]);
+  });
+
   it('counts the overdue students for the Owner and Admins on Mondays only', async () => {
     await pay(await accountOf(eshan), '22500.00');
     await drain();
@@ -310,14 +351,20 @@ describe('fee reminders', () => {
     expect(queued.rows[0]!.n).toBe(0);
   });
 
-  it('is queued by the worker once a day, from 9 in the morning in India', async () => {
+  it('is queued by the worker once a day, between 8 in the morning and 9 at night in India', async () => {
     const runner = t.app.get(FeeReminderRunner);
     const run = vi.spyOn(sweep, 'run');
-    t.clock.set('2026-06-03T03:00:00.000Z');
+    t.clock.set('2026-06-03T02:29:00.000Z');
     await runner.tick();
     expect(run).not.toHaveBeenCalled();
-    t.clock.set('2026-06-03T04:00:00.000Z');
+    t.clock.set('2026-06-03T02:30:00.000Z');
     await runner.tick();
+    await runner.tick();
+    expect(run).toHaveBeenCalledTimes(1);
+    // 9 at night and after is not a time to wake a phone: the next morning's sweep takes up what is owed.
+    t.clock.set('2026-06-03T15:30:00.000Z');
+    await runner.tick();
+    t.clock.set('2026-06-04T15:30:00.000Z');
     await runner.tick();
     expect(run).toHaveBeenCalledTimes(1);
     await drain();
