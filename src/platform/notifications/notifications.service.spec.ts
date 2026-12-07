@@ -1,7 +1,11 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { FixedClock } from '../../common/time/clock.js';
 import type { DatabaseService, Tx } from '../database/index.js';
-import type { ListNotificationsQueryDto, PushDeviceDto } from './notifications.dto.js';
+import type {
+  ListNotificationsQueryDto,
+  NotificationPreferencesDto,
+  PushDeviceDto,
+} from './notifications.dto.js';
 import { NotificationsRepository, type InboxRow } from './notifications.repository.js';
 import { NotificationsService } from './notifications.service.js';
 
@@ -41,6 +45,11 @@ const row = (id: string, fields: Partial<InboxRow> = {}): InboxRow => ({
   ...fields,
 });
 
+const preferences = (...categories: [number, boolean][]) =>
+  ({
+    categories: categories.map(([category, pushEnabled]) => ({ category, pushEnabled })),
+  }) as NotificationPreferencesDto;
+
 const query = (fields: Partial<ListNotificationsQueryDto> = {}): ListNotificationsQueryDto =>
   Object.assign({ limit: 2 }, fields) as ListNotificationsQueryDto;
 
@@ -52,6 +61,8 @@ const setup = () => {
     markAllRead: vi.fn<NotificationsRepository['markAllRead']>().mockResolvedValue(0),
     clear: vi.fn<NotificationsRepository['clear']>().mockResolvedValue(0),
     registerDevice: vi.fn<NotificationsRepository['registerDevice']>().mockResolvedValue(),
+    preferences: vi.fn<NotificationsRepository['preferences']>().mockResolvedValue([]),
+    savePreferences: vi.fn<NotificationsRepository['savePreferences']>().mockResolvedValue(),
   };
   const transaction = vi.fn<DatabaseService['transaction']>((_tenant, work) => work({} as Tx));
   const service = new NotificationsService(
@@ -158,6 +169,47 @@ describe('NotificationsService', () => {
         language: 'en',
         now: new Date(NOW),
       });
+    });
+  });
+
+  describe('notification settings', () => {
+    it('answers all ten categories, on unless a row says off', async () => {
+      const { service, repository } = setup();
+      repository.preferences.mockResolvedValue([
+        { category: 2, push_enabled: false },
+        { category: 5, push_enabled: true },
+      ]);
+      const answer = await service.preferences(principal());
+      expect(answer.categories).toHaveLength(10);
+      expect(answer.categories.filter((c) => !c.pushEnabled)).toEqual([
+        { category: 2, pushEnabled: false },
+      ]);
+    });
+
+    it('saves the categories named for the caller alone, and answers them all', async () => {
+      const { service, repository } = setup();
+      await service.changePreferences(principal(), preferences([1, false], [5, true]));
+      expect(repository.savePreferences).toHaveBeenCalledWith(
+        expect.anything(),
+        'person-1',
+        [
+          { category: 1, pushEnabled: false },
+          { category: 5, pushEnabled: true },
+        ],
+        new Date(NOW),
+      );
+      expect(repository.preferences).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a category named twice, on the second one, and saves nothing', async () => {
+      const { service, repository } = setup();
+      await expect(
+        service.changePreferences(principal(), preferences([1, false], [3, true], [1, true])),
+      ).rejects.toMatchObject({
+        status: 400,
+        options: { errors: [{ field: 'categories[2].category', code: 'INVALID_VALUE' }] },
+      });
+      expect(repository.savePreferences).not.toHaveBeenCalled();
     });
   });
 });

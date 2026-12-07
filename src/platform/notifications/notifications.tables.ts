@@ -44,3 +44,12 @@ export interface PushDevicesTable {
   app_language: Generated<string>;
   last_seen_at: ColumnType<Date, Date | undefined, Date>;
 }
+
+/** Kysely type of `notification_preferences` (DDD 9.8): a category a person switched the push of on or off. */
+export interface NotificationPreferencesTable {
+  user_id: string;
+  /** 1 Attendance ... 10 Platform dues. */
+  category: number;
+  push_enabled: boolean;
+  updated_at: ColumnType<Date, Date | undefined, Date>;
+}
