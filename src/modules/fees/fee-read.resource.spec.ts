@@ -39,6 +39,7 @@ const receipts = [
     amount: '12000.00',
     paid_date: '2026-06-10',
     payment_mode: 3,
+    reference_no: 'UPI-8841',
     receipt_status: 0,
     receipt_pdf_file_id: 'file-1',
     note: 'Desk',
@@ -79,6 +80,7 @@ describe('feeAccountResource', () => {
         {
           id: 'rec-1',
           receiptNo: 'GVS/2026-27/000123',
+          referenceNo: 'UPI-8841',
           receiptStatus: 0,
           isPdfReady: true,
           note: 'Desk',
@@ -95,7 +97,11 @@ describe('feeAccountResource', () => {
     expect(resource.receipts[0]).not.toHaveProperty('note');
     expect(resource.receipts[0]).not.toHaveProperty('cancelReason');
     expect(JSON.stringify(resource)).not.toContain('Sibling');
-    expect(resource.receipts[0]).toMatchObject({ amount: '12000.00', paidDate: '2026-06-10' });
+    expect(resource.receipts[0]).toMatchObject({
+      amount: '12000.00',
+      paidDate: '2026-06-10',
+      referenceNo: 'UPI-8841',
+    });
   });
 
   it('says a receipt whose PDF is not made yet is not ready', () => {

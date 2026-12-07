@@ -34,6 +34,7 @@ export type ReceiptRow = Pick<
   | 'amount'
   | 'paid_date'
   | 'payment_mode'
+  | 'reference_no'
   | 'receipt_status'
   | 'receipt_pdf_file_id'
   | 'note'
@@ -247,6 +248,7 @@ export class FeeAccountRepository {
         'amount',
         'paid_date',
         'payment_mode',
+        'reference_no',
         'receipt_status',
         'receipt_pdf_file_id',
         'note',

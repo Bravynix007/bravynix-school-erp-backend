@@ -104,6 +104,7 @@ export interface FeeAccountResource {
     amount: string;
     paidDate: string;
     paymentMode: number;
+    referenceNo: string | null;
     receiptStatus: number;
     isPdfReady: boolean;
     note?: string | null;
@@ -169,6 +170,7 @@ export function feeAccountResource(
       amount: receipt.amount,
       paidDate: receipt.paid_date,
       paymentMode: receipt.payment_mode,
+      referenceNo: receipt.reference_no,
       receiptStatus: receipt.receipt_status,
       isPdfReady: receipt.receipt_pdf_file_id !== null,
       ...(forParent ? {} : { note: receipt.note, cancelReason: receipt.cancel_reason }),
