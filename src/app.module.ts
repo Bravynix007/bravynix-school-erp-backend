@@ -14,6 +14,7 @@ import { EventsModule } from './modules/events/index.js';
 import { ExamsModule } from './modules/exams/index.js';
 import { FeesModule } from './modules/fees/index.js';
 import { TimetableModule } from './modules/timetable/index.js';
+import { NotesModule } from './modules/notes/index.js';
 import { PeopleModule } from './modules/people/index.js';
 import { PlatformBillingModule } from './modules/platform-billing/index.js';
 import { PlatformDashboardModule } from './modules/platform-dashboard/index.js';
@@ -94,6 +95,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     AcademicSetupModule,
     PeopleModule,
     EventsModule,
+    NotesModule,
     TimetableModule,
     AttendanceModule,
     DiaryModule,
