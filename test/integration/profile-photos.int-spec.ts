@@ -213,5 +213,24 @@ describe('profile photos of staff and students', () => {
       expect((await open(raviPhoto, teacher)).status).toBe(404);
       expect((await open(diyaPhoto, await asTeacher(dev))).status).toBe(404);
     });
+
+    it('stops opening the photo of a student once they are deactivated, though they were in the section this year', async () => {
+      const diyaPhoto = await photo(owner.token, STUDENT_PHOTO);
+      succeeded(
+        await api('patch', `/v1/students/${diya.id}`, owner.token, {
+          version: diya.version,
+          photoFileId: diyaPhoto,
+        }),
+        200,
+        'student photo',
+      );
+      const teacher = await asTeacher(meera);
+      expect((await open(diyaPhoto, teacher)).status).toBe(200);
+
+      succeeded(await api('delete', `/v1/students/${diya.id}?reason=1`, owner.token), 200, 'left');
+      // The placement of the year is still there, so only the student's own status keeps the teacher out.
+      expect((await open(diyaPhoto, teacher)).status).toBe(404);
+      expect((await open(diyaPhoto, owner.token)).status).toBe(200);
+    });
   });
 });
