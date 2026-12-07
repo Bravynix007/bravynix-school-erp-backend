@@ -556,20 +556,12 @@ describe('announcements', () => {
     it('shows a Society-wide announcement to the Owner and to no Admin or teacher', async () => {
       await sent({});
       await sent({ institutionId: first, title: 'Only first' });
-      const read = (personId: string, roleCode: number, institutionIds: string[]) =>
-        database.transaction({ personId, roleCode, societyId, institutionIds }, async (tx) =>
-          (
-            await sql<{
-              institution_id: string | null;
-            }>`select institution_id from announcements`.execute(tx)
-          ).rows
-            .map((row) => row.institution_id)
-            .toSorted(),
-        );
-      expect(await read(owner.person, 2, [first, second])).toEqual([first, null].toSorted());
-      expect(await read(firstAdmin.person, 3, [first])).toEqual([first]);
-      expect(await read(secondAdmin.person, 3, [second])).toEqual([]);
-      expect(await read(meeraStaff.person.id, 4, [first])).toEqual([first]);
+      expect(await readInstitutions(owner.person, 2, [first, second])).toEqual(
+        [first, null].toSorted(),
+      );
+      expect(await readInstitutions(firstAdmin.person, 3, [first])).toEqual([first]);
+      expect(await readInstitutions(secondAdmin.person, 3, [second])).toEqual([]);
+      expect(await readInstitutions(meeraStaff.person.id, 4, [first])).toEqual([first]);
     });
 
     it('is never changed or removed by the app role', async () => {
@@ -621,6 +613,18 @@ describe('announcements', () => {
       );
     });
   });
+
+  /** The Institutions of the announcements a person sees in the database, as the role and scope given. */
+  const readInstitutions = (personId: string, roleCode: number, institutionIds: string[]) =>
+    database.transaction({ personId, roleCode, societyId, institutionIds }, async (tx) =>
+      (
+        await sql<{
+          institution_id: string | null;
+        }>`select institution_id from announcements`.execute(tx)
+      ).rows
+        .map((row) => row.institution_id)
+        .toSorted(),
+    );
 
   const societyOf = async (person: SignedInPerson) =>
     (
