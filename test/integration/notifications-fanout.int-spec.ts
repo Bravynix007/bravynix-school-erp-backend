@@ -284,7 +284,12 @@ describe('a notice reaches its receivers', () => {
       await register(second, 'fanout-2');
       await setPush(second, 5, false);
       await send(notice({ category: 1 }));
-      expect(sent.flat().map((m) => m.token)).toEqual(['fanout-1', 'fanout-2']);
+      expect(
+        sent
+          .flat()
+          .map((m) => m.token)
+          .toSorted(),
+      ).toEqual(['fanout-1', 'fanout-2']);
     });
   });
 

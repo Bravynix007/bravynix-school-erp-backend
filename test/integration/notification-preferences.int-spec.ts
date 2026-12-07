@@ -110,16 +110,21 @@ describe('notification settings', () => {
   });
 
   it('refuses the account category, a code that does not exist, a repeat and a body with nothing in it', async () => {
-    for (const categories of [
-      [{ category: 0, pushEnabled: false }],
-      [{ category: 11, pushEnabled: false }],
-      [{ category: 1.5, pushEnabled: false }],
-      [{ category: 1, pushEnabled: 'no' }],
-      [{ category: 1 }],
-      [],
-    ]) {
+    const refused: [unknown, string, string][] = [
+      [[{ category: 0, pushEnabled: false }], 'categories[0].category', 'INVALID_CODE'],
+      [[{ category: 11, pushEnabled: false }], 'categories[0].category', 'INVALID_CODE'],
+      [[{ category: 1.5, pushEnabled: false }], 'categories[0].category', 'INVALID_TYPE'],
+      [[{ category: 1, pushEnabled: 'no' }], 'categories[0].pushEnabled', 'INVALID_TYPE'],
+      [[{ category: 1 }], 'categories[0].pushEnabled', 'REQUIRED'],
+      [[], 'categories', 'TOO_FEW'],
+    ];
+    for (const [categories, field, code] of refused) {
       const res = await change(categories);
-      expect({ categories, status: res.status }).toEqual({ categories, status: 400 });
+      expect({ categories, status: res.status, errors: res.body.errors }).toEqual({
+        categories,
+        status: 400,
+        errors: [expect.objectContaining({ field, code })],
+      });
     }
     const repeated = await change([
       { category: 1, pushEnabled: false },
