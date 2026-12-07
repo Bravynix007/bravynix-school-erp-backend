@@ -553,7 +553,7 @@ describe('students: add, read and list', () => {
         [{ gender: 4 }, 'gender'],
         [{ bloodGroup: 'C+' }, 'bloodGroup'],
         [{ identity: { bankAccount: '1' } }, 'identity.bankAccount'],
-        [{ fromEnquiryId: newId() }, 'fromEnquiryId'],
+        [{ fromEnquiryId: 'not-an-id' }, 'fromEnquiryId'],
         [{ mobile: undefined }, 'mobile'],
       ];
       for (const [fields, field] of cases) {

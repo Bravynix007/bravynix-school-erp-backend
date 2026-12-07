@@ -5,6 +5,7 @@ import { DatabaseService, type TenantContext } from '../../src/platform/database
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
+import { writeAdmissionsSeed } from '../../src/seeds/admissions-seed.js';
 import { writeEventsSeed } from '../../src/seeds/events-seed.js';
 import { writeAttendanceSeed } from '../../src/seeds/attendance-seed.js';
 import { writeDiarySeed } from '../../src/seeds/diary-seed.js';
@@ -155,6 +156,7 @@ describe('tenant isolation', () => {
     await writeDiarySeed(ownerDb);
     await writeExamsSeed(ownerDb);
     await writeFeesSeed(ownerDb);
+    await writeAdmissionsSeed(ownerDb);
     await clearLoginState(ownerDb);
     // Role 3 grants need a staff record, which arrives with the People module.
     for (const caller of Object.values(callers)) {
@@ -212,6 +214,7 @@ describe('tenant isolation', () => {
     it('covers the tables built so far', async () => {
       expect((await tenantTables()).map((table) => table.name)).toEqual([
         'academic_years',
+        'admission_enquiries',
         'attendance_exceptions',
         'attendance_sessions',
         'audit_logs',
@@ -277,6 +280,8 @@ describe('tenant isolation', () => {
             societyId: society.id,
             institutionIds,
             personId,
+            // The enquiries of an Institution are read by its Owner and Admins only.
+            roleCode: personaKey.startsWith('SO') ? 2 : 3,
           });
           // Only a member with a second Institution has extra Institutions, and Society B has one Institution.
           const mayBeEmpty = table.name === 'staff_institutions' && society.id === socB.id;
