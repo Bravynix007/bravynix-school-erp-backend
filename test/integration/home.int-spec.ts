@@ -139,7 +139,12 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         ).rows[0]!.id,
     );
   /** A result of the exam published for the section and frozen for the student, as the publication writes it. */
-  const publishedResult = async (studentId: string, sectionId: string, name: string) => {
+  const publishedResult = async (
+    studentId: string,
+    sectionId: string,
+    name: string,
+    withdrawn = false,
+  ) => {
     const exam = succeeded(
       await api('post', '/v1/exams', owner.token, {
         institutionId: first,
@@ -165,6 +170,12 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         values (${publication.id}, ${enrolment}, ${societyA}, ${first}, 80, 100, 80, true, '[]'::jsonb)`.execute(
         tx,
       );
+      if (withdrawn) {
+        await sql`update result_publications set publication_status = 0, withdrawn_at = now(),
+            withdrawn_by = ${owner.person}, withdraw_reason = 'Marks to be checked' where id = ${publication.id}`.execute(
+          tx,
+        );
+      }
     });
   };
 
@@ -405,6 +416,14 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         201,
         'diary',
       );
+      // Another teacher's entry in the same Institution is not on Anna's home.
+      await database.transaction(asOwner(), (tx) =>
+        sql`insert into diary_entries (society_id, institution_id, academic_year_id, section_id, subject_id,
+              staff_member_id, diary_date, description)
+            values (${societyA}, ${first}, ${year}, ${sectionA}, ${maths}, ${ben.id}, ${TODAY}, 'Ben’s entry')`.execute(
+          tx,
+        ),
+      );
       const { data, meta } = await home(`?institutionId=${first}`, annaToken);
       expect(meta.failedCards).toEqual([]);
       expect(data.todayTimetable).toEqual([
@@ -454,6 +473,8 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       const after = (await home(`?institutionId=${first}`, benToken)).data.attendanceCard;
       expect(after).toMatchObject({ rosterCount: 2, presentCount: 1, isSubmitted: true });
       await publishedResult(childB, sectionB, 'Unit Test 1');
+      // A withdrawn publication is no longer shown.
+      await publishedResult(childB, sectionB, 'Unit Test 2', true);
       const { data } = await home(`?institutionId=${first}`, benToken);
       expect(data.recentResults).toEqual([
         expect.objectContaining({

@@ -98,6 +98,19 @@ describe('AdBannerService.carousel', () => {
     const many = build(Array.from({ length: 14 }, (_, i) => banner({ id: `b${i}` })));
     expect(await many.service.carousel(principal(RoleCode.SocietyOwner), context)).toHaveLength(10);
   });
+
+  it('counts the ten after leaving out the banners whose picture is gone', async () => {
+    const rows = Array.from({ length: 13 }, (_, i) =>
+      banner({ id: `b${i}`, image_file_id: `file-${i}` }),
+    );
+    // The first three have no picture any more; ten with one remain.
+    const urls = rows
+      .slice(3)
+      .map((row): [string, string] => [row.image_file_id, `https://cdn/${row.id}.jpg`]);
+    const { service } = build(rows, urls);
+    const shown = await service.carousel(principal(RoleCode.SocietyOwner), context);
+    expect(shown.map((b) => b.id)).toEqual(rows.slice(3).map((row) => row.id));
+  });
 });
 
 describe('AdBannerService.list', () => {

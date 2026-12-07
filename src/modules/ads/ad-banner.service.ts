@@ -112,24 +112,26 @@ export class AdBannerService {
     const today = this.clock.todayIst();
     const audiences = carouselAudiences(principal.roleCode);
     const { rows, images } = await this.database.transaction(context.tenant, async (tx) => {
-      const found = (await this.banners.list(tx, context.institutionId))
-        .filter((row) => isLive(row, today) && audiences.includes(row.audience))
-        .slice(0, CAROUSEL_LIMIT);
+      const found = (await this.banners.list(tx, context.institutionId)).filter(
+        (row) => isLive(row, today) && audiences.includes(row.audience),
+      );
       return { rows: found, images: await this.imagesOf(tx, found) };
     });
-    return rows.flatMap((row) => {
-      const url = images.get(row.image_file_id);
-      return url
-        ? [
-            {
-              id: row.id,
-              title: row.title,
-              image: { id: row.image_file_id, url },
-              linkUrl: row.link_url,
-            },
-          ]
-        : [];
-    });
+    return rows
+      .flatMap((row) => {
+        const url = images.get(row.image_file_id);
+        return url
+          ? [
+              {
+                id: row.id,
+                title: row.title,
+                image: { id: row.image_file_id, url },
+                linkUrl: row.link_url,
+              },
+            ]
+          : [];
+      })
+      .slice(0, CAROUSEL_LIMIT);
   }
 
   /**
