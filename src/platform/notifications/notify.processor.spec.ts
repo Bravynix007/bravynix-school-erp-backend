@@ -7,7 +7,7 @@ import { LogPushSender, type PushSender } from './push-sender.js';
 
 const id = (n: number) => `0198f0a0-0000-7000-8000-${n.toString().padStart(12, '0')}`;
 
-const job = (receivers: number): ClaimedJob => ({
+const job = (receivers: number, category = 1): ClaimedJob => ({
   id: id(1),
   kind: 'notify',
   societyId: id(2),
@@ -19,7 +19,7 @@ const job = (receivers: number): ClaimedJob => ({
     institutionId: null,
     sourceKey: 'k',
     occurredAt: new Date('2026-11-16T04:30:00.000Z'),
-    category: 1,
+    category,
     tab: 1,
     title: 'Title',
     body: 'Body',
@@ -39,6 +39,7 @@ const build = () => {
           users.map((user) => ({ fcm_token: `t-${user}`, platform: 1, app_language: 'en' })),
         ),
       ),
+    mutedUsers: vi.fn<NotificationsRepository['mutedUsers']>().mockResolvedValue([]),
     removeDevices: vi.fn<NotificationsRepository['removeDevices']>().mockResolvedValue(),
   };
   const sender = {
@@ -103,6 +104,40 @@ describe('NotifyProcessor', () => {
     expect(sender.send).toHaveBeenCalledWith([
       { token: `t-${id(100)}`, platform: 1, language: 'en', title: 'Title', body: 'Body' },
     ]);
+  });
+
+  it('leaves out the people who switched the category off, reading the settings once for the batch', async () => {
+    const { processor, repository, sender, lease } = build();
+    repository.mutedUsers.mockResolvedValue([id(101)]);
+    await processor.run(job(3), lease);
+    expect(repository.mutedUsers).toHaveBeenCalledTimes(1);
+    expect(repository.mutedUsers).toHaveBeenCalledWith(expect.anything(), 1, [
+      id(100),
+      id(101),
+      id(102),
+    ]);
+    expect(repository.devicesOf).toHaveBeenCalledWith(expect.anything(), [id(100), id(102)]);
+    expect(sender.send.mock.calls[0]?.[0].map((m) => m.token)).toEqual([
+      `t-${id(100)}`,
+      `t-${id(102)}`,
+    ]);
+  });
+
+  it('still writes the inbox row of a person who switched the category off', async () => {
+    const { processor, repository, lease } = build();
+    repository.mutedUsers.mockResolvedValue([id(100)]);
+    await processor.run(job(1), lease);
+    expect(repository.deliver.mock.calls[0]?.[1].receivers).toEqual([
+      { userId: id(100), studentId: null },
+    ]);
+    expect(repository.devicesOf).toHaveBeenCalledWith(expect.anything(), []);
+  });
+
+  it('sends an account notice to everyone and reads no settings for it', async () => {
+    const { processor, repository, lease } = build();
+    await processor.run(job(2, 0), lease);
+    expect(repository.mutedUsers).not.toHaveBeenCalled();
+    expect(repository.devicesOf).toHaveBeenCalledWith(expect.anything(), [id(100), id(101)]);
   });
 
   it('sends nothing, and asks for no phones, when every row was there already', async () => {

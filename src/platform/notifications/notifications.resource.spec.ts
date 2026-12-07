@@ -1,4 +1,4 @@
-import { notificationResource } from './notifications.resource.js';
+import { notificationResource, preferencesResource } from './notifications.resource.js';
 import type { InboxRow } from './notifications.repository.js';
 
 const base: Omit<InboxRow, 'cursorAt'> = {
@@ -52,5 +52,22 @@ describe('notificationResource', () => {
     });
     expect(read.target).toBeNull();
     expect(read).toMatchObject({ isRead: true, readAt: '2026-11-16T09:30:00.000Z' });
+  });
+});
+
+describe('preferencesResource', () => {
+  it('lists the ten categories in order, all on when nothing was changed', () => {
+    const answer = preferencesResource([]);
+    expect(answer.categories.map((c) => c.category)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(answer.categories.every((c) => c.pushEnabled)).toBe(true);
+  });
+
+  it('shows a category off only when its row says off', () => {
+    const answer = preferencesResource([
+      { category: 3, push_enabled: false },
+      { category: 4, push_enabled: true },
+    ]);
+    expect(answer.categories.find((c) => c.category === 3)?.pushEnabled).toBe(false);
+    expect(answer.categories.find((c) => c.category === 4)?.pushEnabled).toBe(true);
   });
 });
