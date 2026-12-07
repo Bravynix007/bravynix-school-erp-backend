@@ -516,6 +516,28 @@ describe('fee reads', () => {
       }
     });
 
+    it('does not offer a year whose only account is closed', async () => {
+      await structure();
+      // The account of the old year is closed (its structure was taken off), and a new year is current.
+      await run(
+        sql`update student_fee_accounts set account_status = 0 where id = ${await accountId(diya)}`,
+      );
+      const next = await kit.year(owner.token, first, {
+        name: '2027-2028',
+        startDate: '2027-04-01',
+        endDate: '2028-03-31',
+      });
+      await run(sql`update academic_years set is_current = false where id = ${year}`);
+      await run(sql`update academic_years set is_current = true where id = ${next}`);
+      for (const token of [owner.token, parentToken]) {
+        const res = await tab(diya, '', token);
+        expect([res.status, res.body.code, res.body.data]).toEqual([200, 'NO_FEE_STRUCTURE', null]);
+        expect(res.body.meta).toEqual({
+          years: [{ id: next, name: '2027-2028', isCurrent: true }],
+        });
+      }
+    });
+
     it('says NO_FEE_STRUCTURE for a student no structure bills, for a closed account, and for a year they have no account in', async () => {
       const none = await tab(diya);
       expect([none.status, none.body.code, none.body.data]).toEqual([
