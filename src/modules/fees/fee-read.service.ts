@@ -22,7 +22,7 @@ import {
 import {
   feeAccountResource,
   feeSummaryStudent,
-  type FeeAccountResource,
+  type FeeAccountTabResource,
   type FeeSummaryResource,
 } from './fee-read.resource.js';
 import { requireSectionOf } from './fee-section.js';
@@ -128,15 +128,16 @@ export class FeeReadService {
 
   /**
    * FEE-07: the Fees tab of a student for a year (the Institution's current one by default): the summary, the
-   * breakdown, the instalments with their status today and the receipts. 200 with `data: null` and code
-   * `NO_FEE_STRUCTURE` when no structure bills the student. A parent reads their own child's only, without the
-   * concession note and the receipts' notes; a teacher is refused by the policy (403).
+   * breakdown, the instalments with their status today and the receipts, and the Institution's years to choose
+   * among (as EXM-23: a parent cannot read them from AY-01). 200 with `data: null` and code `NO_FEE_STRUCTURE` when
+   * no structure bills the student in the year. A parent reads their own child's only, without the concession note
+   * and the receipts' notes; a teacher is refused by the policy (403).
    */
   async accountOf(
     principal: Principal,
     studentId: string,
     query: FeeAccountQueryDto,
-  ): Promise<ApiResult<FeeAccountResource | null>> {
+  ): Promise<ApiResult<FeeAccountTabResource | null>> {
     const context = await this.students.contextOf(principal, studentId);
     const today = this.clock.todayIst();
     const forParent = principal.roleCode === RoleCode.StudentParent;
@@ -147,14 +148,15 @@ export class FeeReadService {
       if (!account) return undefined;
       return {
         account,
+        choices: await this.years.choices(tx, context.institutionId),
         lines: await this.accounts.breakdown(tx, account.id),
         instalments: await this.accounts.instalments(tx, [account.id]),
         receipts: await this.accounts.receipts(tx, account.id),
       };
     });
     if (!found) return ApiResult.ok(null, ResultCode.NO_FEE_STRUCTURE);
-    return ApiResult.ok(
-      feeAccountResource(
+    return ApiResult.ok({
+      ...feeAccountResource(
         found.account,
         found.lines,
         found.instalments,
@@ -162,6 +164,7 @@ export class FeeReadService {
         today,
         forParent,
       ),
-    );
+      years: found.choices,
+    });
   }
 }
