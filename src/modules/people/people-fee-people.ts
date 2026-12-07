@@ -105,8 +105,12 @@ export class PeopleFeePeople extends FeePeople {
     return this.students.enrolmentIn(tx, studentId, academicYearId);
   }
 
-  async guardiansOf(tx: Tx, studentEnrolmentIds: readonly string[]): Promise<FeeGuardians[]> {
-    const rows = await this.students.feeGuardians(tx, studentEnrolmentIds);
+  async guardiansOf(
+    tx: Tx,
+    studentEnrolmentIds: readonly string[],
+    reachableOnly = false,
+  ): Promise<FeeGuardians[]> {
+    const rows = await this.students.feeGuardians(tx, studentEnrolmentIds, reachableOnly);
     const byEnrolment = new Map<string, FeeGuardians>();
     for (const row of rows) {
       const found = byEnrolment.get(row.enrolmentId) ?? {

@@ -103,7 +103,13 @@ export abstract class FeePeople {
 
   /**
    * Who a notice about these enrolments' fees reaches: the students who are active, or who left and still owe, each
-   * with the people with a login who guard them. A student nobody can sign in for is left out.
+   * with the people with a login who guard them. A student nobody can sign in for is left out. With `reachableOnly`,
+   * a child whose app access is blocked (the child itself, STU-06, or the Institution's students section) is left out
+   * too, as a notice about it would open a screen the parent is refused: the reminders ask for this.
    */
-  abstract guardiansOf(tx: Tx, studentEnrolmentIds: readonly string[]): Promise<FeeGuardians[]>;
+  abstract guardiansOf(
+    tx: Tx,
+    studentEnrolmentIds: readonly string[],
+    reachableOnly?: boolean,
+  ): Promise<FeeGuardians[]>;
 }

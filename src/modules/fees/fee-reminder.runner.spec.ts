@@ -16,14 +16,28 @@ function build(start: string) {
 describe('FeeReminderRunner', () => {
   afterEach(() => vi.useRealTimers());
 
-  it('waits for 9 in the morning in India, then sweeps once for the day', async () => {
-    const t = build('2026-06-10T02:59:00.000Z');
+  it('waits for 8 in the morning in India, then sweeps once for the day', async () => {
+    const t = build('2026-06-10T02:29:00.000Z');
     await t.runner.tick();
     expect(t.run).not.toHaveBeenCalled();
-    t.clock.set('2026-06-10T03:30:00.000Z');
+    t.clock.set('2026-06-10T02:30:00.000Z');
     await t.runner.tick();
     await t.runner.tick();
     expect(t.run).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not sweep at or after 9 at night, and not at all that day when it was missed', async () => {
+    const t = build('2026-06-10T15:29:00.000Z');
+    await t.runner.tick();
+    expect(t.run).toHaveBeenCalledTimes(1);
+    const late = build('2026-06-10T15:30:00.000Z');
+    await late.runner.tick();
+    late.clock.set('2026-06-10T18:00:00.000Z');
+    await late.runner.tick();
+    expect(late.run).not.toHaveBeenCalled();
+    late.clock.set('2026-06-11T02:30:00.000Z');
+    await late.runner.tick();
+    expect(late.run).toHaveBeenCalledTimes(1);
   });
 
   it('sweeps again the next day', async () => {

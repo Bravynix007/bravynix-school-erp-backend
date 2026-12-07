@@ -43,7 +43,8 @@ function payloadOf(job: ClaimedJob): SendRemindersPayload {
  * each unpaid instalment that is due in 3 days, due today or newly overdue (once per instalment: the notice's key and
  * time are the instalment's, so a job that runs again, or the next day's job, adds nothing twice), and on the weekly
  * day it tells the Institution's admins how many students have a fee overdue. The notices are jobs saved in this job's
- * transaction, so a job that fails writes none. No late fee is charged or mentioned.
+ * transaction, so a job that fails writes none. A child whose app access is blocked is not told of (the screen the notice
+ * opens is refused to the parent). No late fee is charged or mentioned.
  */
 @Injectable()
 export class FeeReminderProcessor implements JobHandler, OnModuleInit {
@@ -135,6 +136,7 @@ export class FeeReminderProcessor implements JobHandler, OnModuleInit {
       for (const student of await this.people.guardiansOf(
         tx,
         enrolmentIds.slice(from, from + LOOKUP_BATCH),
+        true,
       )) {
         found.set(student.studentEnrolmentId, student);
       }
