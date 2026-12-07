@@ -104,8 +104,12 @@ export class StudentClassroomService {
     institutionId: string,
     row: StudentRow,
   ): Promise<PlacedRow> {
-    const placed = row.status === 1 ? await this.students.placedNow(tx, row.id) : undefined;
-    return this.requireOwnSection(tx, principal, institutionId, placed);
+    return this.requireOwnSection(
+      tx,
+      principal,
+      institutionId,
+      await this.currentPlacement(tx, row),
+    );
   }
 
   /**
@@ -126,8 +130,13 @@ export class StudentClassroomService {
 
   /** Is the student, active and placed this year, in a section this person leads or teaches? */
   async teachesStudent(tx: Tx, personId: string, row: StudentRow): Promise<boolean> {
-    const placed = row.status === 1 ? await this.students.placedNow(tx, row.id) : undefined;
+    const placed = await this.currentPlacement(tx, row);
     return placed !== undefined && this.leadsOrTeaches(tx, personId, row.institution_id, placed);
+  }
+
+  /** The latest placement of an active student; none for a deactivated one, whose last placement is only history. */
+  private async currentPlacement(tx: Tx, row: StudentRow): Promise<PlacedRow | undefined> {
+    return row.status === 1 ? this.students.placedNow(tx, row.id) : undefined;
   }
 
   private async leadsOrTeaches(

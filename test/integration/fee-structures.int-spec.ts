@@ -1760,7 +1760,12 @@ describe('FEE-01 to FEE-05 fee structures (API design 9.9, 10.17, 10.18)', () =>
           categories: sentBack(structure, { Transport: { amount: '1.00' } }),
         }),
       ]);
-      expect(results.map((res) => res.status).toSorted()).toEqual([200, 404].toSorted());
+      // Whichever ran first: the deactivation always works, and the edit works when it came first and is 404 when it came
+      // after (the structure is gone). Both 200 is the edit first, then the deactivation.
+      const [removed, edited] = results;
+      expect(removed.status).toBe(200);
+      expect([200, 404]).toContain(edited.status);
+      expect((await stored(structure.id)).status).toBe(0);
     });
   });
 
