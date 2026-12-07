@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
+import { pause } from '../../common/time/pause.js';
 import { SweepsService } from './sweeps.service.js';
 import { SWEEP_INTERVAL_MS } from './sweeps.rules.js';
 
@@ -19,16 +20,4 @@ export class SweepsRunner {
       await pause(SWEEP_INTERVAL_MS, signal);
     }
   }
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal.addEventListener('abort', done, { once: true });
-    function done(): void {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', done);
-      resolve();
-    }
-  });
 }
