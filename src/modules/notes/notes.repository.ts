@@ -152,7 +152,10 @@ export class ChecklistRepository {
       .execute();
   }
 
-  /** The position after the last item, and how many there are. */
+  /**
+   * The position after the last item, and how many there are. Positions are the highest plus one and never
+   * renumbered, so they may grow past the count when items are removed (a smallint column allows about 32,000 adds).
+   */
   async tail(tx: Tx, checklistId: string): Promise<{ next: number; count: number }> {
     const row = await tx
       .selectFrom('checklist_items')
@@ -216,12 +219,15 @@ export class ChecklistRepository {
     return deleted !== undefined;
   }
 
-  async markAllDone(tx: Tx, checklistId: string, now: Date): Promise<void> {
-    await tx
+  /** Ticks the items not yet done; answers whether there were any. */
+  async markAllDone(tx: Tx, checklistId: string, now: Date): Promise<boolean> {
+    const done = await tx
       .updateTable('checklist_items')
       .set({ is_done: true, done_at: now, updated_at: now })
       .where('checklist_id', '=', checklistId)
       .where('is_done', '=', false)
+      .returning('id')
       .execute();
+    return done.length > 0;
   }
 }

@@ -43,7 +43,8 @@ describe('note DTOs', () => {
     expect(await check(UpdateNoteDto, {})).toEqual([]);
     expect(await check(UpdateNoteDto, { title: null })).toEqual([]);
     expect(await check(UpdateNoteDto, { content: '' })).toEqual(['content']);
-    expect(await check(UpdateNoteDto, { content: null })).toEqual([]);
+    expect(await check(UpdateNoteDto, { content: null })).toEqual(['content']);
+    expect(await check(UpdateNoteDto, { isPinned: null })).toEqual(['isPinned']);
   });
 });
 
@@ -87,5 +88,7 @@ describe('checklist DTOs', () => {
     expect(await check(UpdateChecklistItemDto, { text: 'Tables', isDone: false })).toEqual([]);
     expect(await check(UpdateChecklistItemDto, { isDone: 'yes' })).toEqual(['isDone']);
     expect(await check(UpdateChecklistItemDto, { text: '  ' })).toEqual(['text']);
+    expect(await check(UpdateChecklistItemDto, { isDone: null })).toEqual(['isDone']);
+    expect(await check(UpdateChecklistItemDto, { text: null })).toEqual(['text']);
   });
 });

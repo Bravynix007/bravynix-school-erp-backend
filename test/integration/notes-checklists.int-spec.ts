@@ -163,7 +163,7 @@ describe('notes and checklists', () => {
       }
       const note = await addNote();
       const bad = await api('patch', `/v1/notes/${note.id}`, me.token, { content: '' });
-      expect([bad.status, fields(bad)]).toEqual([400, { content: 'TOO_SHORT' }]);
+      expect([bad.status, fields(bad)]).toEqual([400, { content: 'REQUIRED' }]);
     });
 
     it('deletes a note for good, and a second delete is 404', async () => {
@@ -338,6 +338,58 @@ describe('notes and checklists', () => {
         const res = await api('post', '/v1/checklists', me.token, body);
         expect([res.status, fields(res)]).toEqual([400, expected]);
       }
+    });
+
+    it('refuses null for what can never be empty (400 INVALID_TYPE), and takes it only to clear a note title', async () => {
+      const note = await addNote({ title: 'Staff room' });
+      for (const body of [{ content: null }, { isPinned: null }]) {
+        const res = await api('patch', `/v1/notes/${note.id}`, me.token, body);
+        expect([res.status, fields(res)]).toEqual([
+          400,
+          { [Object.keys(body)[0]!]: 'INVALID_TYPE' },
+        ]);
+      }
+      const checklist = await addChecklist(['a']);
+      const path = `/v1/checklists/${checklist.id}/items/${checklist.items![0]!.id}`;
+      for (const body of [{ isDone: null }, { text: null }]) {
+        const res = await api('patch', path, me.token, body);
+        expect([res.status, fields(res)]).toEqual([
+          400,
+          { [Object.keys(body)[0]!]: 'INVALID_TYPE' },
+        ]);
+      }
+    });
+
+    it('writes nothing when a rename keeps the title, and when everything is done already', async () => {
+      const checklist = await addChecklist(['a', 'b']);
+      const at = async () =>
+        (await api('get', `/v1/checklists/${checklist.id}`, me.token)).body.data.updatedAt;
+      const renamed = await api('patch', `/v1/checklists/${checklist.id}`, me.token, {
+        title: checklist.title,
+      });
+      expect([renamed.status, renamed.body.data.updatedAt]).toEqual([200, checklist.updatedAt]);
+      await api('post', `/v1/checklists/${checklist.id}/mark-all-done`, me.token);
+      const before = await at();
+      const again = await api('post', `/v1/checklists/${checklist.id}/mark-all-done`, me.token);
+      expect([again.status, again.body.data.updatedAt]).toEqual([200, before]);
+    });
+
+    it('lets one of two adds at once take the last place of a checklist of 99', async () => {
+      const checklist = await addChecklist(Array.from({ length: 99 }, (_, i) => `item ${i}`));
+      const path = `/v1/checklists/${checklist.id}/items`;
+      const results = await Promise.all([
+        api('post', path, me.token, { text: 'first' }),
+        api('post', path, me.token, { text: 'second' }),
+      ]);
+      expect(results.map((r) => r.status).toSorted()).toEqual([201, 400]);
+      const refused = results.find((r) => r.status === 400)!;
+      expect(fields(refused)).toEqual({ text: 'TOO_MANY' });
+      const items = (
+        (await api('get', `/v1/checklists/${checklist.id}`, me.token)).body
+          .data as unknown as Checklist
+      ).items!;
+      expect(items).toHaveLength(100);
+      expect(new Set(items.map((i) => i.position)).size).toBe(100);
     });
 
     it('deletes a checklist and its items for good, and a second delete is 404', async () => {

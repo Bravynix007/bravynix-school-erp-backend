@@ -140,8 +140,7 @@ export class ChecklistService {
   markAllDone(principal: Principal, id: string): Promise<ChecklistResource> {
     return this.change(principal, id, async (tx) => {
       const now = this.clock.now();
-      await this.checklists.markAllDone(tx, id, now);
-      await this.checklists.touch(tx, id, now);
+      if (await this.checklists.markAllDone(tx, id, now)) await this.checklists.touch(tx, id, now);
     });
   }
 

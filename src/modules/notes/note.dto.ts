@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsBoolean, IsOptional, IsString, Length } from 'class-validator';
 import { NotBlank } from '../../common/validation/not-blank.js';
+import { WhenPresent } from '../../common/validation/when-present.js';
 import { MAX_NOTE_CONTENT, MAX_NOTE_TITLE } from './notes.rules.js';
 
 /** NOTE-02 body (API design 9.10): the content is required, the title is not. */
@@ -19,7 +20,7 @@ export class CreateNoteDto {
   content!: string;
 
   @ApiPropertyOptional({ default: false })
-  @IsOptional()
+  @WhenPresent()
   @IsBoolean()
   isPinned?: boolean;
 }
@@ -34,14 +35,14 @@ export class UpdateNoteDto {
   title?: string | null;
 
   @ApiPropertyOptional({ minLength: 1, maxLength: MAX_NOTE_CONTENT })
-  @IsOptional()
+  @WhenPresent()
   @IsString()
   @Length(1, MAX_NOTE_CONTENT)
   @NotBlank()
   content?: string;
 
   @ApiPropertyOptional()
-  @IsOptional()
+  @WhenPresent()
   @IsBoolean()
   isPinned?: boolean;
 }
