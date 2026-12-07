@@ -1,3 +1,4 @@
+import type { YearChoice } from '../academic-setup/index.js';
 import { toCents } from '../../common/money/money.js';
 import { instalmentStatus, type InstalmentStatus } from './fee-account.rules.js';
 import type { BreakdownLine, FeeAccountRow, ReceiptRow } from './fee-account.repository.js';
@@ -110,6 +111,9 @@ export interface FeeAccountResource {
     cancelReason?: string | null;
   }[];
 }
+
+/** FEE-07's answer: the account, and the Institution's years to choose among, newest first (as EXM-23). */
+export type FeeAccountTabResource = FeeAccountResource & { years: YearChoice[] };
 
 export type FeeInstalmentRow = {
   instalment_no: number;

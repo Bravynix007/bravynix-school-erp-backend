@@ -437,8 +437,11 @@ describe('fee reads', () => {
           status: string;
         }[];
         receipts: { amount: string; note?: string; isPdfReady: boolean; receiptStatus: number }[];
+        years: { id: string; name: string; isCurrent: boolean }[];
       };
       expect(data.id).toBe(await accountId(diya));
+      // The Institution's years to choose among, as EXM-23 offers them (a parent cannot read AY-01).
+      expect(data.years).toEqual([{ id: year, name: '2026-2027', isCurrent: true }]);
       expect(data.summary).toEqual({
         totalPayableAmount: '40000.00',
         paidAmount: '9000.00',
@@ -518,6 +521,7 @@ describe('fee reads', () => {
              where id = ${await accountId(diya)}`,
       );
       const admin1 = (await tab(diya)).body.data as unknown as {
+        years: unknown[];
         breakdown: Record<string, unknown>;
         receipts: Record<string, unknown>[];
       };
@@ -527,6 +531,7 @@ describe('fee reads', () => {
       expect(res.status).toBe(200);
       const parent = res.body.data as unknown as typeof admin1;
       expect(parent.breakdown).toMatchObject({ additionalConcessionAmount: '500.00' });
+      expect(parent).toMatchObject({ years: [{ id: year, isCurrent: true }] });
       expect(parent.breakdown).not.toHaveProperty('concessionNote');
       expect(parent.receipts[0]).not.toHaveProperty('note');
       expect(parent.receipts[0]).not.toHaveProperty('cancelReason');
