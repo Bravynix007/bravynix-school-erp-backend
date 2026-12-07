@@ -30,6 +30,25 @@ export class AcademicYearRepository {
     return (ids ? query.where('id', 'in', ids) : query).orderBy('start_date', 'desc').execute();
   }
 
+  /**
+   * The years of the Institution that are `ids`, whether still active or closed, and the current one; the one that
+   * starts latest first. For a screen that offers the years something exists in, such as a student's fees.
+   */
+  among(tx: Tx, institutionId: string, ids: readonly string[]): Promise<AcademicYearRow[]> {
+    return tx
+      .selectFrom('academic_years')
+      .selectAll()
+      .where('institution_id', '=', institutionId)
+      .where((eb) =>
+        eb.or([
+          eb.and([eb('status', '=', 1), eb('is_current', '=', true)]),
+          ...(ids.length > 0 ? [eb('id', 'in', ids)] : []),
+        ]),
+      )
+      .orderBy('start_date', 'desc')
+      .execute();
+  }
+
   async find(tx: Tx, id: string, lock = false): Promise<AcademicYearRow | undefined> {
     const query = tx.selectFrom('academic_years').selectAll().where('id', '=', id);
     return (lock ? query.forUpdate() : query).executeTakeFirst();

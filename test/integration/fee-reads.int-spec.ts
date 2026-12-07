@@ -437,11 +437,10 @@ describe('fee reads', () => {
           status: string;
         }[];
         receipts: { amount: string; note?: string; isPdfReady: boolean; receiptStatus: number }[];
-        years: { id: string; name: string; isCurrent: boolean }[];
       };
       expect(data.id).toBe(await accountId(diya));
-      // The Institution's years to choose among, as EXM-23 offers them (a parent cannot read AY-01).
-      expect(data.years).toEqual([{ id: year, name: '2026-2027', isCurrent: true }]);
+      // The years to choose among come in `meta`, since a parent cannot read AY-01.
+      expect(res.body.meta).toEqual({ years: [{ id: year, name: '2026-2027', isCurrent: true }] });
       expect(data.summary).toEqual({
         totalPayableAmount: '40000.00',
         paidAmount: '9000.00',
@@ -487,6 +486,36 @@ describe('fee reads', () => {
       expect(data.receipts[0]!.cancelReason).toBe('Wrong student');
     });
 
+    it('offers the years the student has an account in, a closed one too, and the current one, newest first, with or without an account in the year asked for', async () => {
+      await structure();
+      // The year of the account is closed, and a new one is current: arrears are still read (and paid) on the old one.
+      await run(sql`update academic_years set status = 0, is_current = false where id = ${year}`);
+      const next = await kit.year(owner.token, first, {
+        name: '2027-2028',
+        startDate: '2027-04-01',
+        endDate: '2028-03-31',
+      });
+      const expected = {
+        years: [
+          { id: next, name: '2027-2028', isCurrent: true },
+          { id: year, name: '2026-2027', isCurrent: false },
+        ],
+      };
+      for (const token of [owner.token, parentToken]) {
+        const old = await tab(diya, `?academicYearId=${year}`, token);
+        expect([old.status, old.body.code]).toEqual([200, 'OK']);
+        expect(old.body.meta).toEqual(expected);
+        // No account in the current year: no data, and still the list, so the parent can go back to the old one.
+        const current = await tab(diya, '', token);
+        expect([current.status, current.body.code, current.body.data]).toEqual([
+          200,
+          'NO_FEE_STRUCTURE',
+          null,
+        ]);
+        expect(current.body.meta).toEqual(expected);
+      }
+    });
+
     it('says NO_FEE_STRUCTURE for a student no structure bills, for a closed account, and for a year they have no account in', async () => {
       const none = await tab(diya);
       expect([none.status, none.body.code, none.body.data]).toEqual([
@@ -521,7 +550,6 @@ describe('fee reads', () => {
              where id = ${await accountId(diya)}`,
       );
       const admin1 = (await tab(diya)).body.data as unknown as {
-        years: unknown[];
         breakdown: Record<string, unknown>;
         receipts: Record<string, unknown>[];
       };
@@ -531,7 +559,7 @@ describe('fee reads', () => {
       expect(res.status).toBe(200);
       const parent = res.body.data as unknown as typeof admin1;
       expect(parent.breakdown).toMatchObject({ additionalConcessionAmount: '500.00' });
-      expect(parent).toMatchObject({ years: [{ id: year, isCurrent: true }] });
+      expect(res.body.meta).toEqual({ years: [{ id: year, name: '2026-2027', isCurrent: true }] });
       expect(parent.breakdown).not.toHaveProperty('concessionNote');
       expect(parent.receipts[0]).not.toHaveProperty('note');
       expect(parent.receipts[0]).not.toHaveProperty('cancelReason');

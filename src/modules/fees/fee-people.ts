@@ -101,6 +101,9 @@ export abstract class FeePeople {
     academicYearId: string,
   ): Promise<string | undefined>;
 
+  /** The IDs of the student's active enrolments, one for each year they were placed in. */
+  abstract enrolmentsOf(tx: Tx, studentId: string): Promise<string[]>;
+
   /**
    * Who a notice about these enrolments' fees reaches: the students who are active, or who left and still owe, each
    * with the people with a login who guard them. A student nobody can sign in for is left out.

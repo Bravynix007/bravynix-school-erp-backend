@@ -22,7 +22,7 @@ import {
 import {
   feeAccountResource,
   feeSummaryStudent,
-  type FeeAccountTabResource,
+  type FeeAccountResource,
   type FeeSummaryResource,
 } from './fee-read.resource.js';
 import { requireSectionOf } from './fee-section.js';
@@ -128,16 +128,17 @@ export class FeeReadService {
 
   /**
    * FEE-07: the Fees tab of a student for a year (the Institution's current one by default): the summary, the
-   * breakdown, the instalments with their status today and the receipts, and the Institution's years to choose
-   * among (as EXM-23: a parent cannot read them from AY-01). 200 with `data: null` and code `NO_FEE_STRUCTURE` when
-   * no structure bills the student in the year. A parent reads their own child's only, without the concession note
-   * and the receipts' notes; a teacher is refused by the policy (403).
+   * breakdown, the instalments with their status today and the receipts. `meta.years` are the years to choose among
+   * (a parent cannot read them from AY-01): those the student has an open account in, closed ones too, as a closed
+   * year holds arrears, and the current one; they come with or without an account in the year asked for. 200 with
+   * `data: null` and code `NO_FEE_STRUCTURE` when no structure bills the student in the year. A parent reads their own
+   * child's only, without the concession note and the receipts' notes; a teacher is refused by the policy (403).
    */
   async accountOf(
     principal: Principal,
     studentId: string,
     query: FeeAccountQueryDto,
-  ): Promise<ApiResult<FeeAccountTabResource | null>> {
+  ): Promise<ApiResult<FeeAccountResource | null>> {
     const context = await this.students.contextOf(principal, studentId);
     const today = this.clock.todayIst();
     const forParent = principal.roleCode === RoleCode.StudentParent;
@@ -145,18 +146,30 @@ export class FeeReadService {
       const yearId = await this.years.yearToRead(tx, context.institutionId, query.academicYearId);
       const enrolmentId = await this.students.enrolmentIn(tx, studentId, yearId);
       const account = enrolmentId && (await this.accounts.openOf(tx, enrolmentId));
-      if (!account) return undefined;
+      const choices = await this.years.choicesAmong(
+        tx,
+        context.institutionId,
+        await this.accounts.yearsOfEnrolments(tx, await this.students.enrolmentsOf(tx, studentId)),
+      );
+      if (!account) return { choices };
       return {
+        choices,
         account,
-        choices: await this.years.choices(tx, context.institutionId),
         lines: await this.accounts.breakdown(tx, account.id),
         instalments: await this.accounts.instalments(tx, [account.id]),
         receipts: await this.accounts.receipts(tx, account.id),
       };
     });
-    if (!found) return ApiResult.ok(null, ResultCode.NO_FEE_STRUCTURE);
-    return ApiResult.ok({
-      ...feeAccountResource(
+    const meta = { years: found.choices };
+    if (!found.account) {
+      return new ApiResult(null, {
+        status: HttpStatus.OK,
+        code: ResultCode.NO_FEE_STRUCTURE,
+        meta,
+      });
+    }
+    return new ApiResult(
+      feeAccountResource(
         found.account,
         found.lines,
         found.instalments,
@@ -164,7 +177,7 @@ export class FeeReadService {
         today,
         forParent,
       ),
-      years: found.choices,
-    });
+      { status: HttpStatus.OK, code: ResultCode.OK, meta },
+    );
   }
 }
