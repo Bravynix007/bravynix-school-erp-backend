@@ -33,6 +33,7 @@ import {
   ClassDirectory,
   SectionDirectory,
 } from '../academic-setup/index.js';
+import { EnquiryConversion } from '../admissions/index.js';
 import { AttendanceRegisters } from '../attendance/index.js';
 import { FeeAccounts } from '../fees/index.js';
 import { outcomeOf } from './promotion.rules.js';
@@ -151,6 +152,7 @@ export class StudentService {
     private readonly identity: StudentIdentityService,
     private readonly registers: AttendanceRegisters,
     private readonly fees: FeeAccounts,
+    private readonly enquiries: EnquiryConversion,
   ) {}
 
   /**
@@ -158,16 +160,22 @@ export class StudentService {
    * guardian's email links the person it belongs to (one email can be several children's, PRD decision 12) or makes
    * a Pending account; the welcome mails go after the commit. The placement starts on `admissionDate`, or today.
    * 409 `ADMISSION_NO_TAKEN`, 409 `ROLL_NUMBER_TAKEN`; 422 `YEAR_NOT_ACTIVE`, `INACTIVE_SECTION`,
-   * `SECTION_NOT_IN_CLASS`, `PRIMARY_GUARDIAN_REQUIRED`; 409 `ROLE_CONFLICT` (a Super Admin) and `ACCOUNT_BLOCKED` for a guardian
+   * `SECTION_NOT_IN_CLASS`, `PRIMARY_GUARDIAN_REQUIRED`, `ENQUIRY_NOT_ADMITTED`; 409 `ENQUIRY_ALREADY_CONVERTED` (`fromEnquiryId`); 409 `ROLE_CONFLICT` (a Super Admin) and `ACCOUNT_BLOCKED` for a guardian
    * email that cannot be linked. A section over its capacity is a warning, not a stop.
    */
   async create(principal: Principal, body: CreateStudentDto): Promise<ApiResult<StudentResource>> {
     const context = await this.scope.requireInstitution(principal, body.institutionId);
     const prepared = this.prepare(body);
     const added = await this.database
-      .transaction(context.tenant, (tx) =>
-        this.addWithin(tx, principal.personId, context, body, prepared),
-      )
+      .transaction(context.tenant, async (tx) => {
+        // The enquiry is taken first, so two students made from one wait on it and the second is refused.
+        const enquiry = body.fromEnquiryId
+          ? await this.enquiries.take(tx, body.fromEnquiryId, context.institutionId)
+          : null;
+        const result = await this.addWithin(tx, principal.personId, context, body, prepared);
+        if (enquiry) await this.enquiries.link(tx, enquiry, prepared.id, principal.personId);
+        return result;
+      })
       .catch((error: unknown) => {
         throw translate(error);
       });

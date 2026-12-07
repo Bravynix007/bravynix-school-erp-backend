@@ -154,6 +154,8 @@ const en: Catalogue = {
   // Students (API design 10.6)
   ADMISSION_NO_TAKEN: 'Another active student of this Institution has this Admission ID',
   ROLL_NUMBER_TAKEN: 'Another student of this section has this roll number',
+  ENQUIRY_NOT_ADMITTED: 'Only an admitted enquiry can become a student',
+  ENQUIRY_ALREADY_CONVERTED: 'This enquiry has already become a student',
   ALREADY_ENROLLED: 'The student is already in a class in that academic year',
   HAS_STUDENTS: 'Students are placed here, so it cannot be deactivated',
   IMPORT_ALREADY_RUNNING: 'A student import is already running for this Institution',

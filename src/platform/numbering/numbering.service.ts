@@ -2,10 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import type { Tx } from '../database/index.js';
 import {
+  ENQUIRY_WIDTH,
   FEE_RECEIPT_WIDTH,
   PLATFORM_INVOICE_WIDTH,
   SequenceType,
   financialYearOf,
+  enquiryPrefix,
   feeReceiptPrefix,
   formatNumber,
   platformInvoicePrefix,
@@ -49,6 +51,24 @@ export class NumberSequenceService {
       receiptNo: formatNumber(taken.prefix, taken.issued, FEE_RECEIPT_WIDTH),
       receiptSeq: taken.issued,
     };
+  }
+
+  /**
+   * The next admission enquiry number of an Institution's academic year, for example `ENQ/2026-27/0012` (PRD 7.13).
+   * The counter starts at 1 each year; the year label is the one receipts use (`academicYearLabel`).
+   */
+  async nextAdmissionEnquiry(
+    tx: Tx,
+    scope: { societyId: string; institutionId: string; yearLabel: string },
+  ): Promise<string> {
+    const taken = await this.take(
+      tx,
+      SequenceType.AdmissionEnquiry,
+      scope.yearLabel,
+      enquiryPrefix(scope.yearLabel),
+      scope,
+    );
+    return formatNumber(taken.prefix, taken.issued, ENQUIRY_WIDTH);
   }
 
   /**

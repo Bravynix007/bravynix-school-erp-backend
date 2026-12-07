@@ -261,6 +261,16 @@ export class CreateStudentDto extends StudentDetailsDto {
   @ValidateNested()
   @Type(() => StudentIdentityDto)
   identity?: StudentIdentityDto;
+
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'An Admitted enquiry of this Institution (ADM-07) this student comes from; it is linked in the same transaction',
+  })
+  @WhenPresent()
+  @LowerCaseUuid()
+  @IsUUID()
+  fromEnquiryId?: string;
 }
 
 /** The fields of STU-04 that cannot be cleared: sent, they need a value. */

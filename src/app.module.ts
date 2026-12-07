@@ -9,6 +9,7 @@ import { AppConfig, AppConfigModule } from './config/app-config.js';
 import { HealthModule } from './health/health.module.js';
 import { AcademicSetupModule } from './modules/academic-setup/index.js';
 import { AdsModule } from './modules/ads/index.js';
+import { AdmissionsModule } from './modules/admissions/index.js';
 import { AttendanceModule } from './modules/attendance/index.js';
 import { DiaryModule } from './modules/diary/index.js';
 import { EventsModule } from './modules/events/index.js';
@@ -94,6 +95,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     // Business modules are registered here as they are built.
     AcademicSetupModule,
     PeopleModule,
+    AdmissionsModule,
     EventsModule,
     AdsModule,
     TimetableModule,
