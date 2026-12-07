@@ -122,6 +122,14 @@ describe('a notice reaches its receivers', () => {
           }>`select society_id, institution_id from inbox_items`.execute(tx)
         ).rows,
     );
+  const setPush = async (who: SignedInPerson, category: number, pushEnabled: boolean) =>
+    expect(
+      (
+        await api('put', '/v1/me/notification-preferences', who.token, {
+          categories: [{ category, pushEnabled }],
+        })
+      ).status,
+    ).toBe(200);
   const tokens = async () =>
     (
       await sql<{ fcm_token: string }>`
@@ -237,6 +245,47 @@ describe('a notice reaches its receivers', () => {
       message('fanout-1', 'en'),
       message('fanout-2', 'kn'),
     ]);
+  });
+
+  describe('notification settings', () => {
+    it('writes the inbox row of a person who switched the category off, and sends them no push', async () => {
+      await register(first, 'fanout-1');
+      await register(second, 'fanout-2');
+      await setPush(first, 1, false);
+      await send(notice());
+      expect(sent.flat().map((m) => m.token)).toEqual(['fanout-2']);
+      expect(await inbox(first)).toHaveLength(1);
+      expect(await inbox(second)).toHaveLength(1);
+    });
+
+    it('sends the push of another category, and of an account notice, to the same person', async () => {
+      await register(first, 'fanout-1');
+      await setPush(first, 1, false);
+      await send(notice({ category: 2, receivers: [{ userId: first.person }] }));
+      await send(notice({ category: 0, receivers: [{ userId: first.person }] }));
+      expect(sent.flat().map((m) => m.token)).toEqual(['fanout-1', 'fanout-1']);
+    });
+
+    it('honours a switch made after the notice was queued, and switching back sends again', async () => {
+      await register(first, 'fanout-1');
+      await queue(notice({ receivers: [{ userId: first.person }] }));
+      await setPush(first, 1, false);
+      while (await runner.runNext()) {
+        // the worker drains the queue
+      }
+      expect(sent.flat()).toEqual([]);
+      await setPush(first, 1, true);
+      await send(notice({ receivers: [{ userId: first.person }] }));
+      expect(sent.flat().map((m) => m.token)).toEqual(['fanout-1']);
+    });
+
+    it('reads nobody else’s settings: a person who switched off one category stays on for the rest of the audience', async () => {
+      await register(first, 'fanout-1');
+      await register(second, 'fanout-2');
+      await setPush(second, 5, false);
+      await send(notice({ category: 1 }));
+      expect(sent.flat().map((m) => m.token)).toEqual(['fanout-1', 'fanout-2']);
+    });
   });
 
   it('removes a token the provider says is invalid, and keeps the others', async () => {

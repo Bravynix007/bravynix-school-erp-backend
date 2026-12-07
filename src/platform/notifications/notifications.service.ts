@@ -1,13 +1,24 @@
 import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
+import { FieldErrorCode } from '../../common/http/error-codes.js';
+import { fieldError } from '../../common/validation/field-error.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { Clock } from '../../common/time/clock.js';
 import { cursorMeta, decodeCursor } from '../../common/pagination/pagination.js';
 import { DatabaseService, type TenantContext } from '../database/index.js';
-import type { ListNotificationsQueryDto, PushDeviceDto } from './notifications.dto.js';
+import type {
+  ListNotificationsQueryDto,
+  NotificationPreferencesDto,
+  PushDeviceDto,
+} from './notifications.dto.js';
 import { NotificationsRepository } from './notifications.repository.js';
-import { notificationResource, type NotificationResource } from './notifications.resource.js';
+import {
+  notificationResource,
+  preferencesResource,
+  type NotificationPreferencesResource,
+  type NotificationResource,
+} from './notifications.resource.js';
 
 /** The tab a list opens on: "Only for you" (DDD 9.8). */
 const FIRST_TAB = 1;
@@ -100,5 +111,40 @@ export class NotificationsService {
         now: this.clock.now(),
       }),
     );
+  }
+
+  /** ME-05: every category with its push on or off. */
+  async preferences(principal: Principal): Promise<NotificationPreferencesResource> {
+    const rows = await this.database.transaction(asPerson(principal), (tx) =>
+      this.repository.preferences(tx),
+    );
+    return preferencesResource(rows);
+  }
+
+  /**
+   * ME-06: changes the categories named (a repeated category is 400 `INVALID_VALUE` on it) and answers all of them. A
+   * person may store a category their role never receives: it is kept and does nothing.
+   */
+  async changePreferences(
+    principal: Principal,
+    body: NotificationPreferencesDto,
+  ): Promise<NotificationPreferencesResource> {
+    const seen = new Set<number>();
+    const errors = body.categories.flatMap((item, index) =>
+      seen.size === seen.add(item.category).size
+        ? [fieldError(`categories[${index.toString()}].category`, FieldErrorCode.INVALID_VALUE)]
+        : [],
+    );
+    if (errors.length > 0) throw AppException.validation(errors);
+    const rows = await this.database.transaction(asPerson(principal), async (tx) => {
+      await this.repository.savePreferences(
+        tx,
+        principal.personId,
+        body.categories.map((item) => ({ category: item.category, pushEnabled: item.pushEnabled })),
+        this.clock.now(),
+      );
+      return this.repository.preferences(tx);
+    });
+    return preferencesResource(rows);
   }
 }
