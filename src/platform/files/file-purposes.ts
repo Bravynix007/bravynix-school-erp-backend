@@ -15,6 +15,7 @@ export const FilePurpose = {
   PaymentProof: 7,
   FeeReceiptPdf: 8,
   EventImage: 10,
+  AdBanner: 11,
   ImportCsv: 12,
 } as const;
 export type FilePurpose = (typeof FilePurpose)[keyof typeof FilePurpose];
@@ -89,6 +90,14 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepDays: null,
   },
   [FilePurpose.EventImage]: {
+    contentTypes: IMAGE_TYPES,
+    uploadRoles: ADMINS,
+    auditedDownload: false,
+    keepsName: false,
+    isPublic: true,
+    keepDays: null,
+  },
+  [FilePurpose.AdBanner]: {
     contentTypes: IMAGE_TYPES,
     uploadRoles: ADMINS,
     auditedDownload: false,

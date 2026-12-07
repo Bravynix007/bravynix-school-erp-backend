@@ -8,7 +8,10 @@ import type { ScopeService } from '../tenancy/index.js';
 import type { FileReaders } from './file-readers.js';
 import type { FilesRepository, FileRow } from './files.repository.js';
 import { FilesService } from './files.service.js';
+import type { ImageFetcher } from './image-fetcher.js';
+import { ImportLimiter } from './import-limiter.js';
 import { ObjectStorage } from './object-storage.js';
+import { UrlFetchFailed, UrlNotAllowed } from './url-fence.js';
 
 const admin = (overrides: Partial<Principal> = {}): Principal =>
   ({
@@ -98,17 +101,21 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
   });
   const forPrincipal = vi.fn<ScopeService['forPrincipal']>().mockResolvedValue({ tenant } as never);
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
+  const store = vi.fn<ObjectStorage['store']>().mockResolvedValue(undefined);
+  const fetchImage = vi.fn<ImageFetcher['fetch']>();
   const mayOpen = vi.fn<FileReaders['mayOpen']>().mockResolvedValue(false);
   const childTenant = { personId: 'parent-1', roleCode: 5, childIds: ['student-1'] };
   const parentTenant = vi.fn<FileReaders['parentTenant']>().mockResolvedValue(childTenant);
   const service = new FilesService(
     { transaction } as unknown as DatabaseService,
     { find, insert, settlePending } as unknown as FilesRepository,
-    { read, remove, createUpload, createDownload, publicUrl } as unknown as ObjectStorage,
+    { read, remove, store, createUpload, createDownload, publicUrl } as unknown as ObjectStorage,
     { requireInstitution, forPrincipal } as unknown as ScopeService,
     { record } as unknown as AuditService,
     clock,
     { mayOpen, parentTenant } as unknown as FileReaders,
+    { fetch: fetchImage } as unknown as ImageFetcher,
+    new ImportLimiter(clock),
   );
   return {
     service,
@@ -120,6 +127,8 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
     createUpload,
     createDownload,
     publicUrl,
+    store,
+    fetchImage,
     requireInstitution,
     record,
     mayOpen,
@@ -241,6 +250,83 @@ describe('FilesService', () => {
         status: 403,
       });
       expect(t.requireInstitution).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('importFromUrl (FIL-04)', () => {
+    const body = { institutionId: 'institution-1', url: 'https://example.com/banner.jpg' };
+
+    it('stores the picture in the public store and answers a Ready file of purpose 11 with its address', async () => {
+      const t = build();
+      t.fetchImage.mockResolvedValue({ bytes: JPEG, contentType: 'image/jpeg' });
+      const result = await t.service.importFromUrl(admin(), body);
+      expect(t.store).toHaveBeenCalledWith(
+        expect.stringMatching(/^public\/society-1\/institution-1\/11\/[0-9a-f-]+$/),
+        JPEG,
+        'image/jpeg',
+      );
+      expect(t.insert).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          purpose: 11,
+          file_status: 2,
+          storage_bucket: 2,
+          created_by: 'admin-1',
+          size_bytes: JPEG.length,
+          content_type: 'image/jpeg',
+          checksum_sha256: createHash('sha256').update(JPEG).digest(),
+        }),
+      );
+      expect(result).toMatchObject({ purpose: 11, fileStatus: 2, url: expect.any(String) });
+    });
+
+    it('is for Owners and Admins of an Institution they reach only', async () => {
+      const teacher = build();
+      expect(await fail(teacher.service.importFromUrl(admin({ roleCode: 4 }), body))).toMatchObject(
+        { status: 403 },
+      );
+      expect(teacher.fetchImage).not.toHaveBeenCalled();
+      const outside = build();
+      outside.requireInstitution.mockRejectedValue(AppException.notFound());
+      expect(await fail(outside.service.importFromUrl(admin(), body))).toMatchObject({
+        status: 404,
+      });
+      expect(outside.fetchImage).not.toHaveBeenCalled();
+    });
+
+    it('answers 422 URL_NOT_ALLOWED and URL_FETCH_FAILED, and stores nothing', async () => {
+      const t = build();
+      t.fetchImage.mockRejectedValueOnce(new UrlNotAllowed());
+      expect(await fail(t.service.importFromUrl(admin(), body))).toMatchObject({
+        status: 422,
+        code: 'URL_NOT_ALLOWED',
+      });
+      t.fetchImage.mockRejectedValueOnce(new UrlFetchFailed());
+      expect(await fail(t.service.importFromUrl(admin(), body))).toMatchObject({
+        status: 422,
+        code: 'URL_FETCH_FAILED',
+      });
+      t.fetchImage.mockRejectedValueOnce(new Error('boom'));
+      await expect(t.service.importFromUrl(admin(), body)).rejects.toThrow('boom');
+      expect(t.store).not.toHaveBeenCalled();
+      expect(t.insert).not.toHaveBeenCalled();
+    });
+
+    it('takes 5 tries a minute and answers 429 for the sixth, even when they were refused', async () => {
+      const t = build();
+      t.fetchImage.mockRejectedValue(new UrlNotAllowed());
+      for (let i = 0; i < 5; i += 1) await fail(t.service.importFromUrl(admin(), body));
+      const sixth = await fail(t.service.importFromUrl(admin(), body));
+      expect(sixth).toMatchObject({ status: 429, code: 'RATE_LIMITED' });
+      expect(t.fetchImage).toHaveBeenCalledTimes(5);
+    });
+
+    it('removes the stored picture when its row cannot be written', async () => {
+      const t = build();
+      t.fetchImage.mockResolvedValue({ bytes: JPEG, contentType: 'image/jpeg' });
+      t.insert.mockRejectedValue(new Error('database down'));
+      await expect(t.service.importFromUrl(admin(), body)).rejects.toThrow('database down');
+      expect(t.remove).toHaveBeenCalledWith(t.store.mock.calls[0]![0]);
     });
   });
 

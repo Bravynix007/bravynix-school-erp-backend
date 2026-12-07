@@ -8,6 +8,7 @@ import { requestLogProps, serializeRequest } from './common/logging/request-log.
 import { AppConfig, AppConfigModule } from './config/app-config.js';
 import { HealthModule } from './health/health.module.js';
 import { AcademicSetupModule } from './modules/academic-setup/index.js';
+import { AdsModule } from './modules/ads/index.js';
 import { AttendanceModule } from './modules/attendance/index.js';
 import { DiaryModule } from './modules/diary/index.js';
 import { EventsModule } from './modules/events/index.js';
@@ -94,6 +95,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     AcademicSetupModule,
     PeopleModule,
     EventsModule,
+    AdsModule,
     TimetableModule,
     AttendanceModule,
     DiaryModule,
