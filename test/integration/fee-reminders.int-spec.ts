@@ -317,6 +317,54 @@ describe('fee reminders', () => {
     ]);
   });
 
+  /** Blocks a section of an Institution as the platform does; lifting it is the answer's `lift`. */
+  const blockStudents = async (institutionId: string) => {
+    const admin = await superAdminToken(t, ownerDb, superAdmin.id);
+    const blocked = await api('post', '/v1/platform/access-blocks', admin, {
+      section: 'students',
+      societyId,
+      institutionId,
+      reason: 'Dues',
+    });
+    succeeded(blocked, 201, 'block students');
+    const id = (blocked.body.data as { id: string }).id;
+    return async () =>
+      succeeded(await api('delete', `/v1/platform/access-blocks/${id}`, admin), 200, 'lift');
+  };
+
+  it('does not remind the parent of a student who left while the students section is blocked, as the Fees tab is refused to them', async () => {
+    succeeded(await api('delete', `/v1/students/${diya.id}?reason=1`, owner.token), 200, 'leave');
+    const lift = await blockStudents(first);
+    // The parent's only child has left, yet the block holds: the Fees tab answers 423.
+    const tab = await api('get', `/v1/students/${diya.id}/fee-account`, parentToken);
+    expect([tab.status, tab.body.code]).toEqual([423, 'SECTION_BLOCKED']);
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([]);
+    await lift();
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([
+      'Fee due soon',
+      'Fee due today',
+      'Fee overdue',
+    ]);
+  });
+
+  it('is not stopped by a block on the students section of another Institution of the Society', async () => {
+    const admin = await superAdminToken(t, ownerDb, superAdmin.id);
+    const categoryId = (await kit.masters(admin, 'class-categories')).find(
+      (c) => c.code === 'HIGH_SCHOOL',
+    )!.id;
+    const second = await kit.institution(owner.token, categoryId);
+    const lift = await blockStudents(second);
+    await sweepAndWrite();
+    expect(titles(await inbox(parentToken))).toEqual([
+      'Fee due soon',
+      'Fee due today',
+      'Fee overdue',
+    ]);
+    await lift();
+  });
+
   it('counts the overdue students for the Owner and Admins on Mondays only', async () => {
     await pay(await accountOf(eshan), '22500.00');
     await drain();

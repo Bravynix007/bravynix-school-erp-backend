@@ -684,8 +684,8 @@ export class StudentRepository {
    * active students, and students who left, finished or were let go (reasons 1, 3 and 4) as long as they owe, since a
    * parent still reads the Fees tab of such a child (product decision of 6 Dec 2026). A student with no guardian who
    * can sign in is left out. With `reachableOnly`, so is a child whose guardians' access is blocked: the child itself
-   * (STU-06), or the Institution's students section (block section 3, read through `app_active_blocks` as the parent's
-   * own sign-in does).
+   * (STU-06), or the Institution's students section (a block on section 3 that is not lifted, read through
+   * `app_students_section_blocked`: it holds for a child who has left as well, whose Fees tab then answers 423).
    */
   async feeGuardians(
     tx: Tx,
@@ -709,12 +709,9 @@ export class StudentRepository {
         ]),
       )
       .$if(reachableOnly, (qb) =>
-        qb.where('s.access_blocked_at', 'is', null).where(
-          sql<boolean>`not exists (
-            select 1 from app_active_blocks(s.society_id, g.user_id) b
-            where b.section = 3 and b.institution_id = s.institution_id
-          )`,
-        ),
+        qb
+          .where('s.access_blocked_at', 'is', null)
+          .where(sql<boolean>`not app_students_section_blocked(s.society_id, s.institution_id)`),
       )
       .execute();
     return rows.map((row) => ({
