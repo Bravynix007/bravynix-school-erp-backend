@@ -377,10 +377,22 @@ describe('notes and checklists', () => {
     it('lets one of two adds at once take the last place of a checklist of 99', async () => {
       const checklist = await addChecklist(Array.from({ length: 99 }, (_, i) => `item ${i}`));
       const path = `/v1/checklists/${checklist.id}/items`;
-      const results = await Promise.all([
-        api('post', path, me.token, { text: 'first' }),
-        api('post', path, me.token, { text: 'second' }),
-      ]);
+      // Both adds start while the checklist's row is held, so they overlap; only the row lock makes them take turns.
+      let pending: Promise<Awaited<ReturnType<typeof api>>[]> | undefined;
+      await database.transaction({ personId: me.person, roleCode: 2 }, async (tx) => {
+        await tx
+          .selectFrom('checklists')
+          .select('id')
+          .where('id', '=', checklist.id)
+          .forUpdate()
+          .execute();
+        pending = Promise.all([
+          api('post', path, me.token, { text: 'first' }),
+          api('post', path, me.token, { text: 'second' }),
+        ]);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+      });
+      const results = await pending!;
       expect(results.map((r) => r.status).toSorted()).toEqual([201, 400]);
       const refused = results.find((r) => r.status === 400)!;
       expect(fields(refused)).toEqual({ text: 'TOO_MANY' });
