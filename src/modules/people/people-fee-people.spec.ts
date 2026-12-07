@@ -120,6 +120,17 @@ describe('PeopleFeePeople.guardiansOf', () => {
       { studentEnrolmentId: 'e1', studentId: 's1', firstName: 'Diya', userIds: ['u1', 'u2'] },
       { studentEnrolmentId: 'e2', studentId: 's2', firstName: 'Ravi', userIds: ['u1'] },
     ]);
-    expect(feeGuardians).toHaveBeenCalledWith(tx, ['e1', 'e2']);
+    expect(feeGuardians).toHaveBeenCalledWith(tx, ['e1', 'e2'], false);
+  });
+
+  it('asks only for the guardians a notice can reach when told to', async () => {
+    const feeGuardians = vi.fn<StudentRepository['feeGuardians']>().mockResolvedValue([]);
+    const people = new PeopleFeePeople(
+      { feeGuardians } as unknown as StudentRepository,
+      {} as StudentReadAccess,
+      {} as ChildAccess,
+    );
+    await people.guardiansOf(tx, ['e1'], true);
+    expect(feeGuardians).toHaveBeenCalledWith(tx, ['e1'], true);
   });
 });

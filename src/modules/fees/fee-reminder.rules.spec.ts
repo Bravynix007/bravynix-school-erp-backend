@@ -1,12 +1,25 @@
 import {
   OVERDUE_LOOK_BACK_DAYS,
   ReminderKind,
+  isReminderHour,
   isWeeklyListDay,
   reminderKind,
   reminderWindow,
 } from './fee-reminder.rules.js';
 
 describe('fee reminder rules', () => {
+  it('goes out from 8 in the morning up to, not including, 9 at night', () => {
+    expect([7, 8, 12, 20, 21, 22, 0].map(isReminderHour)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
   it('looks from a week back to 3 days ahead', () => {
     expect(OVERDUE_LOOK_BACK_DAYS).toBe(7);
     expect(reminderWindow('2026-06-10')).toEqual({ from: '2026-06-03', through: '2026-06-13' });

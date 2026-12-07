@@ -683,11 +683,14 @@ export class StudentRepository {
    * The students of these enrolments whom a fee notice can reach, each with the people with a login who guard them:
    * active students, and students who left, finished or were let go (reasons 1, 3 and 4) as long as they owe, since a
    * parent still reads the Fees tab of such a child (product decision of 6 Dec 2026). A student with no guardian who
-   * can sign in is left out.
+   * can sign in is left out. With `reachableOnly`, so is a child whose guardians' access is blocked: the child itself
+   * (STU-06), or the Institution's students section (block section 3, read through `app_active_blocks` as the parent's
+   * own sign-in does).
    */
   async feeGuardians(
     tx: Tx,
     enrolmentIds: readonly string[],
+    reachableOnly = false,
   ): Promise<{ enrolmentId: string; studentId: string; firstName: string; userId: string }[]> {
     if (enrolmentIds.length === 0) return [];
     const rows = await tx
@@ -704,6 +707,14 @@ export class StudentRepository {
           eb('s.status', '=', 1),
           eb.and([eb('s.status', '=', 0), eb('s.inactive_reason', 'in', [1, 3, 4])]),
         ]),
+      )
+      .$if(reachableOnly, (qb) =>
+        qb.where('s.access_blocked_at', 'is', null).where(
+          sql<boolean>`not exists (
+            select 1 from app_active_blocks(s.society_id, g.user_id) b
+            where b.section = 3 and b.institution_id = s.institution_id
+          )`,
+        ),
       )
       .execute();
     return rows.map((row) => ({
