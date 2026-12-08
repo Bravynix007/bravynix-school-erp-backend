@@ -773,7 +773,7 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
       const told = {
         title: 'Marks submitted',
         body: 'Unit Test 1: the Mathematics marks of 10th A were submitted for checking.',
-        category: 4,
+        category: 7,
         target: expect.objectContaining({ type: 9, id: draft.sheet!.id }),
       };
       expect(await inboxOf(owner.token)).toEqual([expect.objectContaining(told)]);

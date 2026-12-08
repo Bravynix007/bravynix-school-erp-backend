@@ -3,8 +3,8 @@ import type { MarksSheetRow } from './marks-sheet.repository.js';
 
 /** The screen a notice about a marks sheet opens (DDD 9.8). */
 const MARKS_SHEET_TARGET = 9;
-/** The category of the notices about exams (DDD 9.8). */
-const EXAM_CATEGORY = 4;
+/** The category 7, Marks sheets (DDD 9.8): the one an Owner or an Admin can switch off for these notices. */
+const MARKS_SHEET_CATEGORY = 7;
 /** The inbox tab of a notice for people one by one: "Only for you". */
 const ONLY_FOR_YOU = 1;
 
@@ -38,7 +38,7 @@ export function marksSheetNotice(
       ? `marks-submitted:${sheet.id}`
       : `marks-changed:${sheet.id}:v${sheet.version.toString()}`,
     occurredAt: sheet.updated_at,
-    category: EXAM_CATEGORY,
+    category: MARKS_SHEET_CATEGORY,
     tab: ONLY_FOR_YOU,
     title: submitted ? 'Marks submitted' : 'Marks changed',
     body: `${about.examName}: the ${about.subjectName} marks of ${about.sectionLabel} were ${
