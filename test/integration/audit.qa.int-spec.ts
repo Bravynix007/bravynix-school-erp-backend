@@ -124,7 +124,7 @@ describe('QA: audit log', () => {
         }),
       );
       const rows = await database.transaction(
-        { societyId: societyA, institutionIds: [societyB] },
+        { societyId: societyA, institutionIds: [societyB], roleCode: 2 },
         (tx) =>
           tx.selectFrom('audit_logs').select('id').where('entity_id', '=', entityId).execute(),
       );
@@ -143,7 +143,7 @@ describe('QA: audit log', () => {
         }),
       );
       const rows = await database.transaction(
-        { societyId: societyA, institutionIds: [institution] },
+        { societyId: societyA, institutionIds: [institution], roleCode: 2 },
         (tx) =>
           tx.selectFrom('audit_logs').select('id').where('entity_id', '=', entityId).execute(),
       );
