@@ -5,11 +5,8 @@ import { DatabaseService, type TenantContext } from '../../src/platform/database
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
-<<<<<<< HEAD
 import { writeAdsSeed } from '../../src/seeds/ads-seed.js';
-=======
 import { writeAnnouncementsSeed } from '../../src/seeds/announcements-seed.js';
->>>>>>> origin/main
 import { writeEventsSeed } from '../../src/seeds/events-seed.js';
 import { writeAttendanceSeed } from '../../src/seeds/attendance-seed.js';
 import { writeDiarySeed } from '../../src/seeds/diary-seed.js';
@@ -160,11 +157,8 @@ describe('tenant isolation', () => {
     await writeDiarySeed(ownerDb);
     await writeExamsSeed(ownerDb);
     await writeFeesSeed(ownerDb);
-<<<<<<< HEAD
     await writeAdsSeed(ownerDb);
-=======
     await writeAnnouncementsSeed(ownerDb);
->>>>>>> origin/main
     await clearLoginState(ownerDb);
     // Role 3 grants need a staff record, which arrives with the People module.
     for (const caller of Object.values(callers)) {
@@ -222,11 +216,8 @@ describe('tenant isolation', () => {
     it('covers the tables built so far', async () => {
       expect((await tenantTables()).map((table) => table.name)).toEqual([
         'academic_years',
-<<<<<<< HEAD
         'ad_banners',
-=======
         'announcements',
->>>>>>> origin/main
         'attendance_exceptions',
         'attendance_sessions',
         'audit_logs',
