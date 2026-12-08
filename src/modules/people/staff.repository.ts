@@ -171,12 +171,23 @@ export class StaffRepository {
    * The people with an active staff record, each once: those who work at one Institution (as their home or as an extra
    * one), or in the whole Society for no Institution. Read under the caller's row-level security.
    */
-  async activeUserIds(tx: Tx, institutionId: string | null): Promise<string[]> {
+  async activeUserIds(
+    tx: Tx,
+    institutionId: string | null,
+    reachableOnly = false,
+  ): Promise<string[]> {
     const rows = await tx
       .selectFrom('staff_members')
       .select('user_id')
       .distinct()
       .where('status', '=', 1)
+      .$if(reachableOnly, (query) =>
+        query
+          .where('access_blocked_at', 'is', null)
+          .where(
+            sql<boolean>`not app_section_blocked(society_id, ${institutionId}::uuid, 2::smallint)`,
+          ),
+      )
       .$if(institutionId !== null, (query) =>
         query.where((eb) =>
           eb.or([

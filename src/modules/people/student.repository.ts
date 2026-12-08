@@ -124,6 +124,7 @@ export class StudentRepository {
     tx: Tx,
     institutionId: string | null,
     classIds: ReadonlySet<string> | null,
+    reachableOnly = false,
   ): Promise<string[]> {
     if (classIds?.size === 0) return [];
     const rows = await tx
@@ -134,6 +135,13 @@ export class StudentRepository {
       .where('g.status', '=', 1)
       .where('g.user_id', 'is not', null)
       .where('s.status', '=', 1)
+      .$if(reachableOnly, (query) =>
+        query
+          .where('s.access_blocked_at', 'is', null)
+          .where(
+            sql<boolean>`not app_section_blocked(s.society_id, s.institution_id, 3::smallint)`,
+          ),
+      )
       .$if(institutionId !== null, (query) => query.where('s.institution_id', '=', institutionId))
       .$if(classIds !== null, (query) =>
         query.where((eb) =>
@@ -151,6 +159,23 @@ export class StudentRepository {
       )
       .execute();
     return rows.flatMap((row) => (row.user_id === null ? [] : [row.user_id]));
+  }
+
+  /** Of these students, the ones whose parents cannot use the app now: blocked one by one, or their Institution's students section. */
+  async unreachableIds(tx: Tx, studentIds: readonly string[]): Promise<Set<string>> {
+    if (studentIds.length === 0) return new Set();
+    const rows = await tx
+      .selectFrom('students as s')
+      .select('s.id')
+      .where('s.id', 'in', studentIds)
+      .where((eb) =>
+        eb.or([
+          eb('s.access_blocked_at', 'is not', null),
+          sql<boolean>`app_section_blocked(s.society_id, s.institution_id, 3::smallint)`,
+        ]),
+      )
+      .execute();
+    return new Set(rows.map((row) => row.id));
   }
 
   /** The student whose photo the file is, if any. */
