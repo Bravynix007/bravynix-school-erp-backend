@@ -60,3 +60,11 @@ export function academicYearLabel(startDate: string, endDate: string): string {
 export function feeReceiptPrefix(institutionCode: string, yearLabel: string): string {
   return `${institutionCode}/${yearLabel}/`;
 }
+
+/** Digits of an admission enquiry number: `ENQ/2026-27/0012` (DDD 9.8). */
+export const ENQUIRY_WIDTH = 4;
+
+/** `ENQ/2026-27/`, the fixed start of every enquiry number of the Institution's year; the number is unique in the Institution. */
+export function enquiryPrefix(yearLabel: string): string {
+  return `ENQ/${yearLabel}/`;
+}

@@ -136,8 +136,8 @@ describe('CreateStudentDto', () => {
     ],
     [{ identity: { bankAccount: '1' } }, 'identity.bankAccount', 'FIELD_NOT_ALLOWED'],
     [{ identity: 'x' }, 'identity', 'INVALID_TYPE'],
-    // Not built yet: refused, never quietly dropped.
-    [{ fromEnquiryId: id }, 'fromEnquiryId', 'FIELD_NOT_ALLOWED'],
+    [{ fromEnquiryId: null }, 'fromEnquiryId', 'INVALID_FORMAT'],
+    [{ fromEnquiryId: 'x' }, 'fromEnquiryId', 'INVALID_FORMAT'],
     [{ status: 0 }, 'status', 'FIELD_NOT_ALLOWED'],
     [{ societyId: id }, 'societyId', 'FIELD_NOT_ALLOWED'],
   ])('refuses %j', async (change, field, code) => {

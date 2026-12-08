@@ -1,4 +1,5 @@
 import { Global, Module } from '@nestjs/common';
+import { AdmissionsModule } from '../admissions/index.js';
 import { ChildContexts } from '../../platform/tenancy/index.js';
 import { AttendanceModule, SectionRoster, StudentAttendanceAccess } from '../attendance/index.js';
 import { FeesModule } from '../fees/index.js';
@@ -81,6 +82,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
 @Global()
 @Module({
   imports: [
+    AdmissionsModule,
     MastersModule,
     FilesModule,
     AcademicSetupModule,

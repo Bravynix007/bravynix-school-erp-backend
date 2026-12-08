@@ -16,6 +16,7 @@ import type {
 } from '../academic-setup/index.js';
 import type { StudentClassroomService } from './student-classroom.service.js';
 import type { AttendanceRegisters } from '../attendance/index.js';
+import type { EnquiryConversion } from '../admissions/index.js';
 import type { FeeAccounts } from '../fees/index.js';
 import type { ChildAccess } from './child-access.js';
 import { StudentContext } from './student-context.js';
@@ -240,6 +241,8 @@ function build(found: StudentRow | null = row()) {
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const place = vi.fn<FeeAccounts['place']>().mockResolvedValue(undefined);
   const cancel = vi.fn<FeeAccounts['cancel']>().mockResolvedValue(undefined);
+  const take = vi.fn<EnquiryConversion['take']>().mockResolvedValue({} as never);
+  const link = vi.fn<EnquiryConversion['link']>().mockResolvedValue(undefined);
   const database = { transaction } as unknown as DatabaseService;
   const repository = {
     find,
@@ -304,12 +307,15 @@ function build(found: StudentRow | null = row()) {
     { seal, write: writeIdentity } as unknown as StudentIdentityService,
     { latestTakenDay } as unknown as AttendanceRegisters,
     { place, cancel } as unknown as FeeAccounts,
+    { take, link } as unknown as EnquiryConversion,
   );
   return {
     service,
     order,
     place,
     cancel,
+    take,
+    link,
     transaction,
     find,
     insert,
@@ -369,6 +375,41 @@ const inClass2 = (t: ReturnType<typeof build>, capacity: number | null = null) =
 
 describe('StudentService', () => {
   describe('create (STU-02)', () => {
+    it('takes the enquiry first and links the new student to it in the same transaction, and leaves a student with no enquiry alone', async () => {
+      const t = build();
+      await t.service.create(owner, body());
+      expect(t.take).not.toHaveBeenCalled();
+      expect(t.link).not.toHaveBeenCalled();
+      await t.service.create(owner, body({ fromEnquiryId: 'enquiry-1' }));
+      expect(t.take).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        'enquiry-1',
+        'institution-1',
+      );
+      const studentId = t.insert.mock.calls.at(-1)![1].id;
+      expect(t.link).toHaveBeenCalledExactlyOnceWith(
+        expect.anything(),
+        expect.anything(),
+        studentId,
+        'owner-1',
+      );
+      expect(t.take.mock.invocationCallOrder[0]!).toBeLessThan(
+        t.insert.mock.invocationCallOrder.at(-1)!,
+      );
+    });
+
+    it('adds no student when the enquiry is refused', async () => {
+      const t = build();
+      t.take.mockRejectedValueOnce(AppException.conflict('ENQUIRY_ALREADY_CONVERTED'));
+      await expect(
+        t.service.create(owner, body({ fromEnquiryId: 'enquiry-1' })),
+      ).rejects.toMatchObject({
+        code: 'ENQUIRY_ALREADY_CONVERTED',
+      });
+      expect(t.insert).not.toHaveBeenCalled();
+      expect(t.link).not.toHaveBeenCalled();
+    });
+
     it('adds the student, the enrolment, the placement and the guardians at the Institution, audits it, and mails the welcome after the commit', async () => {
       const t = build();
       const created = await t.service.create(
