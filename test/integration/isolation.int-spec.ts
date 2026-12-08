@@ -218,8 +218,8 @@ describe('tenant isolation', () => {
     it('covers the tables built so far', async () => {
       expect((await tenantTables()).map((table) => table.name)).toEqual([
         'academic_years',
-        'admission_enquiries',
         'ad_banners',
+        'admission_enquiries',
         'announcements',
         'attendance_exceptions',
         'attendance_sessions',
