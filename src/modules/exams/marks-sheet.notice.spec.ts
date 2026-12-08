@@ -19,7 +19,7 @@ describe('marksSheetNotice', () => {
       institutionId: 'inst-1',
       sourceKey: 'marks-submitted:sheet-1',
       occurredAt: sheet.updated_at,
-      category: 4,
+      category: 7,
       tab: 1,
       title: 'Marks submitted',
       body: 'Unit Test 1: the Mathematics marks of 10th A were submitted for checking.',
