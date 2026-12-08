@@ -13,7 +13,7 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
-    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 8, 10, 12]);
+    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 8, 10, 11, 12]);
   });
 
   it.each([
@@ -44,6 +44,7 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       null,
     ],
     ['event image', FilePurpose.EventImage, [...IMAGE_TYPES], false, false, null],
+    ['ad banner', FilePurpose.AdBanner, [...IMAGE_TYPES], false, false, null],
     ['import CSV', FilePurpose.ImportCsv, ['text/csv'], true, true, 7],
   ])(
     '%s: types, who uploads, whether its link is audited, whether its name is kept, how long it is kept',
@@ -55,7 +56,7 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
           purpose === FilePurpose.StaffPhoto ? [...ADMINS, RoleCode.TeacherStaff] : ADMINS,
         auditedDownload: audited,
         keepsName,
-        isPublic: purpose === FilePurpose.EventImage,
+        isPublic: purpose === FilePurpose.EventImage || purpose === FilePurpose.AdBanner,
         keepDays: days,
       });
     },
@@ -71,16 +72,16 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       keepDays: null,
     });
     expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.FeeReceiptPdf);
-    expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 10, 12]);
+    expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 10, 11, 12]);
   });
 
   it('a download link lasts five minutes', () => {
     expect(TICKET_SECONDS).toBe(300);
   });
 
-  it('keeps only the event image public of the purposes registered (DDD 16.1)', () => {
+  it('keeps only the event image and the banner public of the purposes registered (DDD 16.1)', () => {
     const publicPurposes = PURPOSE_CODES.filter((code) => PURPOSES[code].isPublic);
-    expect(publicPurposes).toEqual([FilePurpose.EventImage]);
+    expect(publicPurposes).toEqual([FilePurpose.EventImage, FilePurpose.AdBanner]);
   });
 
   it('is limited to 5 MB', () => {

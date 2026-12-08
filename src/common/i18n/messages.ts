@@ -200,6 +200,9 @@ const en: Catalogue = {
   CSV_UNREADABLE: 'The file could not be read as a UTF-8 CSV file',
   IMPORT_FAILED: 'The import stopped before it could finish; some students may have been added',
   FILE_CHECK_FAILED: 'The file is not what it was said to be and was discarded',
+  URL_NOT_ALLOWED: 'This link cannot be used; use the https address of a picture',
+  URL_FETCH_FAILED:
+    'The picture could not be fetched from this link; check it, or upload the picture instead',
   // Identity numbers (API design 10.8, 10.9)
   INVALID_AADHAAR: 'This is not a valid Aadhaar number',
   AADHAAR_EXISTS_IN_SOCIETY: 'This Aadhaar number is already recorded for someone in this Society',

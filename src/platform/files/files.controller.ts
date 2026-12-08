@@ -6,7 +6,7 @@ import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
-import { RequestUploadDto } from './files.dto.js';
+import { ImportFromUrlDto, RequestUploadDto } from './files.dto.js';
 import type { FileResource } from './files.resource.js';
 import { FilesService, type UploadGrant } from './files.service.js';
 import type { DownloadTicket } from './object-storage.js';
@@ -33,6 +33,20 @@ export class FilesController {
     @Body() body: RequestUploadDto,
   ): Promise<ApiResult<UploadGrant>> {
     return ApiResult.created(await this.files.requestUpload(principal, body));
+  }
+
+  @Policy({
+    roles: ADMINS,
+    scope: 'institution',
+    operationId: 'FIL-04',
+    rule: 'Copies a banner picture from an https address into the public store for an Institution in scope, under the SSRF rules (API design 18.4): 422 URL_NOT_ALLOWED or URL_FETCH_FAILED, 5 tries a minute; the answer is a Ready file of purpose 11',
+  })
+  @Post('import-from-url')
+  async importFromUrl(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: ImportFromUrlDto,
+  ): Promise<ApiResult<FileResource>> {
+    return ApiResult.created(await this.files.importFromUrl(principal, body));
   }
 
   @Policy({
