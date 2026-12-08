@@ -10,6 +10,7 @@ import { writeAcademicSeed } from '../seeds/academic-seed.js';
 import { writeBillingSeed } from '../seeds/billing-seed.js';
 import { writeAdsSeed } from '../seeds/ads-seed.js';
 import { writeFilesSeed } from '../seeds/files-seed.js';
+import { writeAnnouncementsSeed } from '../seeds/announcements-seed.js';
 import { writeEventsSeed } from '../seeds/events-seed.js';
 import { writeAttendanceSeed } from '../seeds/attendance-seed.js';
 import { writeDiarySeed } from '../seeds/diary-seed.js';
@@ -48,7 +49,11 @@ export const SCENARIOS: Record<string, Scenario> = {
       writeDiarySeed,
       writeExamsSeed,
       writeFeesSeed,
+<<<<<<< HEAD
       writeAdsSeed,
+=======
+      writeAnnouncementsSeed,
+>>>>>>> origin/main
     ],
     summary: () => [
       `Scenario two-worlds: ${societies.length} Societies, ${institutions.length} Institutions,`,
