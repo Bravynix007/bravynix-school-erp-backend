@@ -17,6 +17,9 @@ export const MAX_TITLE = 150;
 export const MAX_BODY = 1000;
 const MAX_SENDER = 200;
 
+/** The screens a notice can open: 1 Attendance to 13 Institution fees (DDD 9.8). */
+export const MAX_TARGET_TYPE = 13;
+
 /** The category of messages that are never switched off. */
 export const ACCOUNT_CATEGORY = 0;
 
@@ -97,7 +100,7 @@ export function checkNotice(notice: Notice): void {
     notice.target &&
     (!Number.isInteger(notice.target.type) ||
       notice.target.type < 1 ||
-      notice.target.type > 12 ||
+      notice.target.type > MAX_TARGET_TYPE ||
       !isUuid(notice.target.id))
   ) {
     fail('names a screen that does not exist');

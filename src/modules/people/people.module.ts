@@ -19,6 +19,7 @@ import { FileReaders, FilesModule } from '../../platform/files/index.js';
 import { IdempotencyModule } from '../../platform/idempotency/index.js';
 import { JobsModule } from '../../platform/jobs/index.js';
 import { MastersModule } from '../../platform/masters/index.js';
+import { NotificationsModule } from '../../platform/notifications/index.js';
 import { AchievementController } from './achievement.controller.js';
 import { AchievementRepository } from './achievement.repository.js';
 import { AchievementService } from './achievement.service.js';
@@ -91,6 +92,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     FeesModule,
     IdempotencyModule,
     JobsModule,
+    NotificationsModule,
   ],
   controllers: [
     StaffController,

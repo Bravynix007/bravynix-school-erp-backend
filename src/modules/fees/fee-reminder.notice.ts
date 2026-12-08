@@ -7,6 +7,8 @@ import { ReminderKind } from './fee-reminder.rules.js';
 /** The screens a fee notice opens (DDD 9.8): the student's Fees tab, and one receipt. */
 export const FEE_ACCOUNT_TARGET = 6;
 export const FEE_RECEIPT_TARGET = 7;
+/** The weekly overdue list opens the Institution's Manage Fees screen; its target is the Institution (DDD 9.8). */
+export const INSTITUTION_FEES_TARGET = 13;
 /** The category of fee notices (DDD 9.8). */
 const FEES_CATEGORY = 5;
 /** The inbox tab of a notice for one person: "Only for you". */
@@ -97,6 +99,7 @@ export function overdueListNotice(
     tab: ONLY_FOR_YOU,
     title: 'Fees overdue',
     body: `${students.toString()} ${students === 1 ? 'student has' : 'students have'} a fee overdue.`,
+    target: { type: INSTITUTION_FEES_TARGET, id: institutionId },
     receivers: [...receivers],
   };
 }

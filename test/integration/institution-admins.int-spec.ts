@@ -15,6 +15,7 @@ import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtu
 import { removeScratchSocieties } from '../support/scratch-society.js';
 import { signInMobile } from '../support/sessions.js';
 import { createTestApp, type TestApp } from '../support/test-app.js';
+import { JobRunner } from '../../src/platform/jobs/index.js';
 
 const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
 const superAdmin = personaByKey('SA1');
@@ -89,6 +90,21 @@ describe('Institution Admins: promoted from the staff', () => {
     api('post', `/v1/institutions/${institutionId}/admins`, token, { staffMemberId });
   const revoke = (institutionId: string, staffMemberId: string, token = owner.token) =>
     api('delete', `/v1/institutions/${institutionId}/admins/${staffMemberId}`, token);
+  /** Writes what the grant queued and returns the person's notices, "Only for you", newest first. */
+  const notices = async (token: string) => {
+    const jobs = t.app.get(JobRunner);
+    while (await jobs.runNext()) {
+      // the worker writes the notice and the push
+    }
+    const res = await api('get', '/v1/notifications?tab=1&limit=50', token);
+    expect(res.status).toBe(200);
+    return res.body.data as unknown as {
+      category: number;
+      title: string;
+      body: string;
+      target: unknown;
+    }[];
+  };
   const admins = (institutionId: string, query = '', token = owner.token) =>
     api('get', `/v1/institutions/${institutionId}/admins${query}`, token);
 
@@ -155,6 +171,10 @@ describe('Institution Admins: promoted from the staff', () => {
     });
     await writeIdentitySeed(ownerDb);
     t = await createTestApp({ imports: [FixtureModule] });
+    // The inbox has a partition for each month from now on only; the test clock may be in an earlier month.
+    await sql`select maintenance.ensure_inbox_partitions(${`${t.clock.now().toISOString().slice(0, 7)}-01`}::date, 1)`.execute(
+      ownerDb,
+    );
     database = t.app.get(DatabaseService);
     fixtures = new PlatformFixtures(t, ownerDb);
     api = apiCaller(t);
@@ -211,6 +231,14 @@ describe('Institution Admins: promoted from the staff', () => {
       expect(t.email.latest(staff.person.email, 'admin-access-granted')?.variables).toMatchObject({
         institution: 'Green Valley School',
       });
+      expect(await notices(token)).toEqual([
+        expect.objectContaining({
+          category: 0,
+          title: 'Admin access given',
+          body: 'You are now an Admin of Green Valley School.',
+          target: null,
+        }),
+      ]);
       const entry = (await audit(staff.id)).find((row) => row.action === 'access.grant');
       expect(entry?.new_values).toMatchObject({ roleCode: 3, personId: staff.person.id });
     });
@@ -365,6 +393,10 @@ describe('Institution Admins: promoted from the staff', () => {
         TEACHER,
       ]);
       expect(t.email.latest(staff.person.email, 'admin-access-revoked')).toBeDefined();
+      expect((await notices(asTeacher)).map((notice) => notice.title)).toEqual([
+        'Admin access removed',
+        'Admin access given',
+      ]);
 
       const entry = (await audit(staff.id)).find((row) => row.action === 'access.revoke');
       expect(entry).toMatchObject({

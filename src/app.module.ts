@@ -9,6 +9,7 @@ import { AppConfig, AppConfigModule } from './config/app-config.js';
 import { HealthModule } from './health/health.module.js';
 import { AcademicSetupModule } from './modules/academic-setup/index.js';
 import { AdsModule } from './modules/ads/index.js';
+import { AuditLogModule } from './modules/audit-log/index.js';
 import { AdmissionsModule } from './modules/admissions/index.js';
 import { AttendanceModule } from './modules/attendance/index.js';
 import { DiaryModule } from './modules/diary/index.js';
@@ -101,6 +102,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     AdmissionsModule,
     EventsModule,
     AdsModule,
+    AuditLogModule,
     HomeModule,
     NotesModule,
     AnnouncementsModule,

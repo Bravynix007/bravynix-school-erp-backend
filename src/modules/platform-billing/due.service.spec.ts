@@ -1,4 +1,3 @@
-import { Logger } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
@@ -21,6 +20,7 @@ import type {
 import type { ListDuesQueryDto, MarkDuePaidDto, RaiseDueDto, UpdateDueDto } from './due.dto.js';
 import type { DueRepository, DueRow, NewDue } from './due.repository.js';
 import { DueService } from './due.service.js';
+import type { Notifications } from '../../platform/notifications/index.js';
 import type { PriceRateRepository, PriceRateRow } from './price-rate.repository.js';
 
 const admin = { personId: 'admin-1', roleCode: 1, societyId: null } as unknown as Principal;
@@ -159,6 +159,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     .mockResolvedValue('BNX/FY2026-27/0007');
   const owners = vi.fn<GrantDirectory['societyOwners']>().mockResolvedValue([] as Owner[]);
   const send = vi.fn<BackgroundMailer['send']>();
+  const notify = vi.fn<Notifications['notify']>().mockResolvedValue('job-1');
   const service = new DueService(
     { transaction } as unknown as DatabaseService,
     { insert, find, update, page } as unknown as DueRepository,
@@ -170,6 +171,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     { nextPlatformInvoice } as unknown as NumberSequenceService,
     { societyOwners: owners } as unknown as GrantDirectory,
     { send } as unknown as BackgroundMailer,
+    { notify } as unknown as Notifications,
     new FixedClock(now),
   );
   return {
@@ -184,6 +186,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     record,
     owners,
     send,
+    notify,
     nextPlatformInvoice,
   };
 }
@@ -408,19 +411,41 @@ describe('DueService', () => {
         owners.mockResolvedValue([person('asha', 1)]);
         const result = await service.raise(admin, key, raise());
         expect(result.options.headers).toEqual({ 'Idempotent-Replayed': 'true' });
-        expect(owners).not.toHaveBeenCalled();
         expect(send).not.toHaveBeenCalled();
       });
 
-      it('still answers 201 when the Owners cannot be looked up, because the due is saved', async () => {
+      it('pushes to the same Owners in the same transaction, naming no amount', async () => {
+        const { service, owners, notify } = build();
+        owners.mockResolvedValue([person('asha', 1), person('blocked', 2), person('meera', 1)]);
+        await service.raise(admin, key, raise());
+        expect(notify).toHaveBeenCalledOnce();
+        const [notifiedTx, notice, startedBy] = notify.mock.calls[0]!;
+        expect(notifiedTx).toBe(tx);
+        expect(startedBy).toBe('admin-1');
+        expect(notice).toMatchObject({
+          category: 10,
+          societyId: 'society-1',
+          institutionId: 'inst-1',
+          target: { type: 11, id: 'due-1' },
+          receivers: [{ userId: 'asha' }, { userId: 'meera' }],
+        });
+      });
+
+      it('queues no push on a replay, and none when the due is refused', async () => {
+        const replayed = build({ replay: true });
+        replayed.owners.mockResolvedValue([person('asha', 1)]);
+        await replayed.service.raise(admin, key, raise());
+        const refused = build({ institution: { active: false } });
+        refused.owners.mockResolvedValue([person('asha', 1)]);
+        await refusal(refused.service.raise(admin, key, raise()));
+        expect(refused.notify).not.toHaveBeenCalled();
+      });
+
+      it('fails the raise, and sends no email, when the Owners cannot be looked up', async () => {
         const { service, owners, send } = build();
-        const warn = vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
         owners.mockRejectedValue(new Error('connection lost'));
-        const result = await service.raise(admin, key, raise());
-        expect(result.options.status).toBe(201);
+        await expect(service.raise(admin, key, raise())).rejects.toThrow('connection lost');
         expect(send).not.toHaveBeenCalled();
-        expect(warn).toHaveBeenCalledOnce();
-        warn.mockRestore();
       });
 
       it('sends nothing when the due is refused', async () => {

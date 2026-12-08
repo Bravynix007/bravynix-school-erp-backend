@@ -102,7 +102,7 @@ describe('fee notices', () => {
       body: '12 students have a fee overdue.',
       receivers: admin,
     });
-    expect(many.target).toBeUndefined();
+    expect(many.target).toEqual({ type: 13, id: ids.institution });
     expect(many.occurredAt.toISOString()).toBe('2026-06-07T18:30:00.000Z');
     expect(overdueListNotice(ids.society, ids.institution, '2026-06-08', 1, admin).body).toBe(
       '1 student has a fee overdue.',

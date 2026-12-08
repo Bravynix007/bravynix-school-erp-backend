@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
@@ -20,11 +20,14 @@ import {
   BackgroundMailer,
   GrantDirectory,
   PersonDirectory,
+  type SocietyOwner,
 } from '../../platform/identity/index.js';
 import { IdempotencyService, wasReplayed } from '../../platform/idempotency/index.js';
+import { Notifications } from '../../platform/notifications/index.js';
 import { NumberSequenceService } from '../../platform/numbering/index.js';
 import { InstitutionDirectory, type InstitutionRef } from '../../platform/tenancy/index.js';
 import { dueRaisedEmail } from './due-email.js';
+import { dueRaisedNotice } from './due.notice.js';
 import {
   DUE_SORT_FIELDS,
   type DueQuoteQueryDto,
@@ -91,8 +94,6 @@ function auditView(row: DueRow): AuditValues {
  */
 @Injectable()
 export class DueService {
-  private readonly logger = new Logger(DueService.name);
-
   constructor(
     private readonly database: DatabaseService,
     private readonly dues: DueRepository,
@@ -104,6 +105,7 @@ export class DueService {
     private readonly numbers: NumberSequenceService,
     private readonly grants: GrantDirectory,
     private readonly mailer: BackgroundMailer,
+    private readonly notifications: Notifications,
     private readonly clock: Clock,
   ) {}
 
@@ -153,6 +155,11 @@ export class DueService {
     const author = await this.people.describe([principal.personId]);
     const tenant = platformTenant(principal, known.societyId, [body.institutionId]);
 
+    // Asked before the transaction opens: the read takes a connection of its own, and parallel raises would otherwise
+    // each hold one and wait for a second.
+    const told: readonly SocietyOwner[] = (await this.grants.societyOwners(known.societyId)).filter(
+      (owner) => owner.accountStatus === AccountStatus.Active,
+    );
     const answer = await this.idempotency.run(
       { tenant, key, operation: RAISE_OPERATION, request: body },
       async (tx) => {
@@ -205,10 +212,25 @@ export class DueService {
           after: auditView(row),
         });
         const names = await this.institutions.names(tx, [row.institution_id]);
+        // The push is queued in this transaction, so a due is never raised without it (PRD 10).
+        await this.notifications.notify(
+          tx,
+          dueRaisedNotice(
+            {
+              id: row.id,
+              societyId: row.society_id,
+              institutionId: row.institution_id,
+              institutionName: names.get(row.institution_id)?.name ?? '',
+              createdAt: row.created_at,
+            },
+            told.map((owner) => owner.id),
+          ),
+          principal.personId,
+        );
         return { result: ApiResult.created(dueResource(row, names, author)), resourceId: row.id };
       },
     );
-    if (!wasReplayed(answer)) await this.notifyOwners(known.societyId, answer.data);
+    if (!wasReplayed(answer)) this.emailOwners(told, answer.data);
     return answer;
   }
 
@@ -416,21 +438,8 @@ export class DueService {
     return institution;
   }
 
-  /**
-   * Tells each Owner who can still sign in (PRD 10). The due is already saved, so
-   * a failure here is logged and never changes the answer; a retry queue arrives
-   * with the Jobs module.
-   */
-  private async notifyOwners(societyId: string, due: DueResource): Promise<void> {
-    try {
-      const owners = await this.grants.societyOwners(societyId);
-      for (const owner of owners) {
-        if (owner.accountStatus === AccountStatus.Active) {
-          this.mailer.send(dueRaisedEmail(owner.email, due));
-        }
-      }
-    } catch (error) {
-      this.logger.warn({ msg: 'Owners were not told of a due', dueId: due.id, err: error });
-    }
+  /** Mails each Owner who can still sign in (PRD 10), after the commit; the push went with the due. */
+  private emailOwners(owners: readonly SocietyOwner[], due: DueResource): void {
+    for (const owner of owners) this.mailer.send(dueRaisedEmail(owner.email, due));
   }
 }

@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { IdempotencyModule } from '../../platform/idempotency/index.js';
+import { NotificationsModule } from '../../platform/notifications/index.js';
 import { NumberingModule } from '../../platform/numbering/index.js';
 import { SocietyDues } from '../../platform/tenancy/index.js';
 import { DueFigures } from './due-figures.js';
@@ -18,7 +19,7 @@ import { PriceRateService } from './price-rate.service.js';
  */
 @Global()
 @Module({
-  imports: [IdempotencyModule, NumberingModule],
+  imports: [IdempotencyModule, NotificationsModule, NumberingModule],
   controllers: [PlatformPriceRateController, PlatformDueController, OwnerDueController],
   providers: [
     PriceRateRepository,

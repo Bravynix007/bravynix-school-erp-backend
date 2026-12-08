@@ -2,6 +2,7 @@ export { NotificationsModule } from './notifications.module.js';
 export { Notifications } from './notifications.port.js';
 export { NotificationsService } from './notifications.service.js';
 export {
+  checkNotice,
   MAX_RECEIVERS,
   NOTIFY_JOB,
   type Notice,
