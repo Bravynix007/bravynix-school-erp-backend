@@ -371,7 +371,12 @@ describe('fee reminders', () => {
     await sweepAndWrite();
     const monday = (await inbox(owner.token)).filter((n) => n.title === 'Fees overdue');
     expect(monday).toMatchObject([
-      { body: '1 student has a fee overdue.', category: 5, studentId: null, target: null },
+      {
+        body: '1 student has a fee overdue.',
+        category: 5,
+        studentId: null,
+        target: expect.objectContaining({ type: 13, id: first }),
+      },
     ]);
     await sweepOn('2026-06-02T04:30:00.000Z');
     expect((await inbox(owner.token)).filter((n) => n.title === 'Fees overdue')).toHaveLength(1);
