@@ -36,15 +36,24 @@ export class GrantDirectory {
   }
 
   /**
-   * The people with an active Society Owner grant in a Society and an active Admin grant of one Institution (of every
-   * Institution of the Society when `institutionId` is null), ids only, each once: whom a notice to the Society's
-   * administrators reaches.
+   * The Society's Owners and the Admins of one Institution (of every Institution of the Society when `institutionId`
+   * is null), ids only, each once: whom a notice to the Society's administrators reaches.
    */
   async adminIdsOf(societyId: string, institutionId: string | null): Promise<string[]> {
+    return (await this.adminsOf(societyId, institutionId)).map((admin) => admin.userId);
+  }
+
+  /**
+   * The same people with the role each holds: 2 Owner or 3 Admin (an Owner who is also an Admin is one 2), and for an
+   * Admin the staff record the grant is tied to, whose block stops the Admin too.
+   */
+  async adminsOf(
+    societyId: string,
+    institutionId: string | null,
+  ): Promise<{ userId: string; roleCode: number; staffMemberId: string | null }[]> {
     const rows = await this.database.db
       .selectFrom('role_assignments')
-      .select('user_id')
-      .distinct()
+      .select(['user_id', 'role_code', 'staff_member_id'])
       .where('society_id', '=', societyId)
       .where('revoked_at', 'is', null)
       .where((eb) =>
@@ -56,7 +65,20 @@ export class GrantDirectory {
             ]),
       )
       .execute();
-    return rows.map((row) => row.user_id);
+    const found = new Map<string, { roleCode: number; staffMemberIds: string[] }>();
+    for (const row of rows) {
+      const held = found.get(row.user_id) ?? { roleCode: row.role_code, staffMemberIds: [] };
+      held.roleCode = Math.min(held.roleCode, row.role_code);
+      if (row.role_code === 3 && row.staff_member_id !== null) {
+        held.staffMemberIds.push(row.staff_member_id);
+      }
+      found.set(row.user_id, held);
+    }
+    return [...found].map(([userId, held]) => ({
+      userId,
+      roleCode: held.roleCode,
+      staffMemberId: held.staffMemberIds[0] ?? null,
+    }));
   }
 
   /** The Admins of one Institution, by name, a page at a time (INS-08). */

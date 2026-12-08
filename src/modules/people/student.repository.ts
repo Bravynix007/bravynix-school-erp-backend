@@ -6,6 +6,7 @@ import {
   type Selectable,
   type Updateable,
 } from 'kysely';
+import { BlockSection } from '../../common/auth/block-section.js';
 import { containsPattern, type SortKey } from '../../common/pagination/pagination.js';
 import type { Database, Tx } from '../../platform/database/index.js';
 import type {
@@ -14,6 +15,7 @@ import type {
   StudentSectionPlacementsTable,
   StudentsTable,
 } from './people.tables.js';
+import { sectionBlocked } from './section-blocks.js';
 import type { StudentSortField } from './student.dto.js';
 
 export type StudentRow = Selectable<StudentsTable>;
@@ -124,8 +126,15 @@ export class StudentRepository {
     tx: Tx,
     institutionId: string | null,
     classIds: ReadonlySet<string> | null,
+    reachableOnly = false,
   ): Promise<string[]> {
     if (classIds?.size === 0) return [];
+    if (reachableOnly) {
+      // The Institution's students section is asked once: it is the same answer for every child.
+      if (institutionId === null)
+        throw new Error('Only the people of one Institution can be reached');
+      if (await sectionBlocked(tx, { institutionId }, BlockSection.Students)) return [];
+    }
     const rows = await tx
       .selectFrom('student_guardians as g')
       .innerJoin('students as s', 's.id', 'g.student_id')
@@ -134,6 +143,7 @@ export class StudentRepository {
       .where('g.status', '=', 1)
       .where('g.user_id', 'is not', null)
       .where('s.status', '=', 1)
+      .$if(reachableOnly, (query) => query.where('s.access_blocked_at', 'is', null))
       .$if(institutionId !== null, (query) => query.where('s.institution_id', '=', institutionId))
       .$if(classIds !== null, (query) =>
         query.where((eb) =>
@@ -151,6 +161,38 @@ export class StudentRepository {
       )
       .execute();
     return rows.flatMap((row) => (row.user_id === null ? [] : [row.user_id]));
+  }
+
+  /**
+   * Of these students, the ones whose parents cannot use the app now: blocked one by one, or their Institution's
+   * students section is (asked once for each Institution).
+   */
+  async unreachableIds(tx: Tx, studentIds: readonly string[]): Promise<Set<string>> {
+    if (studentIds.length === 0) return new Set();
+    const rows = await tx
+      .selectFrom('students')
+      .select(['id', 'society_id', 'institution_id', 'access_blocked_at'])
+      .where('id', 'in', studentIds)
+      .execute();
+    const blockedInstitutions = new Map<string, boolean>();
+    for (const row of rows) {
+      if (row.access_blocked_at !== null || blockedInstitutions.has(row.institution_id)) continue;
+      blockedInstitutions.set(
+        row.institution_id,
+        await sectionBlocked(
+          tx,
+          { societyId: row.society_id, institutionId: row.institution_id },
+          BlockSection.Students,
+        ),
+      );
+    }
+    return new Set(
+      rows
+        .filter(
+          (row) => row.access_blocked_at !== null || blockedInstitutions.get(row.institution_id),
+        )
+        .map((row) => row.id),
+    );
   }
 
   /** The student whose photo the file is, if any. */
@@ -685,7 +727,7 @@ export class StudentRepository {
    * parent still reads the Fees tab of such a child (product decision of 6 Dec 2026). A student with no guardian who
    * can sign in is left out. With `reachableOnly`, so is a child whose guardians' access is blocked: the child itself
    * (STU-06), or the Institution's students section (a block on section 3 that is not lifted, read through
-   * `app_students_section_blocked`: it holds for a child who has left as well, whose Fees tab then answers 423).
+   * `app_section_blocked`: it holds for a child who has left as well, whose Fees tab then answers 423).
    */
   async feeGuardians(
     tx: Tx,
@@ -711,7 +753,9 @@ export class StudentRepository {
       .$if(reachableOnly, (qb) =>
         qb
           .where('s.access_blocked_at', 'is', null)
-          .where(sql<boolean>`not app_students_section_blocked(s.society_id, s.institution_id)`),
+          .where(
+            sql<boolean>`not app_section_blocked(s.society_id, s.institution_id, ${BlockSection.Students}::smallint)`,
+          ),
       )
       .execute();
     return rows.map((row) => ({
