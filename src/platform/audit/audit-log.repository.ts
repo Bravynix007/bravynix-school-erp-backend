@@ -35,6 +35,7 @@ export interface AuditLogFilter {
   societyId?: string | undefined;
   institutionId?: string | undefined;
   actorId?: string | undefined;
+  actorRoleCode?: number | undefined;
   action?: string | undefined;
   entityType?: string | undefined;
   entityId?: string | undefined;
@@ -83,6 +84,9 @@ export class AuditLogRepository {
       query = query.where('institution_id', '=', filter.institutionId);
     }
     if (filter.actorId !== undefined) query = query.where('actor_user_id', '=', filter.actorId);
+    if (filter.actorRoleCode !== undefined) {
+      query = query.where('actor_role_code', '=', filter.actorRoleCode);
+    }
     if (filter.action !== undefined) query = query.where('action', '=', filter.action);
     if (filter.entityType !== undefined) {
       query = query.where('entity_type', '=', filter.entityType);

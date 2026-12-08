@@ -142,7 +142,7 @@ describe('audit log', () => {
       expect(await readBack(societyA, [], entityId)).toHaveLength(0);
     });
 
-    it('lets the Society Owner read the entries and no other role, whatever Institutions they reach', async () => {
+    it('lets the Society Owner and the Super Admin read the entries and no other role, whatever Institutions they reach', async () => {
       const entityId = newId();
       await database.transaction({ societyId: societyA, institutionIds: [institutionA1] }, (tx) =>
         audit.record(tx, {
@@ -153,7 +153,9 @@ describe('audit log', () => {
         }),
       );
       expect(await readBack(societyA, [institutionA1], entityId, 2)).toHaveLength(1);
-      for (const roleCode of [1, 3, 4, 5]) {
+      // The Super Admin reads every entry (PLT-37, migration 0078).
+      expect(await readBack(societyA, [institutionA1], entityId, 1)).toHaveLength(1);
+      for (const roleCode of [3, 4, 5]) {
         expect(await readBack(societyA, [institutionA1], entityId, roleCode)).toHaveLength(0);
       }
       // A session that names no role reads nothing either.

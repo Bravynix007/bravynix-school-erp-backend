@@ -1,4 +1,5 @@
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
+import { newId } from '../../src/common/ids/ids.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -193,6 +194,89 @@ describe('audit log (AUD-01)', () => {
     }
     const anonymous = await api('get', '/v1/audit-logs', '');
     expect(anonymous.status).toBe(401);
+  });
+
+  /** Writes entries of the Owner's Society at exact instants, as the audit service does but at a time of the test's choosing. */
+  const put = (entityType: string, ...instants: string[]) =>
+    database.transaction(
+      { societyId: societyA, roleCode: 2, personId: owner.person, institutionIds: [first, second] },
+      async (tx) => {
+        for (const at of instants) {
+          await sql`insert into audit_logs (id, created_at, society_id, institution_id, actor_user_id, actor_role_code,
+              action, entity_type, entity_id, outcome)
+            values (${newId()}, ${at}::timestamptz, ${societyA}, ${first}, ${owner.person}, 2,
+              'edge.test', ${entityType}, ${newId()}, 1)`.execute(tx);
+        }
+      },
+    );
+
+  describe('the edges of a filter', () => {
+    it('narrows by the kind of record alone', async () => {
+      const institutions = await entries(owner.token, '?entityType=institution&limit=100');
+      expect(institutions.length).toBeGreaterThanOrEqual(2);
+      expect(institutions.every((entry) => entry.entityType === 'institution')).toBe(true);
+      const staff = await entries(owner.token, '?entityType=staff_member&limit=100');
+      expect(staff.length).toBeGreaterThan(0);
+      expect(staff.every((entry) => entry.entityType === 'staff_member')).toBe(true);
+    });
+
+    it('takes whole days in India time: the first instant of `from` in, the first instant after `to` out', async () => {
+      await put(
+        'edge',
+        '2026-12-04T18:29:59.999Z', // 23:59:59.999 IST on the 4th: out
+        '2026-12-04T18:30:00.000Z', // 00:00:00.000 IST on the 5th: in
+        '2026-12-05T18:29:59.999Z', // 23:59:59.999 IST on the 5th: in
+        '2026-12-05T18:30:00.000Z', // 00:00:00.000 IST on the 6th: out
+      );
+      const day = await entries(
+        owner.token,
+        '?entityType=edge&from=2026-12-05&to=2026-12-05&limit=100',
+      );
+      expect(day.map((entry) => entry.createdAt).toSorted()).toEqual([
+        '2026-12-04T18:30:00.000Z',
+        '2026-12-05T18:29:59.999Z',
+      ]);
+    });
+
+    it('pages across entries that share one instant without repeating or skipping any', async () => {
+      await put('tie', ...Array.from({ length: 5 }, () => '2026-12-05T07:00:00.000Z'));
+      const all = await entries(owner.token, '?entityType=tie&limit=100');
+      expect(all).toHaveLength(5);
+      expect(all.map((entry) => entry.id)).toEqual(
+        all
+          .map((entry) => entry.id)
+          .toSorted()
+          .toReversed(),
+      );
+      for (const limit of [1, 2]) {
+        const seen: string[] = [];
+        let cursor: string | null = null;
+        for (let page = 0; page < 10; page += 1) {
+          const res = await api(
+            'get',
+            `/v1/audit-logs?entityType=tie&limit=${limit.toString()}${cursor ? `&cursor=${cursor}` : ''}`,
+            owner.token,
+          );
+          seen.push(...(res.body.data as unknown as Entry[]).map((entry) => entry.id));
+          cursor = res.body.meta!.nextCursor as string | null;
+          if (!res.body.meta!.hasMore) break;
+        }
+        expect(seen).toEqual(all.map((entry) => entry.id));
+      }
+    });
+
+    it('refuses a cursor made for one person and used for another', async () => {
+      const page = await api('get', `/v1/audit-logs?limit=1&actorId=${owner.person}`, owner.token);
+      const cursor = page.body.meta!.nextCursor as string;
+      expect(cursor).toBeTruthy();
+      const reused = await api(
+        'get',
+        `/v1/audit-logs?limit=1&actorId=${firstAdmin.person}&cursor=${cursor}`,
+        owner.token,
+      );
+      expect(reused.status).toBe(400);
+      expect(reused.body.code).toBe('CURSOR_INVALID');
+    });
   });
 
   it('is read under row-level security: an Owner’s session sees no row of another Society even by id', async () => {
