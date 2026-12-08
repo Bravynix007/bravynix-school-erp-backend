@@ -263,13 +263,13 @@ describe('tenant isolation', () => {
     });
 
     it.each([
-      ['owner of A', 'SO-A1', socA, [a1.id, a2.id]],
-      ['owner of B', 'SO-B1', socB, [b1.id]],
-      ['admin of A1', 'IA-A1', socA, [a1.id]],
-      ['admin of B1', 'IA-B1', socB, [b1.id]],
+      ['owner of A', 'SO-A1', socA, [a1.id, a2.id], 2],
+      ['owner of B', 'SO-B1', socB, [b1.id], 2],
+      ['admin of A1', 'IA-A1', socA, [a1.id], 3],
+      ['admin of B1', 'IA-B1', socB, [b1.id], 3],
     ])(
       'shows the %s only their own world, and some of it',
-      async (_who, personaKey, society, institutionIds) => {
+      async (_who, personaKey, society, institutionIds, roleCode) => {
         for (const table of await tenantTables()) {
           // An inbox belongs to its receiver, not to a Society: it is read as the person it was written for.
           const personId = table.name === 'inbox_items' ? personaByKey(personaKey).id : undefined;
@@ -277,15 +277,20 @@ describe('tenant isolation', () => {
             societyId: society.id,
             institutionIds,
             personId,
+            roleCode,
           });
           // Only a member with a second Institution has extra Institutions, and Society B has one Institution.
-          const mayBeEmpty = table.name === 'staff_institutions' && society.id === socB.id;
+          // The audit log is the Owner's alone (PRD 7.16): an Institution Admin reads none of it.
+          const mayBeEmpty =
+            (table.name === 'staff_institutions' && society.id === socB.id) ||
+            (table.name === 'audit_logs' && roleCode !== 2);
           if (!mayBeEmpty) {
             expect(
               rows.length,
               `${table.name} has no rows in this world: write its seed rows so the check is not vacuous`,
             ).toBeGreaterThan(0);
           }
+          if (table.name === 'audit_logs' && roleCode !== 2) expect(rows).toEqual([]);
           for (const row of rows) {
             // The attendance marks have no Society of their own (DDD 9.7): their Institution says whose they are.
             if (table.hasSociety || table.name === 'societies') {
