@@ -10,3 +10,4 @@ export {
   type AuditLogRow,
 } from './audit-log.repository.js';
 export { auditLogResource, type AuditLogResource } from './audit-log.resource.js';
+export { AuditLogReader, type AuditLogNarrowing } from './audit-log.reader.js';

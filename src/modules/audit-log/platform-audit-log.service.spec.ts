@@ -1,7 +1,11 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
 import type { CursorAt } from '../../common/pagination/pagination.js';
-import type { AuditLogRepository, AuditLogRow } from '../../platform/audit/index.js';
+import {
+  AuditLogReader,
+  type AuditLogRepository,
+  type AuditLogRow,
+} from '../../platform/audit/index.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import { PlatformAuditLogService } from './platform-audit-log.service.js';
 
@@ -35,8 +39,10 @@ function build(rows: AuditLogRow[] = [row(1)]) {
     .mockImplementation((_tenant, work) => work({} as Tx));
   const page = vi.fn<AuditLogRepository['page']>().mockResolvedValue(rows);
   const service = new PlatformAuditLogService(
-    { transaction } as unknown as DatabaseService,
-    { page } as unknown as AuditLogRepository,
+    new AuditLogReader(
+      { transaction } as unknown as DatabaseService,
+      { page } as unknown as AuditLogRepository,
+    ),
   );
   return { service, page, transaction };
 }

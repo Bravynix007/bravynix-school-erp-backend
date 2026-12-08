@@ -1,7 +1,11 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { encodeCursor, type CursorAt } from '../../common/pagination/pagination.js';
-import type { AuditLogRepository, AuditLogRow } from '../../platform/audit/index.js';
+import {
+  AuditLogReader,
+  type AuditLogRepository,
+  type AuditLogRow,
+} from '../../platform/audit/index.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { RequestScope, ScopeService } from '../../platform/tenancy/index.js';
 import { AuditLogService } from './audit-log.service.js';
@@ -41,11 +45,14 @@ function build(societyId: string | null = 'society-1', rows: AuditLogRow[] = [ro
   const requireInstitution = vi.fn<ScopeService['requireInstitution']>().mockResolvedValue({
     tenant: { ...tenant, institutionIds: ['inst-2'] },
   } as unknown as Awaited<ReturnType<ScopeService['requireInstitution']>>);
-  const service = new AuditLogService(
+  const reader = new AuditLogReader(
     { transaction } as unknown as DatabaseService,
     { page } as unknown as AuditLogRepository,
-    { forPrincipal, requireInstitution } as unknown as ScopeService,
   );
+  const service = new AuditLogService(reader, {
+    forPrincipal,
+    requireInstitution,
+  } as unknown as ScopeService);
   return { service, page, transaction, requireInstitution };
 }
 

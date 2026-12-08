@@ -96,11 +96,14 @@ describe('platform audit search (PLT-37)', () => {
   });
 
   it('shows the Super Admin the entries of every Society and the platform’s own, newest first', async () => {
+    // Earlier specs leave rows that can be newer than these, so each kind of entry is asked for by what it names.
+    expect((await search(`?societyId=${societyA}&limit=100`)).length).toBeGreaterThan(0);
+    expect((await search(`?societyId=${societyB}&limit=100`)).length).toBeGreaterThan(0);
+    const platformOwn = await search(
+      '?action=auth.context_switch&from=2026-12-05&to=2026-12-05&limit=100',
+    );
+    expect(platformOwn.some((entry) => entry.societyId === null)).toBe(true);
     const list = await search('?limit=100');
-    const societies = new Set(list.map((entry) => entry.societyId));
-    expect(societies.has(societyA)).toBe(true);
-    expect(societies.has(societyB)).toBe(true);
-    expect(societies.has(null)).toBe(true);
     const times = list.map((entry) => entry.createdAt);
     expect(times).toEqual(times.toSorted().toReversed());
     expect(JSON.stringify(list)).not.toMatch(/ipAddress|userAgent|ip_address|user_agent/);
@@ -125,28 +128,40 @@ describe('platform audit search (PLT-37)', () => {
     const byPerson = await search(`?actorId=${owner.person}&limit=100`);
     expect(byPerson.every((entry) => entry.actor.userId === owner.person)).toBe(true);
 
-    const byAction = await search('?action=institution.create&limit=100');
-    expect(byAction.length).toBeGreaterThanOrEqual(2);
-    expect(byAction.every((entry) => entry.action === 'institution.create')).toBe(true);
+    // Rows of earlier specs stay in the table, so what is counted is bound to the two Societies this one made.
+    for (const society of [societyA, societyB]) {
+      const byAction = await search(`?societyId=${society}&action=institution.create&limit=100`);
+      expect(byAction.length).toBeGreaterThanOrEqual(1);
+      expect(byAction.every((entry) => entry.action === 'institution.create')).toBe(true);
+    }
 
     const byRecord = await search(`?entityType=institution&entityId=${first}`);
     expect(byRecord.length).toBeGreaterThan(0);
     expect(byRecord.every((entry) => entry.entityId === first)).toBe(true);
 
     expect((await search('?from=2026-12-05&to=2026-12-05')).length).toBeGreaterThan(0);
-    expect(await search('?from=2026-12-06')).toEqual([]);
-    expect(await search('?to=2026-12-04')).toEqual([]);
+    // Everything this Society did was done on 2026-12-05, so the days around it are empty for it alone.
+    expect(await search(`?societyId=${societyA}&from=2026-12-06`)).toEqual([]);
+    expect(await search(`?societyId=${societyA}&to=2026-12-04`)).toEqual([]);
+    expect(
+      (await search(`?societyId=${societyA}&from=2026-12-05&to=2026-12-05`)).length,
+    ).toBeGreaterThan(0);
     expect(await search(`?societyId=${'00000000-0000-7000-8000-00000000ffff'}`)).toEqual([]);
   });
 
   it('pages by cursor without repeating or skipping, and refuses a cursor used with other filters', async () => {
-    const all = await search('?limit=100');
+    // The walk is inside one Society's entries, compared with that filter's full list: the table also holds every
+    // earlier spec's rows, which a walk over all of it would have to count.
+    const filter = `societyId=${societyA}`;
+    const all = await search(`?${filter}&limit=100`);
+    expect(all.length).toBeGreaterThan(2);
     const seen: string[] = [];
     let cursor: string | null = null;
-    for (let page = 0; page < 100; page += 1) {
+    let pages = 0;
+    for (; pages < 100; pages += 1) {
       const res = await api(
         'get',
-        `/v1/platform/audit-logs?limit=3${cursor ? `&cursor=${cursor}` : ''}`,
+        `/v1/platform/audit-logs?${filter}&limit=1${cursor ? `&cursor=${cursor}` : ''}`,
         admin,
       );
       expect(res.status).toBe(200);
@@ -154,13 +169,14 @@ describe('platform audit search (PLT-37)', () => {
       cursor = res.body.meta!.nextCursor as string | null;
       if (!res.body.meta!.hasMore) break;
     }
+    expect(pages).toBeGreaterThan(1);
     expect(seen).toEqual(all.map((entry) => entry.id));
-    const firstPage = await api('get', '/v1/platform/audit-logs?limit=1', admin);
+    const firstPage = await api('get', `/v1/platform/audit-logs?${filter}&limit=1`, admin);
     const cursorOf = firstPage.body.meta!.nextCursor as string;
-    for (const other of ['&actorRoleCode=1', `&societyId=${societyA}`]) {
+    for (const other of [`${filter}&actorRoleCode=1`, `societyId=${societyB}`]) {
       const reused = await api(
         'get',
-        `/v1/platform/audit-logs?limit=1${other}&cursor=${cursorOf}`,
+        `/v1/platform/audit-logs?${other}&limit=1&cursor=${cursorOf}`,
         admin,
       );
       expect(reused.status).toBe(400);

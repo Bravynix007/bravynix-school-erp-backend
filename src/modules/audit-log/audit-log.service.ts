@@ -1,17 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
-import { ApiResult } from '../../common/http/api-result.js';
+import type { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
-import { cursorMeta, decodeCursor } from '../../common/pagination/pagination.js';
 import {
-  auditLogDays,
   auditLogFilterKey,
-  auditLogResource,
-  AuditLogRepository,
+  AuditLogReader,
   type AuditLogFilterDto,
   type AuditLogResource,
 } from '../../platform/audit/index.js';
-import { DatabaseService } from '../../platform/database/index.js';
 import { ScopeService } from '../../platform/tenancy/index.js';
 
 /**
@@ -22,8 +18,7 @@ import { ScopeService } from '../../platform/tenancy/index.js';
 @Injectable()
 export class AuditLogService {
   constructor(
-    private readonly database: DatabaseService,
-    private readonly log: AuditLogRepository,
+    private readonly reader: AuditLogReader,
     private readonly scopes: ScopeService,
   ) {}
 
@@ -37,27 +32,6 @@ export class AuditLogService {
     const tenant = query.institutionId
       ? (await this.scopes.requireInstitution(principal, query.institutionId)).tenant
       : scope.tenant;
-    const { from, until } = auditLogDays(query);
-    const key = auditLogFilterKey(query, societyId);
-    const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor, key);
-    const rows = await this.database.transaction(tenant, (tx) =>
-      this.log.page(
-        tx,
-        {
-          societyId,
-          institutionId: query.institutionId,
-          actorId: query.actorId,
-          action: query.action,
-          entityType: query.entityType,
-          entityId: query.entityId,
-          from,
-          until,
-        },
-        after,
-        query.limit,
-      ),
-    );
-    const { items, meta } = cursorMeta(rows, query.limit, key);
-    return ApiResult.list(items.map(auditLogResource), meta);
+    return this.reader.read(tenant, query, { societyId }, auditLogFilterKey(query, societyId));
   }
 }
