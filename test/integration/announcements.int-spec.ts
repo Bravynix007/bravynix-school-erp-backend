@@ -142,12 +142,15 @@ describe('announcements', () => {
     return names.toSorted();
   };
   /** Blocks a section of an Institution as the platform does; the answer lifts it. */
-  const blockSection = async (section: 'staff' | 'students') => {
+  const blockSection = async (
+    section: 'owners' | 'staff' | 'students',
+    institutionId: string | null = first,
+  ) => {
     const admin = await superAdminToken(t, ownerDb, superAdmin.id);
     const blocked = await api('post', '/v1/platform/access-blocks', admin, {
       section,
       societyId,
-      institutionId: first,
+      ...(section === 'owners' || institutionId === null ? {} : { institutionId }),
       reason: 'Dues',
     });
     succeeded(blocked, 201, `block ${section}`);
@@ -482,6 +485,100 @@ describe('announcements', () => {
         (await sent({ audienceType: STAFF_MEMBER, targetStaffMemberId: colleague.id }))
           .recipientCount,
       ).toBe(0);
+    });
+    it('skips a named student and a whole section while the students section is blocked, and a named staff member while the staff section is', async () => {
+      const liftStudents = await blockSection('students');
+      expect(
+        (await sent({ audienceType: STUDENT, targetStudentId: students.ten })).recipientCount,
+      ).toBe(0);
+      expect(
+        (await sent({ audienceType: SECTION, targetSectionId: sectionNine }, tokens.teacher!))
+          .recipientCount,
+      ).toBe(0);
+      await liftStudents();
+      expect(
+        (await sent({ audienceType: STUDENT, targetStudentId: students.ten })).recipientCount,
+      ).toBe(1);
+      const liftStaff = await blockSection('staff');
+      expect(
+        (await sent({ audienceType: STAFF_MEMBER, targetStaffMemberId: colleague.id }))
+          .recipientCount,
+      ).toBe(0);
+      await liftStaff();
+      expect(
+        (await sent({ audienceType: STAFF_MEMBER, targetStaffMemberId: colleague.id }))
+          .recipientCount,
+      ).toBe(1);
+    });
+
+    it('is stopped only by the block of its own Institution', async () => {
+      const lift = await blockSection('students', second);
+      expect((await sent({ institutionId: first, audienceType: STUDENTS })).recipientCount).toBe(3);
+      await lift();
+      const liftStaff = await blockSection('staff', second);
+      expect((await sent({ institutionId: first, audienceType: TEACHERS })).recipientCount).toBe(2);
+      await liftStaff();
+    });
+
+    it('skips an Institution Admin whose own staff record is blocked, even though the Admin section is not', async () => {
+      await sql`insert into role_assignments (user_id, role_code, society_id, institution_id, staff_member_id)
+        values (${colleague.person.id}, 3, ${societyId}, ${first}, ${colleague.id})`.execute(
+        ownerDb,
+      );
+      succeeded(await api('post', `/v1/staff/${colleague.id}/block`, owner.token), 200, 'block');
+      // The Admin who is also a teacher is blocked as a person: the others are told, they are not.
+      expect((await sent({ institutionId: first })).recipientCount).toBe(5);
+      const told = await sql<{ n: number }>`select count(*)::int as n from inbox_items
+        where user_id = ${colleague.person.id}`.execute(ownerDb);
+      expect(told.rows[0]!.n).toBe(0);
+    });
+
+    describe('an Owner who is also an Admin of the Institution', () => {
+      // The Admin is told as an Owner, so the Owners section decides and the staff section does not.
+      beforeEach(async () => {
+        await sql`insert into role_assignments (user_id, role_code, society_id, seat_no)
+          values (${firstAdmin.person}, 2, ${societyId}, 2)`.execute(ownerDb);
+      });
+
+      it('is told while only the staff section is blocked', async () => {
+        const lift = await blockSection('staff');
+        // The two teachers are out and so is the Admin as an Admin; the parents and the Owner side of this person stay.
+        expect((await sent({ institutionId: first })).recipientCount).toBe(4);
+        await lift();
+      });
+
+      it('is skipped while the Owners section is blocked, with the Owner', async () => {
+        const lift = await blockSection('owners');
+        expect((await sent({ institutionId: first }, tokens.teacher!)).recipientCount).toBe(4);
+        await lift();
+        expect((await sent({ institutionId: first }, tokens.teacher!)).recipientCount).toBe(6);
+      });
+    });
+
+    it('answers nothing about the blocks of another Society', async () => {
+      const lift = await blockSection('students');
+      const ask = (societyOfCaller: string) =>
+        database.transaction(
+          {
+            personId: otherOwner.person,
+            roleCode: 2,
+            societyId: societyOfCaller,
+            institutionIds: [],
+          },
+          async (tx) =>
+            (
+              await sql<{ b: boolean; old: boolean }>`select
+                app_section_blocked(${societyId}::uuid, ${first}::uuid, 3::smallint) as b,
+                app_students_section_blocked(${societyId}::uuid, ${first}::uuid) as old`.execute(tx)
+            ).rows[0]!,
+        );
+      const other = await sql<{ society_id: string }>`select society_id from role_assignments
+        where user_id = ${otherOwner.person} and role_code = 2`.execute(ownerDb);
+      const asOther = await ask(other.rows[0]!.society_id);
+      const asOwn = await ask(societyId);
+      await lift();
+      expect(asOther).toEqual({ b: false, old: false });
+      expect(asOwn).toEqual({ b: true, old: true });
     });
   });
 

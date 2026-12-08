@@ -74,6 +74,7 @@ import * as m0072 from './2026_12_07_0072_notes_checklists.js';
 import * as m0073 from './2026_12_07_0073_ad_banners.js';
 import * as m0074 from './2026_12_07_0074_admission_enquiries.js';
 import * as m0075 from './2026_12_08_0075_section_blocked_function.js';
+import * as m0076 from './2026_12_08_0076_section_blocked_guard.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -159,6 +160,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_07_0073_ad_banners': m0073,
   '2026_12_07_0074_admission_enquiries': m0074,
   '2026_12_08_0075_section_blocked_function': m0075,
+  '2026_12_08_0076_section_blocked_guard': m0076,
 };
 
 export const migrationProvider: MigrationProvider = {
