@@ -155,7 +155,11 @@ export class DueService {
     const author = await this.people.describe([principal.personId]);
     const tenant = platformTenant(principal, known.societyId, [body.institutionId]);
 
-    let told: readonly SocietyOwner[] = [];
+    // Asked before the transaction opens: the read takes a connection of its own, and parallel raises would otherwise
+    // each hold one and wait for a second.
+    const told: readonly SocietyOwner[] = (await this.grants.societyOwners(known.societyId)).filter(
+      (owner) => owner.accountStatus === AccountStatus.Active,
+    );
     const answer = await this.idempotency.run(
       { tenant, key, operation: RAISE_OPERATION, request: body },
       async (tx) => {
@@ -209,9 +213,6 @@ export class DueService {
         });
         const names = await this.institutions.names(tx, [row.institution_id]);
         // The push is queued in this transaction, so a due is never raised without it (PRD 10).
-        told = (await this.grants.societyOwners(row.society_id)).filter(
-          (owner) => owner.accountStatus === AccountStatus.Active,
-        );
         await this.notifications.notify(
           tx,
           dueRaisedNotice(
