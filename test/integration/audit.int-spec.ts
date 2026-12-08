@@ -13,7 +13,7 @@ const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
 const TEST_INSTANT = '2030-03-15T10:00:00.000Z';
 const TEST_PARTITION = 'audit_logs_2030_03';
 
-/** Runs SQL as the migrator (the table owner), optionally with tenant settings. */
+/** Runs SQL as the migrator (the table owner), optionally with tenant settings, as a Society Owner (role 2). */
 async function asOwner<T extends pg.QueryResultRow = pg.QueryResultRow>(
   statement: string,
   params: unknown[] = [],
@@ -24,7 +24,8 @@ async function asOwner<T extends pg.QueryResultRow = pg.QueryResultRow>(
   try {
     await client.query('begin');
     await client.query(
-      `select set_config('app.society_id', $1, true), set_config('app.institution_ids', $2, true)`,
+      `select set_config('app.society_id', $1, true), set_config('app.institution_ids', $2, true),
+              set_config('app.role_code', '2', true)`,
       [settings.societyId ?? '', (settings.institutionIds ?? []).join(',')],
     );
     const result = await client.query<T>(statement, params);
@@ -66,8 +67,8 @@ describe('audit log', () => {
       ),
     );
 
-  const readBack = (societyId: string, institutionIds: string[], entityId: string) =>
-    database.transaction({ societyId, institutionIds }, (tx) =>
+  const readBack = (societyId: string, institutionIds: string[], entityId: string, roleCode = 2) =>
+    database.transaction({ societyId, institutionIds, roleCode }, (tx) =>
       tx.selectFrom('audit_logs').selectAll().where('entity_id', '=', entityId).execute(),
     );
 
@@ -139,6 +140,29 @@ describe('audit log', () => {
       expect(await readBack(societyA, [institutionA1], entityId)).toHaveLength(0);
       // No scope at all sees nothing.
       expect(await readBack(societyA, [], entityId)).toHaveLength(0);
+    });
+
+    it('lets the Society Owner read the entries and no other role, whatever Institutions they reach', async () => {
+      const entityId = newId();
+      await database.transaction({ societyId: societyA, institutionIds: [institutionA1] }, (tx) =>
+        audit.record(tx, {
+          action: 'student.create',
+          entityId,
+          societyId: societyA,
+          institutionId: institutionA1,
+        }),
+      );
+      expect(await readBack(societyA, [institutionA1], entityId, 2)).toHaveLength(1);
+      for (const roleCode of [1, 3, 4, 5]) {
+        expect(await readBack(societyA, [institutionA1], entityId, roleCode)).toHaveLength(0);
+      }
+      // A session that names no role reads nothing either.
+      const unnamed = await database.transaction(
+        { societyId: societyA, institutionIds: [institutionA1] },
+        (tx) =>
+          tx.selectFrom('audit_logs').select('id').where('entity_id', '=', entityId).execute(),
+      );
+      expect(unnamed).toHaveLength(0);
     });
 
     it('refuses an entry for another Society or an Institution outside the caller’s scope', async () => {

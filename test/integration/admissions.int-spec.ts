@@ -861,8 +861,16 @@ describe('admissions (PRD 7.13, API design 10.29)', () => {
           tx,
         ),
       );
-      expect(await sweepAndWrite()).toBe(0);
-      expect(await inbox(annaToken)).toEqual([]);
+      // One open enquiry is due too, so the job runs and must leave the other two out.
+      const open = await added({
+        studentFirstName: 'Open',
+        followUpDate: TODAY,
+        assignedStaffMemberId: anna.id,
+      });
+      expect(await sweepAndWrite()).toBe(1);
+      expect(await inbox(annaToken)).toEqual([
+        expect.objectContaining({ target: expect.objectContaining({ id: open.id }) }),
+      ]);
     });
 
     it('tells the staff member again when the same enquiry is moved to a later day', async () => {
