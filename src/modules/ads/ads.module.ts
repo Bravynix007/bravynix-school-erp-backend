@@ -9,5 +9,6 @@ import { AdBannerService } from './ad-banner.service.js';
   imports: [FilesModule],
   controllers: [AdBannerController],
   providers: [AdBannerRepository, AdBannerService],
+  exports: [AdBannerService],
 })
 export class AdsModule {}

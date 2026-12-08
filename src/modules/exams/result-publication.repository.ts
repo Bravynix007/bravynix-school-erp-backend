@@ -24,6 +24,19 @@ export interface PublishedCardRow {
   subject_results: unknown;
 }
 
+/** A live publication of a section's result with its exam: a line of the teacher's home screen (API design 10.27). */
+export interface RecentPublicationRow {
+  publication_id: string;
+  section_id: string;
+  published_at: Date;
+  exam_id: string;
+  exam_name: string;
+  exam_type: number;
+  total_students: number;
+  passed_students: number;
+  class_average_percentage: string | null;
+}
+
 /** What a withdrawal writes. */
 export interface Withdrawal {
   withdrawnAt: Date;
@@ -80,6 +93,37 @@ export class ResultPublicationRepository {
       .orderBy('e.start_date')
       .orderBy('e.name')
       .orderBy('p.published_at')
+      .execute();
+  }
+
+  /** The latest live publications of these sections in the year, newest first. */
+  async recentOf(
+    tx: Tx,
+    sectionIds: readonly string[],
+    academicYearId: string,
+    limit: number,
+  ): Promise<RecentPublicationRow[]> {
+    if (sectionIds.length === 0) return [];
+    return tx
+      .selectFrom('result_publications as p')
+      .innerJoin('exams as e', 'e.id', 'p.exam_id')
+      .select([
+        'p.id as publication_id',
+        'p.section_id',
+        'p.published_at',
+        'e.id as exam_id',
+        'e.name as exam_name',
+        'e.exam_type',
+        'p.total_students',
+        'p.passed_students',
+        'p.class_average_percentage',
+      ])
+      .where('p.section_id', 'in', sectionIds)
+      .where('p.academic_year_id', '=', academicYearId)
+      .where('p.publication_status', '=', 1)
+      .orderBy('p.published_at', 'desc')
+      .orderBy('p.id')
+      .limit(limit)
       .execute();
   }
 

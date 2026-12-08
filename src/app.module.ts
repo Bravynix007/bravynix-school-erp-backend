@@ -8,12 +8,13 @@ import { requestLogProps, serializeRequest } from './common/logging/request-log.
 import { AppConfig, AppConfigModule } from './config/app-config.js';
 import { HealthModule } from './health/health.module.js';
 import { AcademicSetupModule } from './modules/academic-setup/index.js';
-import { AdmissionsModule } from './modules/admissions/index.js';
 import { AdsModule } from './modules/ads/index.js';
+import { AdmissionsModule } from './modules/admissions/index.js';
 import { AttendanceModule } from './modules/attendance/index.js';
 import { DiaryModule } from './modules/diary/index.js';
 import { AnnouncementsModule } from './modules/announcements/index.js';
 import { EventsModule } from './modules/events/index.js';
+import { HomeModule } from './modules/home/index.js';
 import { ExamsModule } from './modules/exams/index.js';
 import { FeesModule } from './modules/fees/index.js';
 import { TimetableModule } from './modules/timetable/index.js';
@@ -100,6 +101,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     AdmissionsModule,
     EventsModule,
     AdsModule,
+    HomeModule,
     NotesModule,
     AnnouncementsModule,
     TimetableModule,

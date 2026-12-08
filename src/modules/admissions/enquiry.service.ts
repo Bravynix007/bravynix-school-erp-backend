@@ -33,8 +33,21 @@ import {
   type EnquiryRow,
   type EnquiryView,
 } from './enquiry.repository.js';
-import { enquiryResource, type EnquiryResource } from './enquiry.resource.js';
-import { EnquiryStatus, followUpDateFor, requireNotConverted } from './enquiry.rules.js';
+import {
+  enquiryCard,
+  enquiryResource,
+  type EnquiryOverview,
+  type EnquiryResource,
+} from './enquiry.resource.js';
+import {
+  EnquiryStatus,
+  followUpDateFor,
+  OPEN_STATUSES,
+  requireNotConverted,
+} from './enquiry.rules.js';
+
+/** How many enquiries each list of the home screen shows (API design 10.27). */
+const HOME_ENQUIRIES = 3;
 
 /** What the audit log keeps of an enquiry: what changes, never more of the family than the screen shows. */
 function auditView(row: EnquiryRow): AuditValues {
@@ -127,6 +140,42 @@ export class EnquiryService {
       rows.map((row) => enquiryResource(row, people)),
       pageMeta(query.page, query.limit, total),
     );
+  }
+
+  /**
+   * HOME-01 (API design 10.27): what an Owner or an Admin sees of the admissions of one Institution on the home screen: how
+   * many enquiries are open (status 1 to 4), the 3 whose follow-up is due or overdue (the oldest date first), and the 3
+   * made last. 404 for an Institution the caller does not reach.
+   */
+  async overview(principal: Principal, institutionId: string): Promise<EnquiryOverview> {
+    const context = await this.scopes.requireInstitution(principal, institutionId);
+    const today = this.clock.todayIst();
+    const open = { institutionIds: [institutionId], statuses: OPEN_STATUSES };
+    const { pending, due, recent } = await this.database.transaction(
+      context.tenant,
+      async (tx) => ({
+        pending: await this.enquiries.page(tx, open, [], 1, 0),
+        due: await this.enquiries.page(
+          tx,
+          { ...open, followUpBy: today },
+          [{ field: 'followUpDate', direction: 'asc' }],
+          HOME_ENQUIRIES,
+          0,
+        ),
+        recent: await this.enquiries.page(
+          tx,
+          { institutionIds: [institutionId] },
+          [{ field: 'createdAt', direction: 'desc' }],
+          HOME_ENQUIRIES,
+          0,
+        ),
+      }),
+    );
+    return {
+      pendingCount: pending.total,
+      actionRequired: due.rows.map(enquiryCard),
+      recent: recent.rows.map(enquiryCard),
+    };
   }
 
   /** ADM-03: one enquiry; 404 for one that is gone, in another Institution, or not assigned to a Teacher or Staff member. */

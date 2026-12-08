@@ -22,6 +22,6 @@ import { EnquiryService } from './enquiry.service.js';
     EnquiryReminderSweep,
     EnquiryReminderRunner,
   ],
-  exports: [EnquiryConversion, EnquiryReminderRunner],
+  exports: [EnquiryConversion, EnquiryReminderRunner, EnquiryService],
 })
 export class AdmissionsModule {}

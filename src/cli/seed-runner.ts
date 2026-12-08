@@ -50,8 +50,8 @@ export const SCENARIOS: Record<string, Scenario> = {
       writeDiarySeed,
       writeExamsSeed,
       writeFeesSeed,
-      writeAdmissionsSeed,
       writeAdsSeed,
+      writeAdmissionsSeed,
       writeAnnouncementsSeed,
     ],
     summary: () => [

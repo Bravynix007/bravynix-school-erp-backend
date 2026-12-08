@@ -24,6 +24,7 @@ import { ResultPublicationRepository } from './result-publication.repository.js'
 import { ResultPublicationService } from './result-publication.service.js';
 import { ResultController } from './result.controller.js';
 import { StudentResultController } from './student-result.controller.js';
+import { RecentResultsService } from './recent-results.service.js';
 import { StudentResultService } from './student-result.service.js';
 import { ResultService } from './result.service.js';
 import { SectionResults } from './result-section.js';
@@ -60,6 +61,8 @@ import { SectionResults } from './result-section.js';
     ResultPublicationNotifier,
     ResultPublicationService,
     StudentResultService,
+    RecentResultsService,
   ],
+  exports: [RecentResultsService, StudentResultService],
 })
 export class ExamsModule {}

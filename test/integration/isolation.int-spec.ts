@@ -5,8 +5,8 @@ import { DatabaseService, type TenantContext } from '../../src/platform/database
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
-import { writeAdmissionsSeed } from '../../src/seeds/admissions-seed.js';
 import { writeAdsSeed } from '../../src/seeds/ads-seed.js';
+import { writeAdmissionsSeed } from '../../src/seeds/admissions-seed.js';
 import { writeAnnouncementsSeed } from '../../src/seeds/announcements-seed.js';
 import { writeEventsSeed } from '../../src/seeds/events-seed.js';
 import { writeAttendanceSeed } from '../../src/seeds/attendance-seed.js';
@@ -158,8 +158,8 @@ describe('tenant isolation', () => {
     await writeDiarySeed(ownerDb);
     await writeExamsSeed(ownerDb);
     await writeFeesSeed(ownerDb);
-    await writeAdmissionsSeed(ownerDb);
     await writeAdsSeed(ownerDb);
+    await writeAdmissionsSeed(ownerDb);
     await writeAnnouncementsSeed(ownerDb);
     await clearLoginState(ownerDb);
     // Role 3 grants need a staff record, which arrives with the People module.

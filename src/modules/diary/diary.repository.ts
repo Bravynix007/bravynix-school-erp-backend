@@ -23,6 +23,26 @@ export class DiaryRepository {
       .execute();
   }
 
+  /** The latest active entries a staff member wrote at an Institution, newest day first. */
+  recentBy(
+    tx: Tx,
+    institutionId: string,
+    staffMemberId: string,
+    limit: number,
+  ): Promise<DiaryEntryRow[]> {
+    return tx
+      .selectFrom('diary_entries')
+      .selectAll()
+      .where('institution_id', '=', institutionId)
+      .where('staff_member_id', '=', staffMemberId)
+      .where('status', '=', 1)
+      .orderBy('diary_date', 'desc')
+      .orderBy('created_at', 'desc')
+      .orderBy('id')
+      .limit(limit)
+      .execute();
+  }
+
   find(tx: Tx, id: string, lock = false): Promise<DiaryEntryRow | undefined> {
     const query = tx.selectFrom('diary_entries').selectAll().where('id', '=', id);
     return (lock ? query.forUpdate() : query).executeTakeFirst();

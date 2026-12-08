@@ -12,5 +12,6 @@ import { TimetableEntryService } from './timetable-entry.service.js';
   imports: [AcademicSetupModule],
   controllers: [TimeSlotController, TimetableEntryController],
   providers: [TimeSlotRepository, TimeSlotService, TimetableEntryRepository, TimetableEntryService],
+  exports: [TimetableEntryService],
 })
 export class TimetableModule {}

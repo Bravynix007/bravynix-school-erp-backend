@@ -19,7 +19,7 @@ import {
 } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
-import { ScopeService } from '../../platform/tenancy/index.js';
+import { ScopeService, type InstitutionContext } from '../../platform/tenancy/index.js';
 import type {
   CreateAdBannerDto,
   ListAdBannersQueryDto,
@@ -30,8 +30,22 @@ import {
   type AdBannerChanges,
   type AdBannerRow,
 } from './ad-banner.repository.js';
-import { adBannerResource, type AdBannerResource } from './ad-banner.resource.js';
-import { AdScope, checkDates, checkScope, mayEdit } from './ad-banner.rules.js';
+import {
+  adBannerResource,
+  type AdBannerResource,
+  type CarouselBanner,
+} from './ad-banner.resource.js';
+import {
+  AdScope,
+  carouselAudiences,
+  checkDates,
+  checkScope,
+  isLive,
+  mayEdit,
+} from './ad-banner.rules.js';
+
+/** The carousel shows this many banners at most (API design 10.27). */
+const CAROUSEL_LIMIT = 10;
 
 /** What the audit log keeps of a banner. */
 function auditView(row: AdBannerRow): AuditValues {
@@ -87,6 +101,37 @@ export class AdBannerService {
       rows.map((row) => adBannerResource(row, principal.roleCode, today, people, images)),
       null,
     );
+  }
+
+  /**
+   * HOME-01 (API design 10.27): the banners in the carousel for the caller in one Institution: the Society's and the
+   * Institution's, inside their dates, for the audience of the caller's role, in the order shown. A banner whose picture
+   * is gone is left out. The context is the one the caller already holds for the Institution, or for a parent's child.
+   */
+  async carousel(principal: Principal, context: InstitutionContext): Promise<CarouselBanner[]> {
+    const today = this.clock.todayIst();
+    const audiences = carouselAudiences(principal.roleCode);
+    const { rows, images } = await this.database.transaction(context.tenant, async (tx) => {
+      const found = (await this.banners.list(tx, context.institutionId)).filter(
+        (row) => isLive(row, today) && audiences.includes(row.audience),
+      );
+      return { rows: found, images: await this.imagesOf(tx, found) };
+    });
+    return rows
+      .flatMap((row) => {
+        const url = images.get(row.image_file_id);
+        return url
+          ? [
+              {
+                id: row.id,
+                title: row.title,
+                image: { id: row.image_file_id, url },
+                linkUrl: row.link_url,
+              },
+            ]
+          : [];
+      })
+      .slice(0, CAROUSEL_LIMIT);
   }
 
   /**

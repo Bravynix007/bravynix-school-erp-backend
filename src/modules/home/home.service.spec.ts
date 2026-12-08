@@ -1,0 +1,246 @@
+import { Logger } from '@nestjs/common';
+import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { RoleCode } from '../../common/auth/roles.js';
+import { ApiResult } from '../../common/http/api-result.js';
+import { AppException } from '../../common/http/app-exception.js';
+import { FixedClock } from '../../common/time/clock.js';
+import type { PersonDirectory } from '../../platform/identity/index.js';
+import type { NotificationsService } from '../../platform/notifications/index.js';
+import type {
+  ChildContexts,
+  InstitutionContext,
+  ScopeService,
+} from '../../platform/tenancy/index.js';
+import type { EnquiryService } from '../admissions/index.js';
+import type { AdBannerService } from '../ads/index.js';
+import type { AttendanceCards } from '../attendance/index.js';
+import type { DiaryService } from '../diary/index.js';
+import type { EventService } from '../events/index.js';
+import type { RecentResultsService, StudentResultService } from '../exams/index.js';
+import type { HomeCounts } from '../people/index.js';
+import type { TimetableEntryService } from '../timetable/index.js';
+import { HomeService } from './home.service.js';
+
+const INSTITUTION = '0195f0c2-7a1b-7c3d-8e4f-0123456789ab';
+const STUDENT = '0195f0c2-7a1b-7c3d-8e4f-0123456789ac';
+const TODAY = '2026-11-17';
+const context = { institutionId: INSTITUTION, societyId: 's', tenant: {} } as InstitutionContext;
+const principal = (roleCode: Principal['roleCode']): Principal => ({
+  personId: 'p',
+  sessionId: 'x',
+  roleCode,
+  societyId: 's',
+  clientType: 'mobile',
+  viaSupportAccess: false,
+});
+const event = (id: string, isHoliday = false) => ({ id, isHoliday });
+
+function build() {
+  const scope = {
+    requireInstitution: vi.fn<ScopeService['requireInstitution']>().mockResolvedValue(context),
+  };
+  const children = { of: vi.fn<ChildContexts['of']>().mockResolvedValue(context) };
+  const people = {
+    firstNameOf: vi.fn<PersonDirectory['firstNameOf']>().mockResolvedValue('Anna'),
+  };
+  const notifications = {
+    unreadCount: vi.fn<NotificationsService['unreadCount']>().mockResolvedValue({ count: 3 }),
+  };
+  const banners = { carousel: vi.fn<AdBannerService['carousel']>().mockResolvedValue([]) };
+  const events = {
+    list: vi
+      .fn<EventService['list']>()
+      .mockResolvedValue(
+        ApiResult.list(
+          [
+            event('1'),
+            event('h', true),
+            event('2'),
+            event('3'),
+            event('4'),
+            event('5'),
+            event('6'),
+          ] as never,
+          null,
+        ),
+      ),
+  };
+  const counts = {
+    of: vi.fn<HomeCounts['of']>().mockResolvedValue({ totalStudents: 30, teachersAndStaff: 4 }),
+  };
+  const enquiries = {
+    overview: vi.fn<EnquiryService['overview']>().mockResolvedValue({
+      pendingCount: 2,
+      actionRequired: [{ id: 'e1' }] as never,
+      recent: [{ id: 'e2' }] as never,
+    }),
+  };
+  const timetable = {
+    list: vi.fn<TimetableEntryService['list']>().mockResolvedValue(
+      ApiResult.list(
+        [
+          {
+            dayOfWeek: 2,
+            timeSlot: { periodNo: 1, label: null, startTime: '08:30', endTime: '09:10' },
+            isBreak: false,
+            subject: null,
+            teacher: null,
+            sectionName: 'A',
+            className: '10th',
+          },
+          { dayOfWeek: 3, timeSlot: { periodNo: 1 } },
+        ] as never,
+        null,
+      ),
+    ),
+  };
+  const attendance = {
+    ofClassTeacher: vi.fn<AttendanceCards['ofClassTeacher']>().mockResolvedValue(null),
+    ofStudent: vi.fn<AttendanceCards['ofStudent']>().mockResolvedValue(null),
+  };
+  const entry = {
+    id: 'd1',
+    diaryDate: TODAY,
+    subject: { id: 's', name: 'Maths' },
+    description: 'Do it',
+    teacher: null,
+    sectionName: 'A',
+    className: '10th',
+  };
+  const diary = {
+    recentOf: vi.fn<DiaryService['recentOf']>().mockResolvedValue([entry] as never),
+    list: vi.fn<DiaryService['list']>().mockResolvedValue(ApiResult.list([entry] as never, null)),
+  };
+  const results = {
+    read: vi.fn<StudentResultService['read']>().mockResolvedValue({
+      results: ['one', 'two', 'three', 'four'].map((name) => ({
+        exam: { id: name, name, examType: 1 },
+        subjects: [{}],
+        percentage: 50,
+      })),
+    } as never),
+  };
+  const recent = { forTeacher: vi.fn<RecentResultsService['forTeacher']>().mockResolvedValue([]) };
+  const service = new HomeService(
+    scope as unknown as ScopeService,
+    children as unknown as ChildContexts,
+    people as unknown as PersonDirectory,
+    notifications as unknown as NotificationsService,
+    banners as unknown as AdBannerService,
+    events as unknown as EventService,
+    counts as unknown as HomeCounts,
+    enquiries as unknown as EnquiryService,
+    timetable as unknown as TimetableEntryService,
+    attendance as unknown as AttendanceCards,
+    diary as unknown as DiaryService,
+    results as unknown as StudentResultService,
+    recent as unknown as RecentResultsService,
+    new FixedClock(new Date(`${TODAY}T05:00:00.000Z`)),
+  );
+  return { service, scope, children, events, enquiries, results, timetable, counts };
+}
+
+const dataOf = (result: ApiResult<unknown>) => result.data as Record<string, unknown>;
+
+describe('HomeService', () => {
+  beforeEach(() => {
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+  });
+
+  it('gives an Owner the shared cards and the tiles, and the next 5 events without holidays', async () => {
+    const { service, scope, events } = build();
+    const result = await service.read(principal(RoleCode.SocietyOwner), {
+      institutionId: INSTITUTION,
+    });
+    expect(scope.requireInstitution).toHaveBeenCalledWith(expect.anything(), INSTITUTION);
+    expect(result.options.meta).toEqual({ failedCards: [] });
+    const data = dataOf(result);
+    expect(data.greeting).toEqual({ firstName: 'Anna', roleName: 'Society Owner', date: TODAY });
+    expect(data.unreadCount).toBe(3);
+    expect((data.upcomingEvents as { id: string }[]).map((e) => e.id)).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+    ]);
+    expect(data.tiles).toEqual({
+      totalStudents: 30,
+      teachersAndStaff: 4,
+      pendingAdmissions: 2,
+      upcomingEvents: 6,
+    });
+    expect(data.actionRequired).toEqual([{ id: 'e1' }]);
+    expect(data.recentAdmissions).toEqual([{ id: 'e2' }]);
+    expect(data).not.toHaveProperty('todayTimetable');
+    expect(events.list).toHaveBeenCalledWith(expect.anything(), {
+      from: TODAY,
+      to: '2027-11-17',
+      institutionId: INSTITUTION,
+    });
+  });
+
+  it('gives a teacher today’s lessons, the diary and the results, and a parent the child’s own cards', async () => {
+    const { service, children, results, timetable, events } = build();
+    const teacher = dataOf(
+      await service.read(principal(RoleCode.TeacherStaff), { institutionId: INSTITUTION }),
+    );
+    expect(timetable.list).toHaveBeenCalledWith(expect.anything(), {
+      staffMemberId: 'me',
+      institutionId: INSTITUTION,
+    });
+    expect(teacher.todayTimetable).toEqual([expect.objectContaining({ periodNo: 1 })]);
+    expect(teacher.attendanceCard).toBeNull();
+    expect(teacher.recentDiaryEntries).toEqual([expect.objectContaining({ id: 'd1' })]);
+    expect(teacher.recentResults).toEqual([]);
+    const parent = dataOf(
+      await service.read(principal(RoleCode.StudentParent), { studentId: STUDENT }),
+    );
+    expect(children.of).toHaveBeenCalledWith(expect.anything(), STUDENT);
+    expect(timetable.list).toHaveBeenCalledWith(expect.anything(), { studentId: STUDENT });
+    expect(events.list).toHaveBeenLastCalledWith(expect.anything(), {
+      from: TODAY,
+      to: '2027-11-17',
+      studentId: STUDENT,
+    });
+    expect(results.read).toHaveBeenCalledWith(expect.anything(), STUDENT, {});
+    expect((parent.recentMarks as { exam: { name: string } }[]).map((m) => m.exam.name)).toEqual([
+      'four',
+      'three',
+      'two',
+    ]);
+    expect(parent.recentMarks).toEqual(
+      expect.not.arrayContaining([
+        expect.objectContaining({ subjects: expect.anything() as unknown }),
+      ]),
+    );
+    expect(parent.diaryNotes).toEqual([expect.objectContaining({ description: 'Do it' })]);
+  });
+
+  it('names the cards that fail and still answers with the rest', async () => {
+    const { service, enquiries, counts } = build();
+    enquiries.overview.mockRejectedValue(new Error('down'));
+    counts.of.mockResolvedValue({ totalStudents: 1, teachersAndStaff: 1 });
+    const result = await service.read(principal(RoleCode.InstitutionAdmin), {
+      institutionId: INSTITUTION,
+    });
+    expect((result.options.meta as { failedCards: string[] }).failedCards.toSorted()).toEqual([
+      'actionRequired',
+      'recentAdmissions',
+      'tiles',
+    ]);
+    expect(dataOf(result).tiles).toBeNull();
+    expect(dataOf(result).unreadCount).toBe(3);
+  });
+
+  it('refuses a request that names the wrong thing before it reads anything', async () => {
+    const { service, scope } = build();
+    await expect(service.read(principal(RoleCode.SocietyOwner), {})).rejects.toBeInstanceOf(
+      AppException,
+    );
+    await expect(
+      service.read(principal(RoleCode.StudentParent), { institutionId: INSTITUTION }),
+    ).rejects.toBeInstanceOf(AppException);
+    expect(scope.requireInstitution).not.toHaveBeenCalled();
+  });
+});
