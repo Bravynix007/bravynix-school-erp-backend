@@ -59,6 +59,29 @@ export class GrantDirectory {
     return rows.map((row) => row.user_id);
   }
 
+  /** The same people as `adminIdsOf`, each with the role they hold: 2 Owner or 3 Admin (an Owner who is also an Admin is one 2). */
+  async adminsOf(
+    societyId: string,
+    institutionId: string,
+  ): Promise<{ userId: string; roleCode: number }[]> {
+    const rows = await this.database.db
+      .selectFrom('role_assignments')
+      .select(['user_id', 'role_code'])
+      .where('society_id', '=', societyId)
+      .where('revoked_at', 'is', null)
+      .where((eb) =>
+        eb.or([
+          eb('role_code', '=', 2),
+          eb.and([eb('role_code', '=', 3), eb('institution_id', '=', institutionId)]),
+        ]),
+      )
+      .execute();
+    const roles = new Map<string, number>();
+    for (const row of rows)
+      roles.set(row.user_id, Math.min(roles.get(row.user_id) ?? 9, row.role_code));
+    return [...roles].map(([userId, roleCode]) => ({ userId, roleCode }));
+  }
+
   /** The Admins of one Institution, by name, a page at a time (INS-08). */
   async institutionAdmins(
     institutionId: string,

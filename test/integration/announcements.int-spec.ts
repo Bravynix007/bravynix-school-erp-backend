@@ -141,6 +141,20 @@ describe('announcements', () => {
     }
     return names.toSorted();
   };
+  /** Blocks a section of an Institution as the platform does; the answer lifts it. */
+  const blockSection = async (section: 'staff' | 'students') => {
+    const admin = await superAdminToken(t, ownerDb, superAdmin.id);
+    const blocked = await api('post', '/v1/platform/access-blocks', admin, {
+      section,
+      societyId,
+      institutionId: first,
+      reason: 'Dues',
+    });
+    succeeded(blocked, 201, `block ${section}`);
+    const id = (blocked.body.data as { id: string }).id;
+    return async () =>
+      succeeded(await api('delete', `/v1/platform/access-blocks/${id}`, admin), 200, 'lift');
+  };
   const rows = () =>
     database.transaction(
       { personId: owner.person, roleCode: 2, societyId, institutionIds: [first, second] },
@@ -410,6 +424,64 @@ describe('announcements', () => {
         institutionId: second,
       });
       expect(wrongInstitution.status).toBe(400);
+    });
+  });
+
+  describe('people whose access is blocked', () => {
+    it('skips a student blocked one by one, and a section of students, and tells them again once lifted', async () => {
+      expect((await sent({ institutionId: first, audienceType: STUDENTS })).recipientCount).toBe(3);
+      succeeded(await api('post', `/v1/students/${students.ten}/block`, owner.token), 200, 'block');
+      expect((await sent({ institutionId: first, audienceType: STUDENTS })).recipientCount).toBe(2);
+      succeeded(
+        await api('post', `/v1/students/${students.ten}/unblock`, owner.token),
+        200,
+        'unblock',
+      );
+      const lift = await blockSection('students');
+      expect((await sent({ institutionId: first, audienceType: STUDENTS })).recipientCount).toBe(0);
+      // Everyone else of the Institution is still told: its Admin and the two teachers.
+      expect((await sent({ institutionId: first })).recipientCount).toBe(3);
+      await lift();
+      expect((await sent({ institutionId: first, audienceType: STUDENTS })).recipientCount).toBe(3);
+    });
+
+    it('skips a staff member blocked one by one, and the staff section with its Admin, and not the parents', async () => {
+      expect((await sent({ institutionId: first, audienceType: TEACHERS })).recipientCount).toBe(2);
+      succeeded(await api('post', `/v1/staff/${colleague.id}/block`, owner.token), 200, 'block');
+      expect((await sent({ institutionId: first, audienceType: TEACHERS })).recipientCount).toBe(1);
+      succeeded(
+        await api('post', `/v1/staff/${colleague.id}/unblock`, owner.token),
+        200,
+        'unblock',
+      );
+      const lift = await blockSection('staff');
+      expect((await sent({ institutionId: first, audienceType: TEACHERS })).recipientCount).toBe(0);
+      // Only the three parents are left when the staff section, Admin included, is blocked.
+      expect((await sent({ institutionId: first })).recipientCount).toBe(3);
+      await lift();
+      expect((await sent({ institutionId: first })).recipientCount).toBe(6);
+    });
+
+    it('tells nobody when the one student or staff member named is blocked, and the guardians of a section but not the blocked one’s', async () => {
+      succeeded(
+        await api('post', `/v1/students/${students.nine}/block`, owner.token),
+        200,
+        'block',
+      );
+      // Section nine holds the students nine and both; the teacher who leads it reaches the parent of the one not blocked.
+      expect(
+        (await sent({ audienceType: SECTION, targetSectionId: sectionNine }, tokens.teacher!))
+          .recipientCount,
+      ).toBe(1);
+      succeeded(await api('post', `/v1/students/${students.ten}/block`, owner.token), 200, 'block');
+      expect(
+        (await sent({ audienceType: STUDENT, targetStudentId: students.ten })).recipientCount,
+      ).toBe(0);
+      succeeded(await api('post', `/v1/staff/${colleague.id}/block`, owner.token), 200, 'block');
+      expect(
+        (await sent({ audienceType: STAFF_MEMBER, targetStaffMemberId: colleague.id }))
+          .recipientCount,
+      ).toBe(0);
     });
   });
 
