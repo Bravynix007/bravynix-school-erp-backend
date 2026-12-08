@@ -49,11 +49,8 @@ export const SCENARIOS: Record<string, Scenario> = {
       writeDiarySeed,
       writeExamsSeed,
       writeFeesSeed,
-<<<<<<< HEAD
       writeAdmissionsSeed,
-=======
       writeAnnouncementsSeed,
->>>>>>> origin/main
     ],
     summary: () => [
       `Scenario two-worlds: ${societies.length} Societies, ${institutions.length} Institutions,`,
