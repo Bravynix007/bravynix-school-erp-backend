@@ -69,6 +69,7 @@ import * as m0067 from './2026_12_07_0067_fees_reminder_sweep.js';
 import * as m0068 from './2026_12_07_0068_fees_reminder_students_block.js';
 import * as m0069 from './2026_12_07_0069_notification_preferences.js';
 import * as m0070 from './2026_12_07_0070_audit_logs_owner_read.js';
+import * as m0071 from './2026_12_07_0071_announcements.js';
 import * as m0074 from './2026_12_07_0074_admission_enquiries.js';
 
 /**
@@ -150,6 +151,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_07_0068_fees_reminder_students_block': m0068,
   '2026_12_07_0069_notification_preferences': m0069,
   '2026_12_07_0070_audit_logs_owner_read': m0070,
+  '2026_12_07_0071_announcements': m0071,
   '2026_12_07_0074_admission_enquiries': m0074,
 };
 
