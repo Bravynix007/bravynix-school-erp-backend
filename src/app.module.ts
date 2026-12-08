@@ -96,11 +96,8 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     AcademicSetupModule,
     PeopleModule,
     EventsModule,
-<<<<<<< HEAD
     NotesModule,
-=======
     AnnouncementsModule,
->>>>>>> origin/main
     TimetableModule,
     AttendanceModule,
     DiaryModule,
