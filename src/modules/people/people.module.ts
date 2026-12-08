@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { ChildContexts } from '../../platform/tenancy/index.js';
 import { AttendanceModule, SectionRoster, StudentAttendanceAccess } from '../attendance/index.js';
 import { FeesModule } from '../fees/index.js';
+import { AnnouncementPeople } from '../announcements/index.js';
 import { DiaryPeople } from '../diary/index.js';
 import { EventPeople } from '../events/index.js';
 import { ExamPeople, StudentResultAccess } from '../exams/index.js';
@@ -41,6 +42,7 @@ import { InstitutionAdminService } from './institution-admin.service.js';
 import { PeopleChildContexts } from './people-child-contexts.js';
 import { PeopleEventPeople } from './people-event-people.js';
 import { PeopleFileReaders } from './people-file-readers.js';
+import { PeopleAnnouncementPeople } from './people-announcement-people.js';
 import { PeopleDiary } from './people-diary.js';
 import { PeopleTimetableChildren } from './people-timetable-children.js';
 import { PeopleStaffDirectory } from './people-staff-directory.js';
@@ -141,6 +143,8 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     { provide: ChildContexts, useExisting: PeopleChildContexts },
     PeopleDiary,
     { provide: DiaryPeople, useExisting: PeopleDiary },
+    PeopleAnnouncementPeople,
+    { provide: AnnouncementPeople, useExisting: PeopleAnnouncementPeople },
     PeopleTimetableChildren,
     { provide: TimetableChildren, useExisting: PeopleTimetableChildren },
     PeopleTimetableStaff,
@@ -166,6 +170,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     EventPeople,
     ChildContexts,
     DiaryPeople,
+    AnnouncementPeople,
     TimetableChildren,
     TimetableStaff,
     ExamPeople,
