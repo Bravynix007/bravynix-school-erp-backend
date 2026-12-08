@@ -71,3 +71,24 @@ export class AuditLogFilterDto {
   @Max(MAX_LIMIT)
   limit: number = DEFAULT_LIMIT;
 }
+
+/** PLT-37 query: the same filters, over every Society, and by the role of the person who acted (1 Super Admin). */
+export class PlatformAuditLogFilterDto extends AuditLogFilterDto {
+  @ApiPropertyOptional({ format: 'uuid', description: 'Only what happened in this Society' })
+  @IsOptional()
+  @LowerCaseUuid()
+  @IsUUID()
+  societyId?: string;
+
+  @ApiPropertyOptional({
+    enum: [1, 2, 3, 4, 5],
+    description:
+      'Only what people of this role did: 1 Super Admin, 2 Owner, 3 Admin, 4 Teacher or Staff, 5 Parent',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(5)
+  actorRoleCode?: number;
+}

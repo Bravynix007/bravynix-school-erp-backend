@@ -2,7 +2,7 @@ export { AuditModule } from './audit.module.js';
 export { AuditOutcome, AuditService, type AuditActor, type AuditEntry } from './audit.service.js';
 export { changedFields, redactValues, type AuditValues } from './audit-values.js';
 export type { AuditLogsTable } from './audit.tables.js';
-export { AuditLogFilterDto } from './audit-log.dto.js';
+export { AuditLogFilterDto, PlatformAuditLogFilterDto } from './audit-log.dto.js';
 export { auditLogDays, auditLogFilterKey } from './audit-log-filter.js';
 export {
   AuditLogRepository,
