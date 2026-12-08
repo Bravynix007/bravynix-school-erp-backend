@@ -6,8 +6,10 @@ import {
   type Selectable,
   type Updateable,
 } from 'kysely';
+import { BlockSection } from '../../common/auth/block-section.js';
 import { containsPattern, type SortKey } from '../../common/pagination/pagination.js';
 import type { Database, Tx } from '../../platform/database/index.js';
+import { sectionBlocked } from './section-blocks.js';
 import type { StaffSortField } from './staff.dto.js';
 import type {
   StaffEducationsTable,
@@ -167,27 +169,41 @@ export class StaffRepository {
     return rows.map((row) => row.home_institution_id);
   }
 
+  /** Of these staff records, the ones whose access is blocked one by one (STF-06). */
+  async blockedIds(tx: Tx, staffMemberIds: readonly string[]): Promise<Set<string>> {
+    if (staffMemberIds.length === 0) return new Set();
+    const rows = await tx
+      .selectFrom('staff_members')
+      .select('id')
+      .where('id', 'in', staffMemberIds)
+      .where('access_blocked_at', 'is not', null)
+      .execute();
+    return new Set(rows.map((row) => row.id));
+  }
+
   /**
    * The people with an active staff record, each once: those who work at one Institution (as their home or as an extra
-   * one), or in the whole Society for no Institution. Read under the caller's row-level security.
+   * one), or in the whole Society for no Institution. Read under the caller's row-level security. With
+   * `reachableOnly` (one Institution only) it leaves out people blocked one by one, and everyone while the
+   * Institution's staff section is blocked.
    */
   async activeUserIds(
     tx: Tx,
     institutionId: string | null,
     reachableOnly = false,
   ): Promise<string[]> {
+    if (reachableOnly) {
+      // The Institution's staff section is asked once: it is the same answer for every person.
+      if (institutionId === null)
+        throw new Error('Only the people of one Institution can be reached');
+      if (await sectionBlocked(tx, { institutionId }, BlockSection.Staff)) return [];
+    }
     const rows = await tx
       .selectFrom('staff_members')
       .select('user_id')
       .distinct()
       .where('status', '=', 1)
-      .$if(reachableOnly, (query) =>
-        query
-          .where('access_blocked_at', 'is', null)
-          .where(
-            sql<boolean>`not app_section_blocked(society_id, ${institutionId}::uuid, 2::smallint)`,
-          ),
-      )
+      .$if(reachableOnly, (query) => query.where('access_blocked_at', 'is', null))
       .$if(institutionId !== null, (query) =>
         query.where((eb) =>
           eb.or([

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { sql } from 'kysely';
+import { BlockSection } from '../../common/auth/block-section.js';
+import { RoleCode } from '../../common/auth/roles.js';
 import { Clock } from '../../common/time/clock.js';
 import type { Tx } from '../../platform/database/index.js';
 import { GrantDirectory } from '../../platform/identity/index.js';
@@ -9,6 +10,7 @@ import {
   type AnnouncementStaff,
   type AnnouncementStudent,
 } from '../announcements/index.js';
+import { sectionBlocked } from './section-blocks.js';
 import { guardianReceiversOf } from './section-guardians.js';
 import { StaffRepository } from './staff.repository.js';
 import { StudentRepository } from './student.repository.js';
@@ -29,14 +31,32 @@ export class PeopleAnnouncementPeople extends AnnouncementPeople {
     return this.staff.activeUserIds(tx, institutionId, true);
   }
 
+  /**
+   * The Owners and the Institution's Admins who can use the app: an Owner unless the Society's Owners section is
+   * blocked, an Admin unless the Institution's staff section is, or the staff record their grant is tied to is.
+   * (An Owner who is also an Admin is told as an Owner.)
+   */
   async adminUserIds(tx: Tx, societyId: string, institutionId: string): Promise<readonly string[]> {
     const [admins, staffBlocked, ownersBlocked] = await Promise.all([
       this.grants.adminsOf(societyId, institutionId),
-      sectionBlocked(tx, societyId, institutionId, STAFF_SECTION),
-      sectionBlocked(tx, societyId, null, OWNERS_SECTION),
+      sectionBlocked(tx, { societyId, institutionId }, BlockSection.Staff),
+      sectionBlocked(tx, { societyId, institutionId: null }, BlockSection.Owners),
     ]);
+    const blockedRecords = await this.staff.blockedIds(
+      tx,
+      admins.flatMap((admin) =>
+        admin.roleCode === RoleCode.InstitutionAdmin && admin.staffMemberId !== null
+          ? [admin.staffMemberId]
+          : [],
+      ),
+    );
     return admins
-      .filter((admin) => !(admin.roleCode === 2 ? ownersBlocked : staffBlocked))
+      .filter((admin) =>
+        admin.roleCode === RoleCode.SocietyOwner
+          ? !ownersBlocked
+          : !staffBlocked &&
+            !(admin.staffMemberId !== null && blockedRecords.has(admin.staffMemberId)),
+      )
       .map((admin) => admin.userId);
   }
 
@@ -81,26 +101,11 @@ export class PeopleAnnouncementPeople extends AnnouncementPeople {
     if (!member || member.status !== 1) return undefined;
     const blocked =
       member.access_blocked_at !== null ||
-      (await sectionBlocked(tx, member.society_id, member.home_institution_id, STAFF_SECTION));
+      (await sectionBlocked(
+        tx,
+        { societyId: member.society_id, institutionId: member.home_institution_id },
+        BlockSection.Staff,
+      ));
     return { institutionId: member.home_institution_id, userId: blocked ? null : member.user_id };
   }
-}
-
-/** The blocks of people (DDD 9.3): 1 a Society's Owners, 2 an Institution's staff, 3 its students. */
-const OWNERS_SECTION = 1;
-const STAFF_SECTION = 2;
-
-/** Whether a section is blocked now: the blocks are not readable by the caller's tenant, so a definer function answers. */
-async function sectionBlocked(
-  tx: Tx,
-  societyId: string,
-  institutionId: string | null,
-  section: number,
-): Promise<boolean> {
-  const { rows } = await sql<{
-    blocked: boolean;
-  }>`select app_section_blocked(${societyId}::uuid, ${institutionId}::uuid, ${section}::smallint) as blocked`.execute(
-    tx,
-  );
-  return rows[0]?.blocked === true;
 }
