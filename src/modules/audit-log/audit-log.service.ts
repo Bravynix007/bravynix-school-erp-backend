@@ -32,18 +32,19 @@ export class AuditLogService {
     query: AuditLogFilterDto,
   ): Promise<ApiResult<AuditLogResource[]>> {
     const scope = await this.scopes.forPrincipal(principal);
-    if (scope.societyId === null) throw AppException.forbidden();
+    const { societyId } = scope;
+    if (societyId === null) throw AppException.forbidden();
     const tenant = query.institutionId
       ? (await this.scopes.requireInstitution(principal, query.institutionId)).tenant
       : scope.tenant;
     const { from, until } = auditLogDays(query);
-    const key = auditLogFilterKey(query, scope.societyId);
+    const key = auditLogFilterKey(query, societyId);
     const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor, key);
     const rows = await this.database.transaction(tenant, (tx) =>
       this.log.page(
         tx,
         {
-          societyId: scope.societyId ?? undefined,
+          societyId,
           institutionId: query.institutionId,
           actorId: query.actorId,
           action: query.action,

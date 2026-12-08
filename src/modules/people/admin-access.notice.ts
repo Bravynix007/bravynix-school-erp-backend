@@ -1,7 +1,5 @@
-import type { Notice } from '../../platform/notifications/index.js';
+import { ACCOUNT_CATEGORY, type Notice } from '../../platform/notifications/index.js';
 
-/** The category of account notices: never switched off, and they open no screen (DDD 9.8). */
-const ACCOUNT_CATEGORY = 0;
 /** The tab of a notice for one person: "Only for you". */
 const ONLY_FOR_YOU = 1;
 
