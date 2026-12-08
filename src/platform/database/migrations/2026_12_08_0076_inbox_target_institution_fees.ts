@@ -17,7 +17,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 export async function down(db: Kysely<unknown>): Promise<void> {
   // Production migrations only add (SDD 16.6): rows may already carry the new type.
   if (process.env.NODE_ENV === 'production') {
-    throw new Error('Refusing to narrow the target types of inbox_items in production');
+    throw new Error('Refusing to drop the Institution fees target of inbox_items in production');
   }
   await sql`delete from inbox_items where target_type = 13`.execute(db);
   await sql`alter table inbox_items drop constraint ck_inbox_items_target_type`.execute(db);

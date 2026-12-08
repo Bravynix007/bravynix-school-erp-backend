@@ -53,7 +53,7 @@ describe('checkNotice', () => {
     ['a body that is too long', { body: 'b'.repeat(MAX_BODY + 1) }, /body/],
     ['a sender that is too long', { senderDisplayName: 's'.repeat(201) }, /sender/],
     ['an Institution that is not an ID', { institutionId: 'x' }, /Institution/],
-    ['a screen that does not exist', { target: { type: 13, id: CHILD } }, /screen/],
+    ['a screen that does not exist', { target: { type: 14, id: CHILD } }, /screen/],
     ['a screen with no ID', { target: { type: 1, id: 'x' } }, /screen/],
     ['a day that does not exist', { target: { type: 2, id: CHILD, date: '2026-02-30' } }, /day/],
     ['a day written another way', { target: { type: 2, id: CHILD, date: '2/3/2026' } }, /day/],

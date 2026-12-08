@@ -12,7 +12,9 @@ import {
   GrantDirectory,
   type InstitutionAdmin,
 } from '../../platform/identity/index.js';
+import { Notifications } from '../../platform/notifications/index.js';
 import { InstitutionDirectory, ScopeService } from '../../platform/tenancy/index.js';
+import { adminAccessNotice } from './admin-access.notice.js';
 import type { GrantAdminDto, ListAdminsQueryDto } from './institution-admin.dto.js';
 import type { InstitutionAdminResource } from './institution-admin.resource.js';
 import { StaffRepository, type StaffRow } from './staff.repository.js';
@@ -43,6 +45,7 @@ export class InstitutionAdminService {
     private readonly grants: GrantDirectory,
     private readonly institutions: InstitutionDirectory,
     private readonly audit: AuditService,
+    private readonly notifications: Notifications,
     private readonly clock: Clock,
   ) {}
 
@@ -95,7 +98,21 @@ export class InstitutionAdminService {
         after: { roleCode: 3, institutionId, personId: person.id },
       });
       const named = await this.institutions.names(tx, [institutionId]);
-      return { person, institutionName: named.get(institutionId)?.name ?? '' };
+      const institutionName = named.get(institutionId)?.name ?? '';
+      await this.notifications.notify(
+        tx,
+        adminAccessNotice({
+          kind: 'granted',
+          societyId: record.society_id,
+          institutionId,
+          institutionName,
+          staffMemberId: record.id,
+          userId: person.id,
+          at: now,
+        }),
+        principal.personId,
+      );
+      return { person, institutionName };
     });
     this.accounts.announceAdminAccess(done.person, 'granted', done.institutionName);
     return {
@@ -133,7 +150,21 @@ export class InstitutionAdminService {
         after: { sessionsEnded: revoked.sessionsEnded },
       });
       const named = await this.institutions.names(tx, [institutionId]);
-      return { person: revoked, institutionName: named.get(institutionId)?.name ?? '' };
+      const institutionName = named.get(institutionId)?.name ?? '';
+      await this.notifications.notify(
+        tx,
+        adminAccessNotice({
+          kind: 'revoked',
+          societyId: record.society_id,
+          institutionId,
+          institutionName,
+          staffMemberId: record.id,
+          userId: revoked.id,
+          at: now,
+        }),
+        principal.personId,
+      );
+      return { person: revoked, institutionName };
     });
     this.accounts.announceAdminAccess(done.person, 'revoked', done.institutionName);
   }

@@ -5,6 +5,7 @@ import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { BackgroundMailer } from '../../src/platform/identity/index.js';
+import { JobRunner } from '../../src/platform/jobs/index.js';
 import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
 import { personaByKey } from '../../src/seeds/two-worlds.js';
 import { apiCaller } from '../support/api.js';
@@ -666,6 +667,30 @@ describe('PLT-24 to PLT-30 platform dues (PRD 9.3, API design 10.22)', () => {
         expect(mail.text).toContain('Period: 1 Apr 2026 to 31 Mar 2027');
         expect(mail.text).toContain('Amount: ₹15,000.00');
         expect(mail.text).toContain('Pay by: 15 May 2026');
+      });
+
+      it('pushes to the Owner’s inbox once: the Institution named, the due opened, no amount, and a replay adds none', async () => {
+        const { institutionId, owner } = await world();
+        const key = newId();
+        const one = await raise(dueBody(institutionId), key);
+        await raise(dueBody(institutionId), key);
+        const jobs = t.app.get(JobRunner);
+        while (await jobs.runNext()) {
+          // the worker writes the notice
+        }
+        const res = await api('get', '/v1/notifications?tab=1&limit=50', owner.token);
+        expect(res.status).toBe(200);
+        expect(res.body.data).toEqual([
+          expect.objectContaining({
+            category: 10,
+            title: 'New platform due',
+            senderDisplayName: 'BravyNix',
+            target: { type: 11, id: one.body.data.id, date: null },
+          }),
+        ]);
+        const notice = (res.body.data as unknown as { body: string }[])[0]!;
+        expect(notice.body).toContain('Green Valley School');
+        expect(notice.body).not.toMatch(/₹|15,000/);
       });
 
       it('sends nothing for a refused due, and still makes the due when the Society has no Owner who can sign in', async () => {

@@ -4,6 +4,7 @@ import { FixedClock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { AccountDirectory, GrantDirectory } from '../../platform/identity/index.js';
+import type { Notifications } from '../../platform/notifications/index.js';
 import type { InstitutionDirectory, ScopeService } from '../../platform/tenancy/index.js';
 import type { ListAdminsQueryDto } from './institution-admin.dto.js';
 import { InstitutionAdminService } from './institution-admin.service.js';
@@ -55,6 +56,7 @@ function build(current: StaffRow | null = staff()) {
     total: 41,
   });
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
+  const notify = vi.fn<Notifications['notify']>().mockResolvedValue('job-1');
   const service = new InstitutionAdminService(
     { transaction } as unknown as DatabaseService,
     { find, institutionIds } as unknown as StaffRepository,
@@ -81,6 +83,7 @@ function build(current: StaffRow | null = staff()) {
       ),
     } as unknown as InstitutionDirectory,
     { record } as unknown as AuditService,
+    { notify } as unknown as Notifications,
     new FixedClock(now.toISOString()),
   );
   return {
@@ -94,6 +97,7 @@ function build(current: StaffRow | null = staff()) {
     announceAdminAccess,
     institutionAdmins,
     record,
+    notify,
   };
 }
 
@@ -162,6 +166,19 @@ describe('InstitutionAdminService', () => {
         after: { roleCode: 3, institutionId: 'institution-1', personId: 'user-1' },
       });
       expect(t.announceAdminAccess).toHaveBeenCalledWith(holder, 'granted', 'Green Valley');
+      expect(t.notify).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          societyId: 'society-1',
+          institutionId: 'institution-1',
+          category: 0,
+          title: 'Admin access given',
+          body: 'You are now an Admin of Green Valley.',
+          occurredAt: now,
+          receivers: [{ userId: 'user-1' }],
+        }),
+        'owner-1',
+      );
       expect(t.order).toEqual(['commit', 'announce']);
       expect(result).toEqual({
         institutionId: 'institution-1',
@@ -238,6 +255,16 @@ describe('InstitutionAdminService', () => {
         'revoked',
         'Green Valley',
       );
+      expect(t.notify).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          category: 0,
+          title: 'Admin access removed',
+          body: 'You are no longer an Admin of Green Valley.',
+          receivers: [{ userId: 'user-1' }],
+        }),
+        'owner-1',
+      );
       expect(t.order).toEqual(['commit', 'announce']);
     });
 
@@ -255,6 +282,7 @@ describe('InstitutionAdminService', () => {
         code: 'NOT_FOUND',
       });
       expect(none.announceAdminAccess).not.toHaveBeenCalled();
+      expect(none.notify).not.toHaveBeenCalled();
     });
   });
 });
