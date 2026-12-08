@@ -5,6 +5,8 @@ import { FileDirectory } from './file-directory.js';
 import { FilesController } from './files.controller.js';
 import { FilesRepository } from './files.repository.js';
 import { FilesService } from './files.service.js';
+import { FenceImageFetcher, ImageFetcher } from './image-fetcher.js';
+import { ImportLimiter } from './import-limiter.js';
 import { LocalObjectStorage, LOCAL_STORAGE_PATH } from './local-object-storage.js';
 import { localStorageMiddleware } from './local-storage.middleware.js';
 import { createObjectStorage } from './object-storage.factory.js';
@@ -20,6 +22,8 @@ import { ObjectStorage } from './object-storage.js';
     FilesRepository,
     FilesService,
     FileDirectory,
+    ImportLimiter,
+    { provide: ImageFetcher, useFactory: () => new FenceImageFetcher() },
     {
       provide: ObjectStorage,
       inject: [AppConfig, Clock],

@@ -5,6 +5,7 @@ import { DatabaseService, type TenantContext } from '../../src/platform/database
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
+import { writeAdsSeed } from '../../src/seeds/ads-seed.js';
 import { writeAnnouncementsSeed } from '../../src/seeds/announcements-seed.js';
 import { writeEventsSeed } from '../../src/seeds/events-seed.js';
 import { writeAttendanceSeed } from '../../src/seeds/attendance-seed.js';
@@ -156,6 +157,7 @@ describe('tenant isolation', () => {
     await writeDiarySeed(ownerDb);
     await writeExamsSeed(ownerDb);
     await writeFeesSeed(ownerDb);
+    await writeAdsSeed(ownerDb);
     await writeAnnouncementsSeed(ownerDb);
     await clearLoginState(ownerDb);
     // Role 3 grants need a staff record, which arrives with the People module.
@@ -214,6 +216,7 @@ describe('tenant isolation', () => {
     it('covers the tables built so far', async () => {
       expect((await tenantTables()).map((table) => table.name)).toEqual([
         'academic_years',
+        'ad_banners',
         'announcements',
         'attendance_exceptions',
         'attendance_sessions',
@@ -304,7 +307,10 @@ describe('tenant isolation', () => {
               });
             }
             // Extra Institutions are read by Society, so an Admin of one Institution sees another's too.
-            const bySociety = table.name === 'staff_institutions';
+            // A public picture (bucket 2: event and banner pictures) is read by its whole Society by design.
+            const bySociety =
+              table.name === 'staff_institutions' ||
+              (table.name === 'files' && Number(row.storage_bucket) === 2);
             if (
               table.hasInstitution &&
               !bySociety &&

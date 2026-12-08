@@ -17,9 +17,12 @@ import {
   PUBLIC_BUCKET,
   PURPOSES,
   TICKET_SECONDS,
-  type FilePurpose,
+  FilePurpose,
 } from './file-purposes.js';
-import type { RequestUploadDto } from './files.dto.js';
+import type { ImportFromUrlDto, RequestUploadDto } from './files.dto.js';
+import { ImageFetcher } from './image-fetcher.js';
+import { ImportLimiter } from './import-limiter.js';
+import { UrlFetchFailed, UrlNotAllowed } from './url-fence.js';
 import { FilesRepository, isDue, type FileRow } from './files.repository.js';
 import { fileResource, type FileResource } from './files.resource.js';
 import {
@@ -66,6 +69,8 @@ export class FilesService {
     private readonly audit: AuditService,
     private readonly clock: Clock,
     private readonly readers: FileReaders,
+    private readonly fetcher: ImageFetcher,
+    private readonly importLimit: ImportLimiter,
   ) {}
 
   /** FIL-01: 413 over 5 MB, 415 for a type the purpose does not take, 403 for a role the purpose does not allow. */
@@ -107,6 +112,56 @@ export class FilesService {
       expiresAt: new Date(now.getTime() + TICKET_SECONDS * 1000),
     });
     return { fileId: file.id, upload, maxBytes: MAX_FILE_BYTES };
+  }
+
+  /**
+   * FIL-04: copies the picture behind a URL into the public store as a Ready banner image (purpose 11), so a child's
+   * phone never loads a picture from someone else's server (DDD 9.8). Only an Owner or Admin of the Institution (404 for
+   * one they do not reach). The address is fenced (API design 18.4): 422 `URL_NOT_ALLOWED` or `URL_FETCH_FAILED`, never
+   * saying which check failed; 429 `RATE_LIMITED` after 5 tries a minute.
+   */
+  async importFromUrl(principal: Principal, body: ImportFromUrlDto): Promise<FileResource> {
+    if (!isAdmin(principal)) throw AppException.forbidden();
+    const context = await this.scope.requireInstitution(principal, body.institutionId);
+    this.importLimit.check(principal.personId);
+    let image;
+    try {
+      image = await this.fetcher.fetch(body.url);
+    } catch (error) {
+      if (error instanceof UrlNotAllowed) {
+        throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.URL_NOT_ALLOWED);
+      }
+      if (error instanceof UrlFetchFailed) {
+        throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.URL_FETCH_FAILED);
+      }
+      throw error;
+    }
+    const key = `${PUBLIC_KEY_PREFIX}${context.societyId}/${context.institutionId}/${String(FilePurpose.AdBanner)}/${newId()}`;
+    await this.storage.store(key, image.bytes, image.contentType);
+    const now = this.clock.now();
+    try {
+      const row = await this.database.transaction(context.tenant, (tx) =>
+        this.files.insert(tx, {
+          id: newId(),
+          created_by: principal.personId,
+          society_id: context.societyId,
+          institution_id: context.institutionId,
+          storage_bucket: PUBLIC_BUCKET,
+          object_key: key,
+          purpose: FilePurpose.AdBanner,
+          content_type: image.contentType,
+          size_bytes: image.bytes.length,
+          original_filename: null,
+          checksum_sha256: createHash('sha256').update(image.bytes).digest(),
+          file_status: 2,
+          confirmed_at: now,
+        }),
+      );
+      return fileResource(row, this.publicUrlOf(row));
+    } catch (error) {
+      await this.storage.remove(key);
+      throw error;
+    }
   }
 
   /**
