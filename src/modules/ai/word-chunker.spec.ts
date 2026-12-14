@@ -10,6 +10,12 @@ describe('WordChunker', () => {
     expect(chunker.flush()).toBe('percent.');
   });
 
+  it('cuts at a line break when there is no space', () => {
+    const chunker = new WordChunker();
+    expect(chunker.push('one\ntwo')).toBe('one\n');
+    expect(chunker.flush()).toBe('two');
+  });
+
   it('joins back into the text unchanged, whatever the pieces', () => {
     const text = 'Your attendance is 92 percent this month.\nKeep it up, well done!';
     for (const size of [1, 2, 3, 7, 50]) {
