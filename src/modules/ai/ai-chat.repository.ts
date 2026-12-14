@@ -37,6 +37,40 @@ export class AiChatRepository {
     return rows[0]!.asked;
   }
 
+  /**
+   * Holds a place for a question about to be answered, if the child's daily limit and the school's monthly cap still
+   * allow it. The definer function counts the answered questions and the places held under a lock on the child and on
+   * the school, so questions started together cannot all pass. `refused` says which limit stopped it.
+   */
+  async reserve(
+    tx: Tx,
+    request: {
+      id: string;
+      studentId: string;
+      chatDate: string;
+      monthStart: string;
+      dailyLimit: number;
+      monthlyCap: number;
+      ttlSeconds: number;
+    },
+  ): Promise<{ refused: 'daily' | 'monthly' | null; askedToday: number }> {
+    const { rows } = await sql<{ outcome: string; asked_today: number }>`
+      select outcome, asked_today from ai_reserve_question(${request.id}::uuid, ${request.studentId}::uuid,
+        ${request.chatDate}::date, ${request.monthStart}::date, ${request.dailyLimit}, ${request.monthlyCap},
+        ${request.ttlSeconds})
+    `.execute(tx);
+    const row = rows[0]!;
+    return {
+      refused: row.outcome === 'ok' ? null : (row.outcome as 'daily' | 'monthly'),
+      askedToday: row.asked_today,
+    };
+  }
+
+  /** Gives the place back, in the transaction that records the call (or alone when the call cannot be recorded). */
+  async release(tx: Tx, reservationId: string): Promise<void> {
+    await sql`select ai_release_question(${reservationId}::uuid)`.execute(tx);
+  }
+
   /** The question and its answer of one call, stored once the answer is complete. */
   async insertPair(tx: Tx, rows: readonly NewAiChatMessage[]): Promise<void> {
     await tx

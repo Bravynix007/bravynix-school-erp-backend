@@ -15,6 +15,7 @@ export class FakeAiModel extends AiModel {
   private answers: string[] = [];
   private failures: Error[] = [];
   private holding = false;
+  private delayMs = 0;
 
   /** The text of the next answer; later calls answer the default line. */
   answerNext(text: string): void {
@@ -31,7 +32,13 @@ export class FakeAiModel extends AiModel {
     this.holding = true;
   }
 
+  /** Every answer from now on takes this long to start, so that questions asked together overlap. */
+  slowBy(milliseconds: number): void {
+    this.delayMs = milliseconds;
+  }
+
   reset(): void {
+    this.delayMs = 0;
     this.requests.length = 0;
     this.answers = [];
     this.failures = [];
@@ -40,6 +47,7 @@ export class FakeAiModel extends AiModel {
 
   async stream(request: AiModelRequest, onText: (text: string) => void): Promise<AiModelAnswer> {
     this.requests.push(request);
+    if (this.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, this.delayMs));
     const failure = this.failures.shift();
     if (failure) throw failure;
     if (this.holding) {
