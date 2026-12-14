@@ -169,6 +169,41 @@ describe('ChildSummaryService', () => {
     });
   });
 
+  it('takes today’s status from today’s day of the calendar, not from the first day of the month', async () => {
+    const { service, calendar } = build();
+    calendar.mockResolvedValue({
+      month: '2026-11',
+      summary: { absentDays: 1, attendancePercentage: 90 },
+      yearToDate: { attendancePercentage: 93 },
+      days: [
+        { date: '2026-11-01', dayStatus: 'absent' },
+        { date: '2026-11-17', dayStatus: 'late' },
+      ],
+    });
+    expect((await service.factsOf(parent, STUDENT)).attendance!.todayStatus).toBe('late');
+    calendar.mockResolvedValue({
+      month: '2026-11',
+      summary: { absentDays: 1, attendancePercentage: 90 },
+      yearToDate: { attendancePercentage: 93 },
+      days: [{ date: '2026-11-01', dayStatus: 'absent' }],
+    });
+    expect((await service.factsOf(parent, STUDENT)).attendance!.todayStatus).toBe('not_marked');
+  });
+
+  it('dates a star by the India day it was given, not by the UTC day', async () => {
+    const { service, stars } = build();
+    // 20:00 UTC on 10 November is 01:30 in India on the 11th.
+    stars.mockResolvedValue({
+      stars: { total: 1, silver: 1, gold: 0, platinum: 0 },
+      achievements: [
+        { tier: 1, description: 'Won', createdAt: '2026-11-10T20:00:00.000Z' },
+        { tier: 2, description: 'Won', createdAt: '2026-11-10T08:00:00.000Z' },
+      ],
+    });
+    const { stars: facts } = await service.factsOf(parent, STUDENT);
+    expect(facts!.recent.map((star) => star.date)).toEqual(['2026-11-11', '2026-11-10']);
+  });
+
   it('keeps the three latest published results, newest first, with their papers', async () => {
     const { service } = build();
     const { results } = await service.factsOf(parent, STUDENT);
