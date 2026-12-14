@@ -63,6 +63,6 @@ import { SectionResults } from './result-section.js';
     StudentResultService,
     RecentResultsService,
   ],
-  exports: [RecentResultsService, StudentResultService],
+  exports: [RecentResultsService, StudentResultService, ExamService],
 })
 export class ExamsModule {}

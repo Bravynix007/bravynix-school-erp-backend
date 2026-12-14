@@ -152,6 +152,9 @@ export const envSchema = z
     PLAY_STORE_URL: z.url().optional(),
     APP_STORE_URL: z.url().optional(),
 
+    /** Questions one parent account may ask the assistant about one child in an India day (PRD 7.15; API design 10.24). */
+    AI_DAILY_QUESTION_LIMIT: z.coerce.number().int().min(1).max(1000).default(20),
+
     /** Serve the OpenAPI document at /docs. Never on in production. */
     OPENAPI_UI: z
       .enum(['true', 'false'])

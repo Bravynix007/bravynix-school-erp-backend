@@ -1,5 +1,7 @@
 export { AttendanceModule } from './attendance.module.js';
 export { AttendanceRegisters } from './attendance-registers.js';
+export { StudentCalendarService } from './student-calendar.service.js';
+export type { StudentCalendarResource } from './student-calendar.resource.js';
 export { SectionRoster, type MarkedStudent, type RosterStudent } from './section-roster.js';
 export { StudentAttendanceAccess, type PlacementSpan } from './student-attendance-access.js';
 export {

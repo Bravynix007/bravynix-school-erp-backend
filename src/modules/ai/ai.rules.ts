@@ -10,9 +10,9 @@ export const AiReportStatus = { new: 1, inReview: 2, resolved: 3 } as const;
 /** How a call to the model ended (`ai_usage_events.call_outcome`). */
 export const AiCallOutcome = { answered: 1, failed: 2, cancelled: 3 } as const;
 
-/** The India date (`YYYY-MM-DD`) of an instant: a chat lasts until 00:00 there (PRD decision 23). */
-export function indiaDate(instant: Date): string {
-  // India has no daylight saving: a fixed +05:30 offset.
-  const shifted = new Date(instant.getTime() + 5.5 * 3_600_000);
-  return shifted.toISOString().slice(0, 10);
-}
+/** A question may be this long (API design 10.24, Proposed; the stored limit is 4,000). */
+export const MAX_QUESTION_LENGTH = 1000;
+
+/** How many more questions a parent account may ask about a child today, never below zero. */
+export const remainingQuestions = (dailyLimit: number, askedToday: number): number =>
+  Math.max(0, dailyLimit - askedToday);

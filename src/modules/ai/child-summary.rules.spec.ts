@@ -1,0 +1,206 @@
+import type { ChildFacts } from './child-facts.js';
+import {
+  daysBetween,
+  plainText,
+  renderSummary,
+  suggestionsOf,
+  weekdayOf,
+} from './child-summary.rules.js';
+
+const TODAY = '2026-11-17';
+
+const empty = (): ChildFacts => ({
+  today: TODAY,
+  attendance: null,
+  results: null,
+  upcomingExams: null,
+  homework: null,
+  fees: null,
+  timetable: null,
+  events: null,
+  stars: null,
+});
+
+const full = (): ChildFacts => ({
+  today: TODAY,
+  attendance: {
+    todayStatus: 'half_day',
+    month: '2026-11',
+    monthPercentage: 91.5,
+    yearPercentage: 94,
+    absentDaysThisMonth: 1,
+  },
+  results: [
+    {
+      exam: 'Unit Test 1',
+      obtained: 80,
+      max: 100,
+      percentage: 80,
+      grade: 'A',
+      passed: true,
+      subjects: [
+        { subject: 'Mathematics', obtained: 45, max: 50, absent: false },
+        { subject: 'Science', obtained: null, max: 50, absent: true },
+      ],
+    },
+  ],
+  upcomingExams: [{ name: 'Unit Test 2', startDate: '2026-11-20', endDate: '2026-11-24' }],
+  homework: [
+    { date: '2026-11-17', subject: 'Mathematics', description: 'Exercise 4.2, questions 1 to 5' },
+  ],
+  fees: {
+    billed: true,
+    totalPayable: '42000.00',
+    paid: '10000.00',
+    balance: '32000.00',
+    instalments: [
+      { no: 1, dueDate: '2026-10-10', amountDue: '10000.00', status: 'paid' },
+      { no: 2, dueDate: '2026-12-15', amountDue: '32000.00', status: 'upcoming' },
+    ],
+  },
+  timetable: [
+    { dayOfWeek: 2, periods: [{ start: '08:30', end: '09:10', subject: 'Mathematics' }] },
+  ],
+  events: [{ title: 'Annual Day', startDate: '2026-11-25', endDate: '2026-11-25', holiday: false }],
+  stars: {
+    total: 2,
+    silver: 1,
+    gold: 1,
+    platinum: 0,
+    recent: [{ tier: 2, description: 'Quiz winner' }],
+  },
+});
+
+describe('plainText', () => {
+  it('takes out an email address and a phone number and keeps the rest on one line', () => {
+    expect(
+      plainText('Call  Mr Rao on +91 98450 12345\nor mail rao@school.test about the trip'),
+    ).toBe('Call Mr Rao on or mail about the trip');
+  });
+
+  it('cuts a long text at the limit with an ellipsis', () => {
+    const text = plainText('word '.repeat(100), 20);
+    expect(text.length).toBeLessThanOrEqual(20);
+    expect(text.endsWith('…')).toBe(true);
+  });
+});
+
+describe('dates', () => {
+  it('names the weekday of a date', () => {
+    expect(weekdayOf(TODAY)).toBe('Tuesday');
+  });
+
+  it('counts the days between two dates, negative backwards', () => {
+    expect(daysBetween(TODAY, '2026-11-20')).toBe(3);
+    expect(daysBetween(TODAY, '2026-11-10')).toBe(-7);
+  });
+});
+
+describe('renderSummary', () => {
+  it('says each source that could not be read is not available, and invents nothing', () => {
+    const text = renderSummary(empty());
+    expect(text).toContain('Today is Tuesday, 2026-11-17');
+    for (const source of ['ATTENDANCE', 'MARKS', 'EXAMS', 'HOMEWORK', 'FEES', 'TIMETABLE']) {
+      expect(text).toContain(`${source}: not available right now.`);
+    }
+    expect(text).toContain('EVENTS AND HOLIDAYS: not available right now.');
+    expect(text).toContain('ACHIEVEMENTS: not available right now.');
+  });
+
+  it('says plainly when a source is readable and has nothing', () => {
+    const text = renderSummary({
+      ...empty(),
+      results: [],
+      upcomingExams: [],
+      homework: [],
+      events: [],
+      timetable: [],
+      stars: { total: 0, silver: 0, gold: 0, platinum: 0, recent: [] },
+      fees: { billed: false, totalPayable: '0.00', paid: '0.00', balance: '0.00', instalments: [] },
+    });
+    expect(text).toContain('no result has been published yet');
+    expect(text).toContain('no exam is coming up');
+    expect(text).toContain('no diary entry in the last three days');
+    expect(text).toContain('no fee structure applies');
+    expect(text).toContain('no periods are set up');
+    expect(text).toContain('none coming up');
+    expect(text).toContain('no star yet');
+  });
+
+  it('carries the seven sources of a child as plain lines', () => {
+    const text = renderSummary(full());
+    expect(text).toContain('today half day; this month (2026-11) 91.5% with 1 absent day(s)');
+    expect(text).toContain(
+      'Unit Test 1: 80/100 (80%, grade A, passed); Mathematics 45/50, Science absent',
+    );
+    expect(text).toContain('Unit Test 2: 2026-11-20 to 2026-11-24');
+    expect(text).toContain('2026-11-17 Mathematics: Exercise 4.2');
+    expect(text).toContain('balance Rs 32000.00');
+    expect(text).toContain('no. 2 Rs 32000.00 due 2026-12-15 (upcoming)');
+    expect(text).toContain('Tuesday: 08:30-09:10 Mathematics');
+    expect(text).toContain('Annual Day: 2026-11-25');
+    expect(text).toContain('Gold: Quiz winner');
+  });
+
+  it('names nobody and carries no contact detail, whatever a teacher typed', () => {
+    const facts = full();
+    facts.homework = [
+      { date: TODAY, subject: 'English', description: 'Ask mrs.rao@school.test or 98450 12345' },
+    ];
+    const text = renderSummary(facts);
+    expect(text).not.toMatch(/@/);
+    expect(text).not.toMatch(/\d{5}\s?\d{5}/);
+  });
+});
+
+describe('suggestionsOf', () => {
+  it('always has a general question, and at most three questions', () => {
+    for (const facts of [empty(), full()]) {
+      const asked = suggestionsOf(facts);
+      expect(asked.length).toBeGreaterThanOrEqual(1);
+      expect(asked.length).toBeLessThanOrEqual(3);
+    }
+    expect(suggestionsOf(empty())).toEqual([
+      'How is my attendance this month?',
+      'What is on my timetable today?',
+    ]);
+  });
+
+  it('asks about the fee only when money is open and an instalment is overdue, due or within a week', () => {
+    const facts = full();
+    expect(suggestionsOf(facts)).not.toContain('When is my next fee due?');
+    facts.fees!.instalments[1]!.dueDate = '2026-11-22';
+    expect(suggestionsOf(facts)).toContain('When is my next fee due?');
+    facts.fees!.instalments[1] = {
+      no: 2,
+      dueDate: '2026-11-01',
+      amountDue: '1.00',
+      status: 'overdue',
+    };
+    expect(suggestionsOf(facts)).toContain('When is my next fee due?');
+    facts.fees!.balance = '0.00';
+    expect(suggestionsOf(facts)).not.toContain('When is my next fee due?');
+    facts.fees = { ...facts.fees!, billed: false, balance: '5.00' };
+    expect(suggestionsOf(facts)).not.toContain('When is my next fee due?');
+  });
+
+  it('asks about the exam only when one starts within a week or is on now', () => {
+    const facts = full();
+    expect(suggestionsOf(facts)).toContain('When is my next exam?');
+    facts.upcomingExams = [{ name: 'Annual', startDate: '2026-12-20', endDate: '2026-12-30' }];
+    expect(suggestionsOf(facts)).not.toContain('When is my next exam?');
+    facts.upcomingExams = [{ name: 'On now', startDate: '2026-11-15', endDate: '2026-11-19' }];
+    expect(suggestionsOf(facts)).toContain('When is my next exam?');
+  });
+
+  it('puts the fee and exam questions first and keeps one general question with both', () => {
+    const facts = full();
+    facts.fees!.instalments[1]!.dueDate = '2026-11-18';
+    const asked = suggestionsOf(facts);
+    expect(asked).toEqual([
+      'When is my next fee due?',
+      'When is my next exam?',
+      'How is my attendance this month?',
+    ]);
+  });
+});

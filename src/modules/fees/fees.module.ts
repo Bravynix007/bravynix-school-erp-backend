@@ -64,6 +64,6 @@ import { ReceiptPdfProcessor } from './receipt-pdf.processor.js';
     FeeReminderSweep,
     FeeReminderRunner,
   ],
-  exports: [FeeAccounts, FeeReminderRunner],
+  exports: [FeeAccounts, FeeReminderRunner, FeeReadService],
 })
 export class FeesModule {}

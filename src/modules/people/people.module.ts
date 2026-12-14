@@ -186,6 +186,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     SectionRoster,
     StudentAttendanceAccess,
     StaffDirectory,
+    AchievementService,
   ],
 })
 export class PeopleModule {}

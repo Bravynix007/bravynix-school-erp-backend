@@ -26,6 +26,14 @@ describe('parseEnv', () => {
     expect(env.EMAIL_DRIVER).toBe('log');
     expect(env.CORS_ORIGINS).toEqual([]);
     expect(env.OPENAPI_UI).toBe(false);
+    expect(env.AI_DAILY_QUESTION_LIMIT).toBe(20);
+  });
+
+  it('reads the daily question limit of the assistant and refuses one out of range', () => {
+    expect(parseEnv({ ...base, AI_DAILY_QUESTION_LIMIT: '35' }).AI_DAILY_QUESTION_LIMIT).toBe(35);
+    expect(() => parseEnv({ ...base, AI_DAILY_QUESTION_LIMIT: '0' })).toThrow(
+      /AI_DAILY_QUESTION_LIMIT/,
+    );
   });
 
   it('splits CORS origins', () => {

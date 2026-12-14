@@ -9,3 +9,5 @@ export {
 } from './fee-people.js';
 export { FeesModule } from './fees.module.js';
 export { FeeReminderRunner } from './fee-reminder.runner.js';
+export { FeeReadService } from './fee-read.service.js';
+export type { FeeAccountResource } from './fee-read.resource.js';
