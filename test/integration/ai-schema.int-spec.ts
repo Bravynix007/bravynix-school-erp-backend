@@ -1,0 +1,440 @@
+import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
+import { DatabaseService, type TenantContext } from '../../src/platform/database/index.js';
+import { createPool } from '../../src/platform/database/database.service.js';
+import type { Database } from '../../src/platform/database/schema.js';
+import { runMigrations } from '../../src/platform/database/migrator.js';
+import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
+import { writeAiSeed } from '../../src/seeds/ai-seed.js';
+import { writeBillingSeed } from '../../src/seeds/billing-seed.js';
+import { writeFilesSeed } from '../../src/seeds/files-seed.js';
+import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
+import { seededStudentId, writeStaffSeed, writeStudentSeed } from '../../src/seeds/people-seed.js';
+import { institutions, personaByKey, societies } from '../../src/seeds/two-worlds.js';
+import { clearLoginState } from '../support/login-state.js';
+import { createTestApp, type TestApp } from '../support/test-app.js';
+
+const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
+const society = (key: string) => societies.find((s) => s.key === key)!;
+const inst = (key: string) => institutions.find((i) => i.key === key)!;
+const [socA, socB] = [society('A'), society('B')];
+const [a1, a2, b1] = [inst('A1'), inst('A2'), inst('B1')];
+
+/** Today in India, as the partitions and the usage rows name it. */
+const today = sql`(now() at time zone 'Asia/Kolkata')::date`;
+
+/**
+ * The AI tables as the app role meets them (DDD 9.11; PRD 7.15, decisions 22, 23, 38 to 40): who reads and writes
+ * which row, and how the daily and monthly partitions are made and dropped.
+ */
+describe('AI schema (DDD 9.11)', () => {
+  let ownerDb: Kysely<unknown>;
+  let t: TestApp;
+  let database: DatabaseService;
+
+  const parentA = {
+    societyId: socA.id,
+    institutionIds: [a1.id],
+    personId: personaByKey('P-A1-one').id,
+    roleCode: 5,
+  };
+  const parentB = {
+    societyId: socB.id,
+    institutionIds: [b1.id],
+    personId: personaByKey('P-B1').id,
+    roleCode: 5,
+  };
+  const ownerA = {
+    societyId: socA.id,
+    institutionIds: [a1.id, a2.id],
+    personId: personaByKey('SO-A1').id,
+    roleCode: 2,
+  };
+  const adminA1 = {
+    societyId: socA.id,
+    institutionIds: [a1.id],
+    personId: personaByKey('IA-A1').id,
+    roleCode: 3,
+  };
+  const adminA2 = {
+    societyId: socA.id,
+    institutionIds: [a2.id],
+    personId: personaByKey('IA-A1').id,
+    roleCode: 3,
+  };
+  const teacherA = {
+    societyId: socA.id,
+    institutionIds: [a1.id],
+    personId: personaByKey('T-A1-assigned').id,
+    roleCode: 4,
+  };
+  const superAdmin: TenantContext = { personId: personaByKey('SA1').id, roleCode: 1 };
+
+  /**
+   * Runs a write as the tenant and rolls it back, so a test leaves nothing behind: the app role cannot delete, and the
+   * table owner is held by the same row-level security.
+   */
+  const rolledBack = async <T>(
+    tenant: TenantContext,
+    work: (tx: Transaction<Database>) => Promise<T>,
+  ) => {
+    class Rollback extends Error {
+      constructor(readonly result: T) {
+        super('rollback');
+      }
+    }
+    try {
+      await database.transaction(tenant, async (tx) => {
+        throw new Rollback(await work(tx));
+      });
+    } catch (error) {
+      if (error instanceof Rollback) return error.result;
+      throw error;
+    }
+    throw new Error('the work was not run');
+  };
+
+  const read = (tenant: TenantContext, table: string) =>
+    database
+      .transaction(tenant, (tx) =>
+        sql<Record<string, unknown>>`select * from ${sql.table(table)}`.execute(tx),
+      )
+      .then((result) => result.rows);
+
+  const writeMessage = (tenant: TenantContext, userId: string) =>
+    rolledBack(tenant, (tx) =>
+      sql`
+        insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content)
+        values (${today}, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${userId}, 1, 'When is the next holiday?')
+      `.execute(tx),
+    );
+
+  const insertMessage = (sender: number, content: string) =>
+    database.transaction(parentA, (tx) =>
+      sql`
+        insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content)
+        values (${today}, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId}, ${sender}, ${content})
+      `.execute(tx),
+    );
+
+  const report = (tenant: TenantContext, reporter: string) =>
+    rolledBack(tenant, (tx) =>
+      sql`
+        insert into ai_reports (society_id, institution_id, student_id, reporter_user_id, reason)
+        values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${reporter}, 2)
+      `.execute(tx),
+    );
+
+  const move = (tenant: TenantContext, status: number, note: string | null) =>
+    rolledBack(tenant, async (tx) => {
+      const updated = await sql`
+        update ai_reports set report_status = ${status}, resolution_note = ${note}
+        where society_id = ${socA.id}
+      `.execute(tx);
+      return Number(updated.numAffectedRows);
+    });
+
+  const reportAgain = () =>
+    database.transaction(parentB, (tx) =>
+      sql`
+        insert into ai_reports (society_id, institution_id, student_id, reporter_user_id, reported_message_id, reason, comment)
+        select society_id, institution_id, student_id, reporter_user_id, reported_message_id, 3, 'again'
+        from ai_reports
+      `.execute(tx),
+    );
+
+  const add = (institutionId: string, societyId: string) =>
+    rolledBack(parentA, async (tx) => {
+      await sql`
+        insert into ai_usage_daily (usage_date, institution_id, society_id, question_count)
+        values (${today}, ${institutionId}, ${societyId}, 1)
+        on conflict (usage_date, institution_id)
+        do update set question_count = ai_usage_daily.question_count + 1
+      `.execute(tx);
+      return (
+        await sql<{
+          question_count: number;
+        }>`select question_count from ai_usage_daily`.execute(tx)
+      ).rows;
+    });
+
+  const insertEvent = (userId: string) =>
+    rolledBack(parentA, (tx) =>
+      sql`
+        insert into ai_usage_events
+          (society_id, institution_id, student_id, user_id, model, prompt_version, call_outcome)
+        values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${userId}, 'gemini-2.5-flash', 1, 2)
+      `.execute(tx),
+    );
+
+  const set = (tenant: TenantContext) =>
+    rolledBack(tenant, (tx) =>
+      sql`
+        insert into ai_institution_settings (institution_id, society_id, monthly_question_cap)
+        values (${a2.id}, ${socA.id}, 100)
+      `.execute(tx),
+    );
+
+  const cap = (value: number) =>
+    rolledBack(superAdmin, (tx) =>
+      sql`update ai_institution_settings set monthly_question_cap = ${value}`.execute(tx),
+    );
+
+  const exists = async (name: string) =>
+    (
+      await sql<{
+        found: string | null;
+      }>`select to_regclass(${`public.${name}`}) as found`.execute(ownerDb)
+    ).rows[0]!.found !== null;
+
+  const dayName = async (offset: number) =>
+    (
+      await sql<{ name: string }>`
+        select 'ai_chat_messages_' || to_char((now() at time zone 'Asia/Kolkata')::date + ${offset}::integer, 'YYYY_MM_DD') as name
+      `.execute(ownerDb)
+    ).rows[0]!.name;
+
+  beforeAll(async () => {
+    await runMigrations(migrationUrl, 'latest');
+    ownerDb = new Kysely({
+      dialect: new PostgresDialect({ pool: createPool(migrationUrl, 2, 30_000) }),
+    });
+    await writeIdentitySeed(ownerDb);
+    await writeBillingSeed(ownerDb);
+    await writeAcademicSeed(ownerDb);
+    await writeFilesSeed(ownerDb);
+    await writeStaffSeed(ownerDb);
+    await writeStudentSeed(ownerDb);
+    await writeAiSeed(ownerDb);
+    await clearLoginState(ownerDb);
+    t = await createTestApp();
+    database = t.app.get(DatabaseService);
+  });
+
+  afterAll(async () => {
+    await t.close();
+    await clearLoginState(ownerDb);
+    await ownerDb.destroy();
+  });
+
+  describe("a person's chat", () => {
+    it('is read by the person who asked, and by nobody else', async () => {
+      expect(await read(parentA, 'ai_chat_messages')).toHaveLength(2);
+      expect(await read(parentB, 'ai_chat_messages')).toHaveLength(2);
+      // A parent of the other world, an Owner, an Admin and a teacher of this one see none of it.
+      expect(await read({ ...parentB, societyId: socA.id }, 'ai_chat_messages')).toEqual([]);
+      for (const other of [ownerA, adminA1, teacherA, superAdmin]) {
+        expect(await read(other, 'ai_chat_messages')).toEqual([]);
+      }
+    });
+
+    it('is written only as the person, in their own Society', async () => {
+      await expect(writeMessage(parentA, parentA.personId)).resolves.toBeDefined();
+      await expect(writeMessage(parentA, personaByKey('P-cross').id)).rejects.toThrow(
+        /row-level security/,
+      );
+      await expect(writeMessage(ownerA, parentA.personId)).rejects.toThrow(/row-level security/);
+    });
+
+    it('is never changed or deleted by the app role', async () => {
+      await expect(
+        database.transaction(parentA, (tx) =>
+          sql`update ai_chat_messages set content = 'x'`.execute(tx),
+        ),
+      ).rejects.toThrow(/permission denied/);
+      await expect(
+        database.transaction(parentA, (tx) => sql`delete from ai_chat_messages`.execute(tx)),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it('refuses an empty message and a sender that is neither the person nor the assistant', async () => {
+      await expect(insertMessage(1, '  ')).rejects.toThrow(/ck_ai_chat_messages_content/);
+      await expect(insertMessage(3, 'hello')).rejects.toThrow(/ck_ai_chat_messages_sender/);
+      await expect(insertMessage(1, 'x'.repeat(4001))).rejects.toThrow(
+        /ck_ai_chat_messages_content/,
+      );
+    });
+  });
+
+  describe('a report of an answer', () => {
+    it('is read by the Owner of its Society, the Admin of its Institution and the Super Admin, and by nobody else', async () => {
+      expect(await read(ownerA, 'ai_reports')).toHaveLength(1);
+      expect(await read(adminA1, 'ai_reports')).toHaveLength(1);
+      expect(await read(adminA2, 'ai_reports')).toEqual([]);
+      expect(await read(teacherA, 'ai_reports')).toEqual([]);
+      expect(await read(parentB, 'ai_reports')).toHaveLength(1);
+      expect(await read({ ...parentB, societyId: socA.id }, 'ai_reports')).toEqual([]);
+      expect(await read(superAdmin, 'ai_reports')).toHaveLength(2);
+    });
+
+    it('shows its reporter their own report, and no other parent', async () => {
+      expect(await read(parentA, 'ai_reports')).toHaveLength(1);
+      expect(
+        await read({ ...parentA, personId: personaByKey('P-cross').id }, 'ai_reports'),
+      ).toEqual([]);
+    });
+
+    it('is written by its reporter as themselves', async () => {
+      await expect(report(adminA1, personaByKey('IA-A1').id)).resolves.toBeDefined();
+      await expect(report(adminA1, personaByKey('SO-A1').id)).rejects.toThrow(/row-level security/);
+    });
+
+    it('has its status changed by Super Admin alone, and a Resolved one needs a note', async () => {
+      // An Owner and an Admin may read it and cannot change it: the policy leaves them no row to update.
+      expect(await move(ownerA, 2, null)).toBe(0);
+      expect(await move(adminA1, 2, null)).toBe(0);
+      expect(await move(parentA, 2, null)).toBe(0);
+      expect(await move(superAdmin, 2, null)).toBe(1);
+      await expect(move(superAdmin, 3, null)).rejects.toThrow(/ck_ai_reports_note/);
+      await expect(move(superAdmin, 3, '   ')).rejects.toThrow(/ck_ai_reports_note/);
+      expect(await move(superAdmin, 3, 'Checked with the school; the data was right.')).toBe(1);
+    });
+
+    it('refuses the same answer reported twice by the same person', async () => {
+      await expect(reportAgain()).rejects.toThrow(/uq_ai_reports_message/);
+    });
+
+    it('needs a comment when the reason is Other', async () => {
+      await expect(
+        database.transaction(parentA, (tx) =>
+          sql`
+            insert into ai_reports (society_id, institution_id, student_id, reporter_user_id, reason)
+            values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId}, 3)
+          `.execute(tx),
+        ),
+      ).rejects.toThrow(/ck_ai_reports_comment/);
+    });
+  });
+
+  describe('usage', () => {
+    it('is totalled for an Institution by a question of its own parents, and for no other Institution', async () => {
+      expect(await add(a1.id, socA.id)).toEqual([{ question_count: 4 }]);
+      await expect(add(b1.id, socB.id)).rejects.toThrow(/row-level security/);
+    });
+
+    it('is read across every school by Super Admin, and by an Owner or Admin only inside their scope', async () => {
+      expect(await read(superAdmin, 'ai_usage_daily')).toHaveLength(3);
+      expect(
+        (await read(ownerA, 'ai_usage_daily')).map((row) => row.institution_id).toSorted(),
+      ).toEqual([a1.id, a2.id].toSorted());
+      expect((await read(adminA1, 'ai_usage_daily')).map((row) => row.institution_id)).toEqual([
+        a1.id,
+      ]);
+    });
+
+    it('logs each call without text, and only Super Admin reads the log', async () => {
+      expect(await read(superAdmin, 'ai_usage_events')).toHaveLength(2);
+      for (const other of [ownerA, adminA1, parentA, parentB]) {
+        expect(await read(other, 'ai_usage_events')).toEqual([]);
+      }
+      const { rows } = await sql<{ column_name: string }>`
+        select column_name from information_schema.columns where table_name = 'ai_usage_events'
+      `.execute(ownerDb);
+      expect(rows.map((row) => row.column_name)).not.toEqual(expect.arrayContaining(['content']));
+    });
+
+    it('adds a call of the parent as themselves only', async () => {
+      await expect(insertEvent(parentA.personId)).resolves.toBeDefined();
+      await expect(insertEvent(personaByKey('P-cross').id)).rejects.toThrow(/row-level security/);
+    });
+  });
+
+  describe('the cap and the switch of an Institution', () => {
+    it('are written by Super Admin alone', async () => {
+      await expect(set(ownerA)).rejects.toThrow(/row-level security/);
+      await expect(set(adminA1)).rejects.toThrow(/row-level security/);
+      await expect(set(parentA)).rejects.toThrow(/row-level security/);
+      await expect(set(superAdmin)).resolves.toBeDefined();
+    });
+
+    it("are read for the child's own Institution, and Super Admin reads all", async () => {
+      const own = await read(parentA, 'ai_institution_settings');
+      expect(
+        own.map((row) => [row.institution_id, row.ai_enabled, row.monthly_question_cap]),
+      ).toEqual([[a1.id, true, 500]]);
+      expect(await read(parentB, 'ai_institution_settings')).toHaveLength(1);
+      expect(await read(superAdmin, 'ai_institution_settings')).toHaveLength(2);
+    });
+
+    it('refuses a cap below 0 or above 1,000,000', async () => {
+      await expect(cap(-1)).rejects.toThrow(/ck_ai_institution_settings_cap/);
+      await expect(cap(1_000_001)).rejects.toThrow(/ck_ai_institution_settings_cap/);
+    });
+  });
+
+  describe('the partitions', () => {
+    it('makes today and the days ahead, once', async () => {
+      const ahead = await dayName(3);
+      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      const made = await sql<{ made: number }>`
+        select maintenance.ensure_ai_chat_partitions((now() at time zone 'Asia/Kolkata')::date, 3) as made
+      `.execute(ownerDb);
+      expect(made.rows[0]!.made).toBe(1);
+      expect(await exists(ahead)).toBe(true);
+      const second = await sql<{ made: number }>`
+        select maintenance.ensure_ai_chat_partitions((now() at time zone 'Asia/Kolkata')::date, 3) as made
+      `.execute(ownerDb);
+      expect(second.rows[0]!.made).toBe(0);
+    });
+
+    it('refuses a row of a day that has no partition', async () => {
+      await expect(
+        database.transaction(parentA, (tx) =>
+          sql`
+            insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content)
+            values ((now() at time zone 'Asia/Kolkata')::date + 20, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId}, 1, 'hi')
+          `.execute(tx),
+        ),
+      ).rejects.toThrow(/no partition/);
+    });
+
+    it("drops yesterday's chat with its rows at midnight, and keeps today's", async () => {
+      const yesterday = await dayName(-1);
+      await sql`
+        select maintenance.ensure_ai_chat_partitions((now() at time zone 'Asia/Kolkata')::date - 1, 0)
+      `.execute(ownerDb);
+      await database.transaction(parentA, (tx) =>
+        sql`
+          insert into ai_chat_messages
+            (chat_date, society_id, institution_id, student_id, user_id, sender, content)
+          values ((now() at time zone 'Asia/Kolkata')::date - 1, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')},
+            ${parentA.personId}, 1, 'an old question')
+        `.execute(tx),
+      );
+      expect(await exists(yesterday)).toBe(true);
+      const dropped = await sql<{ dropped: number }>`
+        select maintenance.drop_ai_chat_partitions_before((now() at time zone 'Asia/Kolkata')::date) as dropped
+      `.execute(ownerDb);
+      expect(dropped.rows[0]!.dropped).toBe(1);
+      expect(await exists(yesterday)).toBe(false);
+      expect(await exists(await dayName(0))).toBe(true);
+      expect(await read(parentA, 'ai_chat_messages')).not.toEqual([]);
+    });
+
+    it('gives the app role no right on a partition by name', async () => {
+      const name = await dayName(0);
+      await expect(
+        database.transaction(parentA, (tx) => sql`select * from ${sql.table(name)}`.execute(tx)),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it('makes the monthly partitions of the usage log, and drops one past 13 months with its rows', async () => {
+      const made = await sql<{ made: number }>`
+        select maintenance.ensure_ai_usage_event_partitions(date '2025-01-01', 0) as made
+      `.execute(ownerDb);
+      expect(made.rows[0]!.made).toBe(1);
+      expect(await exists('ai_usage_events_2025_01')).toBe(true);
+      const dropped = await sql<{ dropped: number }>`
+        select maintenance.drop_ai_usage_event_partitions(13) as dropped
+      `.execute(ownerDb);
+      expect(dropped.rows[0]!.dropped).toBe(1);
+      expect(await exists('ai_usage_events_2025_01')).toBe(false);
+      expect(await read(superAdmin, 'ai_usage_events')).not.toEqual([]);
+    });
+
+    it('refuses to keep the usage log for less than 13 months', async () => {
+      await expect(
+        sql`select maintenance.drop_ai_usage_event_partitions(12)`.execute(ownerDb),
+      ).rejects.toThrow(/at least 13/);
+    });
+  });
+});

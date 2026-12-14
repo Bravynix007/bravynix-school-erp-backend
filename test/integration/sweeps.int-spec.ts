@@ -520,6 +520,50 @@ describe('worker sweeps', () => {
       expect((await sweeps.sweep()).attendancePartitionsMade).toBe(0);
     });
 
+    it('makes the AI chat partitions of today and the next three days, and drops the days before today', async () => {
+      const day = async (offset: number) =>
+        (
+          await sql<{ name: string }>`
+            select 'ai_chat_messages_' || to_char((now() at time zone 'Asia/Kolkata')::date + ${offset}::integer, 'YYYY_MM_DD') as name
+          `.execute(ownerDb)
+        ).rows[0]!.name;
+      const ahead = await day(3);
+      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      expect((await sweeps.sweep()).aiChatPartitionsMade).toBe(1);
+      expect(await exists(ahead)).toBe(true);
+      expect((await sweeps.sweep()).aiChatPartitionsMade).toBe(0);
+
+      const yesterday = await day(-1);
+      await sql`select maintenance.ensure_ai_chat_partitions((now() at time zone 'Asia/Kolkata')::date - 1, 0)`.execute(
+        ownerDb,
+      );
+      expect(await exists(yesterday)).toBe(true);
+      expect((await sweeps.sweep()).aiChatPartitionsDropped).toBe(1);
+      expect(await exists(yesterday)).toBe(false);
+      expect(await exists(await day(0))).toBe(true);
+    });
+
+    it('makes the AI usage partitions of this month and the next three, and drops a month past 13', async () => {
+      const month = async (offset: number) =>
+        (
+          await sql<{ name: string }>`
+            select 'ai_usage_events_' || to_char(date_trunc('month', now()) + make_interval(months => ${offset}::integer), 'YYYY_MM') as name
+          `.execute(ownerDb)
+        ).rows[0]!.name;
+      const ahead = await month(3);
+      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      expect((await sweeps.sweep()).aiUsagePartitionsMade).toBe(1);
+      expect(await exists(ahead)).toBe(true);
+
+      await sql`select maintenance.ensure_ai_usage_event_partitions(date '2024-06-01', 0)`.execute(
+        ownerDb,
+      );
+      expect(await exists('ai_usage_events_2024_06')).toBe(true);
+      expect((await sweeps.sweep()).aiUsagePartitionsDropped).toBe(1);
+      expect(await exists('ai_usage_events_2024_06')).toBe(false);
+      expect(await exists(await month(0))).toBe(true);
+    });
+
     it('drops an inbox month that ended more than 180 days ago, with its rows, and keeps the others', async () => {
       await sql`select maintenance.ensure_inbox_partitions(date '2025-01-01', 0)`.execute(ownerDb);
       const lastMonth = await monthName('inbox_items', -1);

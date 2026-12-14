@@ -19,6 +19,15 @@ export const PARTITIONS_AHEAD = 3;
 /** Calendar years after this one whose partitions of the attendance marks are made ahead (DDD 14.5). */
 export const ATTENDANCE_YEARS_AHEAD = 1;
 
+/** Days after today (India time) whose partitions of the AI chats are made ahead; a row of a day with none is refused. */
+export const AI_CHAT_DAYS_AHEAD = 3;
+
+/** Months after this one whose partitions of the AI usage log are made ahead (DDD 9.11). */
+export const AI_USAGE_MONTHS_AHEAD = 3;
+
+/** Months the AI usage log is kept before its month's partition is dropped whole (DDD 9.11). */
+export const AI_USAGE_KEEP_MONTHS = 13;
+
 /** How many files are removed in one look at the list of those that are due. */
 export const FILE_BATCH = 100;
 

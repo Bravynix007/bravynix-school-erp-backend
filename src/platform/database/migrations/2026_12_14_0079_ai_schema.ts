@@ -1,0 +1,448 @@
+import { sql, type Kysely } from 'kysely';
+
+/**
+ * The AI assistant's tables (DDD 9.11; PRD 7.15, decisions 23, 38 to 40; API design AI-01 to AI-06, PLT-34 to
+ * PLT-36, PLT-46, PLT-47). Phase 9, slice B1.
+ *
+ * - `ai_chat_messages`: today's chat of one parent account about one child, partitioned by `chat_date` (the India
+ *   date), one partition a day. At 00:00 IST the worker drops yesterday's partition, so nothing is deleted row by
+ *   row (DDD A12). A person reads and writes only their own rows; the app role cannot update or delete.
+ * - `ai_reports`: a reported answer with a copy of that day's chat. The reporter inserts; an Institution Admin or
+ *   Society Owner reads their scope (the repository never selects `chat_copy`, API design D7); Super Admin reads all
+ *   and alone changes the status.
+ * - `ai_usage_daily`: one row per Institution per day, added to on every call. The cap check reads at most 31 rows.
+ * - `ai_usage_events`: one row per call, no text, partitioned by month and kept 13 months.
+ * - `ai_institution_settings`: the switch and the monthly cap Super Admin keeps; no row means the defaults.
+ * - `maintenance.ensure_ai_chat_partitions`, `drop_ai_chat_partitions_before`, `ensure_ai_usage_event_partitions` and
+ *   `drop_ai_usage_event_partitions` make and drop the partitions as the inbox's functions do: they run as their
+ *   owner with a fixed search_path, hold no business rule, and the app role has no right on a partition by name.
+ *   There is no default partition, so the sweep keeps days and months ahead.
+ */
+export async function up(db: Kysely<unknown>): Promise<void> {
+  await sql`
+    create table ai_chat_messages (
+      id uuid not null default gen_random_uuid(),
+      chat_date date not null,
+      created_at timestamptz not null default now(),
+      society_id uuid not null references societies (id),
+      institution_id uuid not null references institutions (id),
+      student_id uuid not null,
+      user_id uuid not null references users (id),
+      sender smallint not null,
+      content text not null,
+      input_tokens integer,
+      output_tokens integer,
+      constraint pk_ai_chat_messages primary key (id, chat_date),
+      constraint fk_ai_chat_messages_student foreign key (student_id, institution_id)
+        references students (id, institution_id) on delete restrict,
+      constraint ck_ai_chat_messages_sender check (sender in (1, 2)),
+      constraint ck_ai_chat_messages_content check (btrim(content) <> '' and char_length(content) <= 4000),
+      constraint ck_ai_chat_messages_tokens check (
+        (input_tokens is null or input_tokens >= 0) and (output_tokens is null or output_tokens >= 0)
+      )
+    ) partition by range (chat_date)
+  `.execute(db);
+  await sql`
+    create index ix_ai_chat_messages_conversation on ai_chat_messages (student_id, user_id, created_at)
+  `.execute(db);
+  await sql`alter table ai_chat_messages enable row level security`.execute(db);
+  await sql`alter table ai_chat_messages force row level security`.execute(db);
+  const own = `society_id = app_current_society_id() and user_id = app_current_person_id()`;
+  await sql
+    .raw(`create policy ai_chat_messages_select on ai_chat_messages for select using (${own})`)
+    .execute(db);
+  await sql
+    .raw(`create policy ai_chat_messages_insert on ai_chat_messages for insert with check (${own})`)
+    .execute(db);
+
+  await sql`
+    create table ai_reports (
+      id uuid primary key default gen_random_uuid(),
+      created_at timestamptz not null default now(),
+      created_by uuid references users (id),
+      updated_at timestamptz not null default now(),
+      updated_by uuid references users (id),
+      version integer not null default 1,
+      society_id uuid not null references societies (id),
+      institution_id uuid not null references institutions (id),
+      student_id uuid not null,
+      reporter_user_id uuid not null references users (id),
+      reported_message_id uuid,
+      reported_answer text,
+      chat_copy jsonb,
+      chat_purged_at timestamptz,
+      reason smallint not null,
+      comment varchar(1000),
+      report_status smallint not null default 1,
+      resolution_note varchar(2000),
+      status_changed_at timestamptz,
+      status_changed_by uuid references users (id),
+      constraint fk_ai_reports_student foreign key (student_id, institution_id)
+        references students (id, institution_id) on delete restrict,
+      constraint ck_ai_reports_reason check (reason between 1 and 3),
+      constraint ck_ai_reports_status check (report_status between 1 and 3),
+      constraint ck_ai_reports_comment check (reason <> 3 or (comment is not null and btrim(comment) <> '')),
+      constraint ck_ai_reports_note check (
+        report_status <> 3 or (resolution_note is not null and btrim(resolution_note) <> '')
+      )
+    )
+  `.execute(db);
+  await sql`
+    create trigger trg_ai_reports_updated_at before update on ai_reports
+      for each row execute function set_updated_at()
+  `.execute(db);
+  await sql`
+    create unique index uq_ai_reports_message on ai_reports (reporter_user_id, reported_message_id)
+      where reported_message_id is not null
+  `.execute(db);
+  await sql`
+    create index ix_ai_reports_status_created on ai_reports (report_status, created_at desc, id desc)
+  `.execute(db);
+  await sql`
+    create index ix_ai_reports_institution_created on ai_reports (institution_id, created_at desc, id desc)
+  `.execute(db);
+  await sql`
+    create index ix_ai_reports_society_created on ai_reports (society_id, created_at desc, id desc)
+  `.execute(db);
+  await sql`alter table ai_reports enable row level security`.execute(db);
+  await sql`alter table ai_reports force row level security`.execute(db);
+  // The reporter writes a report in their own Society; an Owner or Admin reads their scope; Super Admin reads all and
+  // alone changes it (PRD decision 22).
+  await sql`
+    create policy ai_reports_insert on ai_reports for insert
+      with check (
+        society_id = app_current_society_id() and reporter_user_id = app_current_person_id()
+      )
+  `.execute(db);
+  await sql`
+    create policy ai_reports_select_scope on ai_reports for select
+      using (
+        society_id = app_current_society_id()
+        and (
+          (app_current_role_code() = 2)
+          or (app_current_role_code() = 3 and institution_id = any (app_current_institution_ids()))
+          or reporter_user_id = app_current_person_id()
+        )
+      )
+  `.execute(db);
+  await sql`create policy ai_reports_select_platform on ai_reports for select using (app_is_super_admin())`.execute(
+    db,
+  );
+  await sql`
+    create policy ai_reports_update_platform on ai_reports for update
+      using (app_is_super_admin()) with check (app_is_super_admin())
+  `.execute(db);
+
+  await sql`
+    create table ai_usage_daily (
+      usage_date date not null,
+      institution_id uuid not null references institutions (id),
+      society_id uuid not null references societies (id),
+      question_count integer not null default 0,
+      input_tokens bigint not null default 0,
+      output_tokens bigint not null default 0,
+      estimated_cost_inr numeric(12, 4) not null default 0,
+      constraint pk_ai_usage_daily primary key (usage_date, institution_id),
+      constraint ck_ai_usage_daily_counts check (
+        question_count >= 0 and input_tokens >= 0 and output_tokens >= 0 and estimated_cost_inr >= 0
+      )
+    )
+  `.execute(db);
+  await sql`create index ix_ai_usage_daily_society_date on ai_usage_daily (society_id, usage_date)`.execute(
+    db,
+  );
+  await sql`alter table ai_usage_daily enable row level security`.execute(db);
+  await sql`alter table ai_usage_daily force row level security`.execute(db);
+  const usageScope = `society_id = app_current_society_id() and institution_id = any (app_current_institution_ids())`;
+  await sql
+    .raw(`create policy ai_usage_daily_select on ai_usage_daily for select using (${usageScope})`)
+    .execute(db);
+  await sql
+    .raw(
+      `create policy ai_usage_daily_insert on ai_usage_daily for insert with check (${usageScope})`,
+    )
+    .execute(db);
+  await sql
+    .raw(
+      `create policy ai_usage_daily_update on ai_usage_daily for update using (${usageScope}) with check (${usageScope})`,
+    )
+    .execute(db);
+  await sql`create policy ai_usage_daily_select_platform on ai_usage_daily for select using (app_is_super_admin())`.execute(
+    db,
+  );
+
+  await sql`
+    create table ai_usage_events (
+      id uuid not null default gen_random_uuid(),
+      created_at timestamptz not null default now(),
+      society_id uuid not null references societies (id),
+      institution_id uuid not null references institutions (id),
+      student_id uuid not null,
+      user_id uuid not null references users (id),
+      model varchar(60) not null,
+      prompt_version smallint not null,
+      input_tokens integer not null default 0,
+      output_tokens integer not null default 0,
+      estimated_cost_inr numeric(12, 6) not null default 0,
+      call_outcome smallint not null,
+      constraint pk_ai_usage_events primary key (id, created_at),
+      constraint fk_ai_usage_events_student foreign key (student_id, institution_id)
+        references students (id, institution_id) on delete restrict,
+      constraint ck_ai_usage_events_outcome check (call_outcome between 1 and 3),
+      constraint ck_ai_usage_events_counts check (
+        input_tokens >= 0 and output_tokens >= 0 and estimated_cost_inr >= 0
+      )
+    ) partition by range (created_at)
+  `.execute(db);
+  await sql`
+    create index ix_ai_usage_events_institution_created on ai_usage_events (institution_id, created_at desc)
+  `.execute(db);
+  await sql`alter table ai_usage_events enable row level security`.execute(db);
+  await sql`alter table ai_usage_events force row level security`.execute(db);
+  await sql`
+    create policy ai_usage_events_insert on ai_usage_events for insert
+      with check (society_id = app_current_society_id() and user_id = app_current_person_id())
+  `.execute(db);
+  await sql`create policy ai_usage_events_select_platform on ai_usage_events for select using (app_is_super_admin())`.execute(
+    db,
+  );
+
+  await sql`
+    create table ai_institution_settings (
+      institution_id uuid primary key references institutions (id),
+      society_id uuid not null references societies (id),
+      created_at timestamptz not null default now(),
+      created_by uuid references users (id),
+      updated_at timestamptz not null default now(),
+      updated_by uuid references users (id),
+      version integer not null default 1,
+      ai_enabled boolean not null default true,
+      monthly_question_cap integer,
+      constraint ck_ai_institution_settings_cap check (
+        monthly_question_cap is null or monthly_question_cap between 0 and 1000000
+      )
+    )
+  `.execute(db);
+  await sql`
+    create trigger trg_ai_institution_settings_updated_at before update on ai_institution_settings
+      for each row execute function set_updated_at()
+  `.execute(db);
+  await sql`alter table ai_institution_settings enable row level security`.execute(db);
+  await sql`alter table ai_institution_settings force row level security`.execute(db);
+  // The chat reads the settings of the child's Institution; only Super Admin writes them.
+  await sql`
+    create policy ai_institution_settings_select on ai_institution_settings for select
+      using (society_id = app_current_society_id() and institution_id = any (app_current_institution_ids()))
+  `.execute(db);
+  await sql`
+    create policy ai_institution_settings_select_platform on ai_institution_settings for select
+      using (app_is_super_admin())
+  `.execute(db);
+  await sql`
+    create policy ai_institution_settings_insert on ai_institution_settings for insert
+      with check (app_is_super_admin())
+  `.execute(db);
+  await sql`
+    create policy ai_institution_settings_update on ai_institution_settings for update
+      using (app_is_super_admin()) with check (app_is_super_admin())
+  `.execute(db);
+
+  await sql`
+    do $$
+    begin
+      if exists (select 1 from pg_roles where rolname = 'erp_app') then
+        revoke all on table ai_chat_messages, ai_reports, ai_usage_daily, ai_usage_events, ai_institution_settings
+          from erp_app;
+        grant select, insert on table ai_chat_messages to erp_app;
+        grant select, insert, update on table ai_reports to erp_app;
+        grant select, insert, update on table ai_usage_daily to erp_app;
+        grant select, insert on table ai_usage_events to erp_app;
+        grant select, insert, update on table ai_institution_settings to erp_app;
+      end if;
+    end;
+    $$
+  `.execute(db);
+
+  await sql`create schema if not exists maintenance`.execute(db);
+  await sql`
+    create function maintenance.ensure_ai_chat_partitions(first_day date, days_ahead integer)
+      returns integer
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, pg_temp
+    as $$
+    declare
+      day_start date;
+      part_name text;
+      made integer := 0;
+    begin
+      if days_ahead < 0 or days_ahead > 31 then
+        raise exception 'days_ahead must be between 0 and 31';
+      end if;
+      for i in 0..days_ahead loop
+        day_start := first_day + i;
+        part_name := format('ai_chat_messages_%s', to_char(day_start, 'YYYY_MM_DD'));
+        if to_regclass(format('public.%I', part_name)) is null then
+          execute format(
+            'create table public.%I partition of public.ai_chat_messages for values from (%L) to (%L)',
+            part_name, day_start, day_start + 1
+          );
+          if exists (select 1 from pg_roles where rolname = 'erp_app') then
+            execute format('revoke all on table public.%I from erp_app', part_name);
+          end if;
+          made := made + 1;
+        end if;
+      end loop;
+      return made;
+    end;
+    $$
+  `.execute(db);
+  await sql`
+    create function maintenance.drop_ai_chat_partitions_before(p_day date)
+      returns integer
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, pg_temp
+    as $$
+    declare
+      part record;
+      part_day date;
+      dropped integer := 0;
+    begin
+      for part in
+        select c.relname::text as name
+        from pg_inherits i
+        join pg_class c on c.oid = i.inhrelid
+        where i.inhparent = 'public.ai_chat_messages'::regclass
+        order by c.relname
+      loop
+        if part.name ~ '^ai_chat_messages_[0-9]{4}_[0-9]{2}_[0-9]{2}$' then
+          part_day := to_date(substr(part.name, 18), 'YYYY_MM_DD');
+          if part_day < p_day then
+            execute format('drop table public.%I', part.name);
+            dropped := dropped + 1;
+          end if;
+        end if;
+      end loop;
+      return dropped;
+    end;
+    $$
+  `.execute(db);
+  await sql`
+    create function maintenance.ensure_ai_usage_event_partitions(first_month date, months_ahead integer)
+      returns integer
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, pg_temp
+    as $$
+    declare
+      month_start date;
+      part_name text;
+      made integer := 0;
+    begin
+      if months_ahead < 0 or months_ahead > 24 then
+        raise exception 'months_ahead must be between 0 and 24';
+      end if;
+      for i in 0..months_ahead loop
+        month_start := (date_trunc('month', first_month) + make_interval(months => i))::date;
+        part_name := format('ai_usage_events_%s', to_char(month_start, 'YYYY_MM'));
+        if to_regclass(format('public.%I', part_name)) is null then
+          execute format(
+            'create table public.%I partition of public.ai_usage_events for values from (%L) to (%L)',
+            part_name,
+            (to_char(month_start, 'YYYY-MM-DD') || ' 00:00:00+00')::timestamptz,
+            (to_char((month_start + interval '1 month')::date, 'YYYY-MM-DD') || ' 00:00:00+00')::timestamptz
+          );
+          if exists (select 1 from pg_roles where rolname = 'erp_app') then
+            execute format('revoke all on table public.%I from erp_app', part_name);
+          end if;
+          made := made + 1;
+        end if;
+      end loop;
+      return made;
+    end;
+    $$
+  `.execute(db);
+  await sql`
+    create function maintenance.drop_ai_usage_event_partitions(p_keep_months integer)
+      returns integer
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, pg_temp
+    as $$
+    declare
+      part record;
+      month_end date;
+      dropped integer := 0;
+    begin
+      if p_keep_months < 13 then
+        raise exception 'p_keep_months must be at least 13';
+      end if;
+      for part in
+        select c.relname::text as name
+        from pg_inherits i
+        join pg_class c on c.oid = i.inhrelid
+        where i.inhparent = 'public.ai_usage_events'::regclass
+        order by c.relname
+      loop
+        if part.name ~ '^ai_usage_events_[0-9]{4}_[0-9]{2}$' then
+          month_end := (to_date(substr(part.name, 17), 'YYYY_MM') + interval '1 month')::date;
+          if month_end <= (now() - make_interval(months => p_keep_months))::date then
+            execute format('drop table public.%I', part.name);
+            dropped := dropped + 1;
+          end if;
+        end if;
+      end loop;
+      return dropped;
+    end;
+    $$
+  `.execute(db);
+  for (const signature of [
+    'maintenance.ensure_ai_chat_partitions(date, integer)',
+    'maintenance.drop_ai_chat_partitions_before(date)',
+    'maintenance.ensure_ai_usage_event_partitions(date, integer)',
+    'maintenance.drop_ai_usage_event_partitions(integer)',
+  ]) {
+    await sql`revoke all on function ${sql.raw(signature)} from public`.execute(db);
+    await sql`
+      do $$
+      begin
+        if exists (select 1 from pg_roles where rolname = 'erp_app') then
+          grant usage on schema maintenance to erp_app;
+          grant execute on function ${sql.raw(signature)} to erp_app;
+        end if;
+      end;
+      $$
+    `.execute(db);
+  }
+
+  // Today and the three days after it (India time), and this month and the next three.
+  await sql`
+    select maintenance.ensure_ai_chat_partitions((now() at time zone 'Asia/Kolkata')::date, 3)
+  `.execute(db);
+  await sql`select maintenance.ensure_ai_usage_event_partitions(current_date, 3)`.execute(db);
+}
+
+export async function down(db: Kysely<unknown>): Promise<void> {
+  // Production migrations only add (SDD 16.6): reports and the usage log are records.
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'Refusing to drop the AI tables in production: they hold reports and the usage log',
+    );
+  }
+  await sql`drop function if exists maintenance.drop_ai_usage_event_partitions(integer)`.execute(
+    db,
+  );
+  await sql`drop function if exists maintenance.ensure_ai_usage_event_partitions(date, integer)`.execute(
+    db,
+  );
+  await sql`drop function if exists maintenance.drop_ai_chat_partitions_before(date)`.execute(db);
+  await sql`drop function if exists maintenance.ensure_ai_chat_partitions(date, integer)`.execute(
+    db,
+  );
+  await sql`drop table if exists ai_institution_settings`.execute(db);
+  await sql`drop table if exists ai_usage_events`.execute(db);
+  await sql`drop table if exists ai_usage_daily`.execute(db);
+  await sql`drop table if exists ai_reports`.execute(db);
+  await sql`drop table if exists ai_chat_messages`.execute(db);
+}

@@ -15,6 +15,10 @@ describe('SweepsRunner.runUntil', () => {
       inboxPartitionsMade: 0,
       inboxPartitionsDropped: 0,
       attendancePartitionsMade: 0,
+      aiChatPartitionsMade: 0,
+      aiChatPartitionsDropped: 0,
+      aiUsagePartitionsMade: 0,
+      aiUsagePartitionsDropped: 0,
     });
     const stop = new AbortController();
     const done = new SweepsRunner({ sweep } as unknown as SweepsService).runUntil(stop.signal);
