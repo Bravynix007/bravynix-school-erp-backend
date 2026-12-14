@@ -1,10 +1,22 @@
 import { googleAI } from '@genkit-ai/google-genai';
-import { genkit, type Genkit } from 'genkit';
+import { GenerationBlockedError, genkit, type Genkit } from 'genkit';
 import { AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
+import { BLOCKED_ANSWER } from './ai-prompt.js';
 
-/** A short, steady answer: the rules ask for under 60 words. */
-const MAX_OUTPUT_TOKENS = 300;
+/** A short, steady answer: the rules ask for under 60 words about records and under 150 for learning. */
+const MAX_OUTPUT_TOKENS = 600;
 const TEMPERATURE = 0.3;
+/**
+ * A children's app does not leave this to the provider's defaults. Sexual content is blocked at the lowest level; the
+ * others at the middle one, so a history lesson about a war or a riot is still answered. A question or an answer the
+ * provider blocks gets `BLOCKED_ANSWER`, because the person may be asking for help.
+ */
+const SAFETY_SETTINGS = [
+  { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+  { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+  { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+  { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+] as const;
 
 /**
  * Gemini through Genkit (SDD 13.6). The key is the deployment's secret, passed in by the module; it is never logged,
@@ -31,22 +43,42 @@ export class GenkitGeminiModel extends AiModel {
         content: [{ text: message.text }],
       })),
       prompt: request.question,
-      // The answer is short school facts: no hidden "thinking" tokens to pay for or wait for.
+      // The answer is short: no hidden "thinking" tokens to pay for or wait for.
       config: {
         temperature: TEMPERATURE,
         maxOutputTokens: MAX_OUTPUT_TOKENS,
+        safetySettings: SAFETY_SETTINGS.map((setting) => ({ ...setting })),
         thinkingConfig: { thinkingBudget: 0 },
       },
       abortSignal: request.signal,
     });
-    for await (const chunk of stream) {
-      if (chunk.text) onText(chunk.text);
+    // When the stream throws first, the response rejects with it and nobody awaits it: that is not a second failure.
+    response.catch(() => undefined);
+    let shown = false;
+    try {
+      for await (const chunk of stream) {
+        if (chunk.text) {
+          shown = true;
+          onText(chunk.text);
+        }
+      }
+      const done = await response;
+      return {
+        text: done.text,
+        inputTokens: done.usage.inputTokens ?? 0,
+        outputTokens: done.usage.outputTokens ?? 0,
+      };
+    } catch (error) {
+      // The library throws when the provider blocks a question or an answer. Nothing shown yet: the person is told
+      // where to turn. Part of an answer shown: that is a failure, not a half answer followed by helplines.
+      if (!(error instanceof GenerationBlockedError) || shown) throw error;
+      onText(BLOCKED_ANSWER);
+      const usage = error.detail.response?.usage;
+      return {
+        text: BLOCKED_ANSWER,
+        inputTokens: usage?.inputTokens ?? 0,
+        outputTokens: usage?.outputTokens ?? 0,
+      };
     }
-    const done = await response;
-    return {
-      text: done.text,
-      inputTokens: done.usage.inputTokens ?? 0,
-      outputTokens: done.usage.outputTokens ?? 0,
-    };
   }
 }
