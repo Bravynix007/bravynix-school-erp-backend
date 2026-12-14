@@ -3,6 +3,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { FixedClock } from '../../common/time/clock.js';
 import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
 import type { InstitutionDirectory } from '../../platform/tenancy/index.js';
+import type { AiReportFigures } from '../ai/index.js';
 import type { DueFigures } from '../platform-billing/index.js';
 import { DashboardService } from './dashboard.service.js';
 
@@ -25,17 +26,19 @@ function build(now = '2026-11-02T10:00:00.000Z') {
     .mockImplementation((_tx, from) =>
       Promise.resolve(from === '2026-11-01' ? '18000.00' : '13750.00'),
     );
+  const open = vi.fn<AiReportFigures['open']>().mockResolvedValue(4);
   const service = new DashboardService(
     { transaction } as unknown as DatabaseService,
     { activeCounts } as unknown as InstitutionDirectory,
     { outstandingTotal, collectedBetween } as unknown as DueFigures,
+    { open } as unknown as AiReportFigures,
     new FixedClock(now),
   );
   return { service, tenants, activeCounts, outstandingTotal, collectedBetween };
 }
 
 describe('DashboardService (PLT-01)', () => {
-  it('gives the counts and the dues figures, with students and AI reports not available yet', async () => {
+  it('gives the counts, the dues figures and the open AI reports, with students not available yet', async () => {
     const { service } = build();
     expect(await service.get(admin)).toEqual({
       societies: 3,
@@ -44,7 +47,7 @@ describe('DashboardService (PLT-01)', () => {
       duesOutstandingAmount: '41250.00',
       duesCollectedThisMonthAmount: '18000.00',
       duesCollectedLastMonthAmount: '13750.00',
-      openAiReports: null,
+      openAiReports: 4,
     });
   });
 

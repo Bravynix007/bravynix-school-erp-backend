@@ -1,8 +1,8 @@
 /**
  * PLT-01: the platform's business numbers (PRD 9.6). Money is a two-decimal
- * string. `activeStudents` and `openAiReports` are `null` until the modules that
- * hold them exist (People in Phase 4, AI reports in Phase 9), so a screen says
- * "not available yet" and never shows a made-up zero.
+ * string. `activeStudents` is `null` until the module that holds it exists (People
+ * in Phase 4), so a screen says "not available yet" and never shows a made-up zero.
+ * `openAiReports` counts the AI reports no Super Admin has resolved yet (Phase 9).
  */
 export interface PlatformDashboard {
   societies: number;
@@ -11,5 +11,5 @@ export interface PlatformDashboard {
   duesOutstandingAmount: string;
   duesCollectedThisMonthAmount: string;
   duesCollectedLastMonthAmount: string;
-  openAiReports: number | null;
+  openAiReports: number;
 }
