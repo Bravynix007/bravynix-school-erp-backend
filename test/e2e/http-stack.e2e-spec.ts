@@ -23,6 +23,7 @@ class FakeVerifier extends AccessTokenVerifier {
       societyId: null,
       clientType: 'console',
       viaSupportAccess: Boolean(match[2]),
+      displayName: null,
     });
   }
 }

@@ -23,6 +23,7 @@ const principal = (fields: Partial<Principal> = {}): Principal => ({
   societyId: null,
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
   ...fields,
 });
 

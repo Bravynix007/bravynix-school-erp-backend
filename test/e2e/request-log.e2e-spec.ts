@@ -25,6 +25,7 @@ class OwnerVerifier extends AccessTokenVerifier {
       societyId: SOCIETY_ID,
       clientType: 'console',
       viaSupportAccess: false,
+      displayName: null,
     });
   }
 }

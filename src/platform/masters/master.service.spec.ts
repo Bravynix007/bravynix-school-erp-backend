@@ -16,6 +16,7 @@ const caller = (roleCode: Principal['roleCode']): Principal => ({
   societyId: roleCode === 1 ? null : 'society-1',
   clientType: roleCode === 1 ? 'console' : 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 });
 const superAdmin = caller(1);
 const owner = caller(2);

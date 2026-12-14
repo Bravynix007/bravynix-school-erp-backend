@@ -115,6 +115,27 @@ describe('audit log (AUD-01)', () => {
     expect(others.some((entry) => entry.societyId === societyA)).toBe(false);
   });
 
+  it("keeps the signed-in person's name and role on the entries they cause, as it read at the time", async () => {
+    await sql`update users set first_name = 'Asha', last_name = 'Rao' where id = ${owner.person}`.execute(
+      ownerDb,
+    );
+    const categoryId = (await kit.masters(admin, 'class-categories')).find(
+      (c) => c.code === 'HIGH_SCHOOL',
+    )!.id;
+    const named = await kit.institution(owner.token, categoryId);
+    await sql`update users set first_name = 'Asha', last_name = 'Menon' where id = ${owner.person}`.execute(
+      ownerDb,
+    );
+    const list = await entries(owner.token, '?action=institution.create');
+    expect(list.find((entry) => entry.entityId === named)?.actor).toMatchObject({
+      userId: owner.person,
+      roleCode: 2,
+      displayName: 'Asha Rao',
+    });
+    // Entries written before the person had a name keep none.
+    expect(list.find((entry) => entry.entityId === first)?.actor.displayName).toBeNull();
+  });
+
   it('pages by cursor without repeating or skipping, and refuses a cursor used with other filters', async () => {
     const all = await entries(owner.token, '?limit=100');
     const seen: string[] = [];

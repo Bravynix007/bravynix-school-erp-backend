@@ -33,6 +33,7 @@ const caller = (society: { id: string } | null, roleCode: 1 | 2 = 2) => ({
   societyId: society?.id ?? null,
   clientType: 'mobile' as const,
   viaSupportAccess: false,
+  displayName: null,
 });
 
 const edit = (id: string) => (tx: Tx) =>

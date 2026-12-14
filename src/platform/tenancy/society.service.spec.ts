@@ -18,6 +18,7 @@ const principal: Principal = {
   societyId: null,
   clientType: 'console',
   viaSupportAccess: false,
+  displayName: null,
 };
 
 const society = (overrides: Partial<SocietyRow> = {}): SocietyRow => ({

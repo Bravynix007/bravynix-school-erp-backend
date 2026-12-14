@@ -8,6 +8,7 @@ const principal = (roleCode: Principal['roleCode']): Principal => ({
   societyId: null,
   clientType: 'console',
   viaSupportAccess: false,
+  displayName: null,
 });
 
 describe('platformTenant', () => {

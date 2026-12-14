@@ -3,6 +3,8 @@ import type { RoleCode } from './roles.js';
 /** Who is calling, as read from a verified access token and its live session. */
 export interface Principal {
   personId: string;
+  /** The person's name as the audit log keeps it (DDD audit_logs.actor_display_name); null when they have none. */
+  displayName: string | null;
   sessionId: string;
   /** The role the session is acting as; null until a context is chosen (API design 10.2, AUTH-06). */
   roleCode: RoleCode | null;

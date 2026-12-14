@@ -19,6 +19,7 @@ const caller = (roleCode: Principal['roleCode'], societyId: string | null = null
   societyId,
   clientType: roleCode === 1 ? 'console' : 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 });
 const owner = caller(2, 'society-1');
 

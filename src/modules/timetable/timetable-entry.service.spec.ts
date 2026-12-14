@@ -33,6 +33,7 @@ const principal = (roleCode: number) =>
     societyId: 'society-1',
     clientType: 'mobile',
     viaSupportAccess: false,
+    displayName: null,
   }) as Principal;
 const admin = principal(3);
 const teacher = principal(4);

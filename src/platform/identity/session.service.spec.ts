@@ -25,6 +25,7 @@ const session = (patch: Partial<SessionRow> = {}): SessionRow => ({
   endedAt: null,
   endReason: null,
   accountStatus: AccountStatus.Active as number,
+  displayName: null,
   ...patch,
 });
 
@@ -82,6 +83,7 @@ const principal = {
   societyId: 'soc-1',
   clientType: 'mobile' as const,
   viaSupportAccess: false,
+  displayName: null,
 };
 
 describe('SessionService.refresh', () => {

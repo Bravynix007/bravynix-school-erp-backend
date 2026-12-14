@@ -26,6 +26,7 @@ const owner = {
   societyId: 'society-1',
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 } as Principal;
 
 const staff = (overrides: Partial<StaffRow> = {}): StaffRow =>

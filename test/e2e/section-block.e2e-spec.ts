@@ -20,6 +20,7 @@ class FakeVerifier extends AccessTokenVerifier {
       sessionId: '0192f6a1-7c40-7e21-8b55-000000000002',
       clientType: 'mobile',
       viaSupportAccess: false,
+      displayName: null,
     } as const;
     switch (token) {
       case 'owner-blocked':
