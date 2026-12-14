@@ -54,6 +54,15 @@ const eventsOf = (text: string): SseEvent[] =>
       };
     });
 
+/** What the session says about the caller's role and school right now. */
+const sessionSettings = (tx: Transaction<unknown>) =>
+  sql<{ role: string | null; society: string | null; institutions: string | null }>`
+    select current_setting('app.role_code', true) as role, current_setting('app.society_id', true) as society,
+      current_setting('app.institution_ids', true) as institutions
+  `
+    .execute(tx)
+    .then((res) => res.rows[0]);
+
 /** AI-03 (API design 10.24): asking the assistant, and the answer streamed word by word. */
 describe('AI-03 ask the assistant (PRD 7.15)', () => {
   let ownerDb: Kysely<unknown>;
@@ -141,13 +150,24 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
         ).rows[0]!.n,
       ),
     );
-  const hold = (expiresInSeconds: number) =>
-    asOwnerRole((tx) =>
+  /** Puts a place into the table as the owner's, for a question in progress; the ID of the place. */
+  const hold = async (expiresInSeconds: number) => {
+    const id = randomUUID();
+    await asOwnerRole((tx) =>
       sql`
         insert into ai_question_reservations (id, expires_at, society_id, institution_id, student_id, user_id)
-        values (${randomUUID()}, now() + make_interval(secs => ${expiresInSeconds}), ${societyId},
+        values (${id}, now() + make_interval(secs => ${expiresInSeconds}), ${societyId},
           ${institutionId}, ${asha.id}, ${owner.person})
       `.execute(tx),
+    );
+    return id;
+  };
+  /** A call the model made for Asha, recorded as her parent would: `outcome` 1 answered, 2 failed, 3 cancelled. */
+  const recorded = (outcome: number, at: string) =>
+    database.transaction({ personId: owner.person, roleCode: 5, childIds: [asha.id] }, (tx) =>
+      sql`select ai_record_call(${asha.id}, ${at.slice(0, 10)}::date, 'fake-model', 1::smallint, 1, 1, 0, ${outcome}::smallint, ${at}::timestamptz)`.execute(
+        tx,
+      ),
     );
   const setSettings = (aiEnabled: boolean, cap: number | null) =>
     database.transaction(asSuperAdmin(), (tx) =>
@@ -374,6 +394,83 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
       await hold(60);
       // One answered, one in progress: that is the limit.
       expect((await ask(asha.id, 'Over the limit')).body.code).toBe('AI_DAILY_LIMIT');
+    });
+  });
+
+  it.each([
+    ['school', () => institutionId],
+    ['child', () => asha.id],
+  ])(
+    'makes questions about the same %s wait for each other while one is being counted',
+    async (kind, key) => {
+      // A test transaction holds the lock the function takes; the question must wait for it, not slip past.
+      const lock = `ai:${kind === 'school' ? 'institution' : 'child'}:${key()}`;
+      let release!: () => void;
+      const open = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked!: () => void;
+      const taken = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const holder = ownerDb.transaction().execute(async (tx) => {
+        await sql`select pg_advisory_xact_lock(hashtextextended(${lock}, 0))`.execute(tx);
+        locked();
+        await open;
+      });
+      await taken;
+      const pending = Promise.all([ask(asha.id, 'First'), ask(asha.id, 'Second')]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(model.requests).toHaveLength(0);
+      release();
+      await holder;
+      const results = await pending;
+      expect(results.map((res) => res.status)).toEqual([200, 200]);
+      expect(model.requests).toHaveLength(2);
+    },
+  );
+
+  it('puts the session’s settings back after it reserves and releases a place', async () => {
+    const guardian = { personId: owner.person, roleCode: 5, childIds: [asha.id] };
+    await database.transaction(guardian, async (tx) => {
+      const before = await sessionSettings(tx as unknown as Transaction<unknown>);
+      expect(before!.role).toBe('5');
+      const id = randomUUID();
+      const reserved = await sql<{ outcome: string }>`
+        select * from ai_reserve_question(${id}::uuid, ${asha.id}::uuid, ${TODAY}::date, ${`${TODAY.slice(0, 7)}-01`}::date, 20, 3000, 60)
+      `.execute(tx);
+      expect(reserved.rows[0]!.outcome).toBe('ok');
+      expect(await sessionSettings(tx as unknown as Transaction<unknown>)).toEqual(before);
+      await sql`select ai_release_question(${id}::uuid)`.execute(tx);
+      expect(await sessionSettings(tx as unknown as Transaction<unknown>)).toEqual(before);
+    });
+    expect(await held()).toBe(0);
+  });
+
+  it('lets only the guardian who asked give a place back', async () => {
+    const id = await hold(60);
+    const stranger = { personId: randomUUID(), roleCode: 5, childIds: [bala.id] };
+    await database.transaction(stranger, (tx) =>
+      sql`select ai_release_question(${id}::uuid)`.execute(tx),
+    );
+    expect(await held()).toBe(1);
+    await database.transaction({ personId: owner.person, roleCode: 5, childIds: [asha.id] }, (tx) =>
+      sql`select ai_release_question(${id}::uuid)`.execute(tx),
+    );
+    expect(await held()).toBe(0);
+  });
+
+  it('counts answered questions only against the daily limit, and only those of the day', async () => {
+    await withEnv({ AI_DAILY_QUESTION_LIMIT: 1 }, async () => {
+      // A failed call, a cancelled one, one from yesterday and one stamped for tomorrow (00:00 in India) are no
+      // question of today: the child may still ask.
+      await recorded(2, `${TODAY}T04:00:00Z`);
+      await recorded(3, `${TODAY}T04:30:00Z`);
+      await recorded(1, '2026-11-16T10:00:00Z');
+      await recorded(1, '2026-11-17T18:30:00Z');
+      expect((await ask(asha.id, 'Today’s only one')).status).toBe(200);
+      // Now today has one answered: that is the limit.
+      expect((await ask(asha.id, 'Over')).body.code).toBe('AI_DAILY_LIMIT');
     });
   });
 
