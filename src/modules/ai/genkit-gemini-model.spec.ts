@@ -1,3 +1,4 @@
+import { BLOCKED_ANSWER } from './ai-prompt.js';
 import { GenkitGeminiModel } from './genkit-gemini-model.js';
 
 const mocks = vi.hoisted(() => ({
@@ -58,7 +59,13 @@ describe('GenkitGeminiModel', () => {
           { role: 'user', content: [{ text: 'Hi' }] },
           { role: 'model', content: [{ text: 'Hello' }] },
         ],
-        config: expect.objectContaining({ thinkingConfig: { thinkingBudget: 0 } }),
+        config: expect.objectContaining({
+          thinkingConfig: { thinkingBudget: 0 },
+          safetySettings: expect.arrayContaining([
+            { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
+            { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+          ]),
+        }),
       }),
     );
   });
@@ -73,5 +80,41 @@ describe('GenkitGeminiModel', () => {
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
     ).resolves.toEqual({ text: '', inputTokens: 0, outputTokens: 0 });
+  });
+
+  it('answers with the safe text, and counts it, when the provider blocks the question or the answer', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: chunks(),
+      response: Promise.resolve({
+        text: '',
+        finishReason: 'blocked',
+        usage: { inputTokens: 90, outputTokens: 0 },
+      }),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const signal = new AbortController().signal;
+    const pieces: string[] = [];
+    const answer = await model.stream({ system: 's', history: [], question: 'q', signal }, (text) =>
+      pieces.push(text),
+    );
+    expect(pieces).toEqual([BLOCKED_ANSWER]);
+    expect(answer).toEqual({ text: BLOCKED_ANSWER, inputTokens: 90, outputTokens: 0 });
+    expect(BLOCKED_ANSWER).toContain('14416');
+  });
+
+  it('keeps what was written when the provider stopped it part way', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: chunks('Half an answer'),
+      response: Promise.resolve({
+        text: 'Half an answer',
+        finishReason: 'blocked',
+        usage: { inputTokens: 5, outputTokens: 3 },
+      }),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const signal = new AbortController().signal;
+    await expect(
+      model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
+    ).resolves.toMatchObject({ text: 'Half an answer' });
   });
 });
