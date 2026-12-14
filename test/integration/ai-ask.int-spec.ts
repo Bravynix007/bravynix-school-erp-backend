@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { Kysely, PostgresDialect, sql } from 'kysely';
+import { Kysely, PostgresDialect, sql, type Transaction } from 'kysely';
 import request from 'supertest';
 import { AppConfig } from '../../src/config/app-config.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
@@ -123,6 +124,30 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
           `.execute(tx)
         ).rows[0]!.n ?? 0,
       ),
+    );
+  /** The places held for questions being answered now; none once every call is recorded. */
+  const asOwnerRole = <T>(work: (tx: Transaction<unknown>) => Promise<T>): Promise<T> =>
+    ownerDb.transaction().execute(async (tx) => {
+      await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+      return work(tx);
+    });
+  const held = () =>
+    asOwnerRole(async (tx) =>
+      Number(
+        (
+          await sql<{ n: string }>`
+            select count(*)::text as n from ai_question_reservations where institution_id = ${institutionId}
+          `.execute(tx)
+        ).rows[0]!.n,
+      ),
+    );
+  const hold = (expiresInSeconds: number) =>
+    asOwnerRole((tx) =>
+      sql`
+        insert into ai_question_reservations (id, expires_at, society_id, institution_id, student_id, user_id)
+        values (${randomUUID()}, now() + make_interval(secs => ${expiresInSeconds}), ${societyId},
+          ${institutionId}, ${asha.id}, ${owner.person})
+      `.execute(tx),
     );
   const setSettings = (aiEnabled: boolean, cap: number | null) =>
     database.transaction(asSuperAdmin(), (tx) =>
@@ -302,6 +327,81 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     // 13 days and 18.5 hours to 00:00 IST on 1 December.
     expect(Number(refused.headers['retry-after'])).toBe(secondsUntil('2026-11-30T18:30:00Z'));
     expect(await dayTotal()).toBe(2);
+  });
+
+  it('lets only two of six questions started together through a daily limit of 2', async () => {
+    await withEnv({ AI_DAILY_QUESTION_LIMIT: 2 }, async () => {
+      model.slowBy(300);
+      const results = await Promise.all(
+        Array.from({ length: 6 }, (_, i) => ask(asha.id, `Question ${i.toString()}`)),
+      );
+      const answered = results.filter((res) => res.status === 200);
+      expect(answered).toHaveLength(2);
+      for (const res of results.filter((r) => r.status !== 200)) {
+        expect([res.status, res.body.code]).toEqual([429, 'AI_DAILY_LIMIT']);
+      }
+      expect(model.requests).toHaveLength(2);
+      expect(await dayTotal()).toBe(2);
+      expect(await held()).toBe(0);
+    });
+  });
+
+  it('lets only two of six questions started together through the school’s cap of 2', async () => {
+    await setSettings(true, 2);
+    model.slowBy(300);
+    const results = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        i % 2 === 0 ? ask(asha.id, `A${i.toString()}`) : ask(bala.id, `B${i.toString()}`, sibling),
+      ),
+    );
+    expect(results.filter((res) => res.status === 200)).toHaveLength(2);
+    for (const res of results.filter((r) => r.status !== 200)) {
+      expect([res.status, res.body.code]).toEqual([429, 'AI_MONTHLY_LIMIT']);
+    }
+    expect(model.requests).toHaveLength(2);
+    expect(await dayTotal()).toBe(2);
+    expect(await held()).toBe(0);
+  });
+
+  it('counts a place held for a question being answered, and forgets one that expired', async () => {
+    await withEnv({ AI_DAILY_QUESTION_LIMIT: 1 }, async () => {
+      await hold(-5);
+      // The expired place is no question in progress: the child may ask.
+      expect((await ask(asha.id, 'After an expired one')).status).toBe(200);
+      expect(await held()).toBe(0);
+    });
+    await withEnv({ AI_DAILY_QUESTION_LIMIT: 2 }, async () => {
+      await hold(60);
+      // One answered, one in progress: that is the limit.
+      expect((await ask(asha.id, 'Over the limit')).body.code).toBe('AI_DAILY_LIMIT');
+    });
+  });
+
+  it('gives the place back when the answer fails or is cancelled', async () => {
+    model.failNext();
+    expect((await ask(asha.id, 'Fails')).text).toContain('AI_UNAVAILABLE');
+    expect(await held()).toBe(0);
+  });
+
+  it('lets the app role reach the reservations only through the two functions, for the caller’s own child', async () => {
+    const guardian = { personId: owner.person, roleCode: 5, childIds: [asha.id] };
+    await expect(
+      database.transaction(guardian, (tx) =>
+        sql`select count(*) from ai_question_reservations`.execute(tx),
+      ),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      database.transaction(guardian, (tx) =>
+        sql`select * from ai_reserve_question(${randomUUID()}::uuid, ${bala.id}::uuid, ${TODAY}::date, ${`${TODAY.slice(0, 7)}-01`}::date, 20, 3000, 60)`.execute(
+          tx,
+        ),
+      ),
+    ).rejects.toThrow(/not about a child of the caller/);
+    await expect(
+      database.transaction({ personId: owner.person, roleCode: 4 }, (tx) =>
+        sql`select ai_release_question(${randomUUID()}::uuid)`.execute(tx),
+      ),
+    ).rejects.toThrow(/not about a child of the caller/);
   });
 
   it('uses the platform default cap when the Institution has none of its own', async () => {

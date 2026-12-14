@@ -26,8 +26,8 @@ function build(env: Record<string, unknown> = {}) {
     (_tenant, work) => work({}),
   );
   const settingsOf = vi.fn<Reader>().mockResolvedValue(undefined);
-  const questionsBetween = vi.fn<Reader>().mockResolvedValue(0);
-  const questionsOn = vi.fn<Reader>().mockResolvedValue(0);
+  const reserve = vi.fn<Reader>().mockResolvedValue({ refused: null, askedToday: 0 });
+  const release = vi.fn<Reader>().mockResolvedValue(undefined);
   const messagesOn = vi.fn<Reader>().mockResolvedValue([]);
   const insertPair = vi.fn<Reader>().mockResolvedValue(undefined);
   const recordCall = vi.fn<Reader>().mockResolvedValue(undefined);
@@ -46,8 +46,8 @@ function build(env: Record<string, unknown> = {}) {
   const service = new AiAskService(
     { transaction } as unknown as DatabaseService,
     { of } as unknown as ChildContexts,
-    { questionsOn, messagesOn, insertPair, recordCall } as unknown as AiChatRepository,
-    { settingsOf, questionsBetween } as unknown as AiSettingsRepository,
+    { reserve, release, messagesOn, insertPair, recordCall } as unknown as AiChatRepository,
+    { settingsOf } as unknown as AiSettingsRepository,
     { factsOf } as unknown as ChildSummaryService,
     model,
     {
@@ -66,8 +66,8 @@ function build(env: Record<string, unknown> = {}) {
     model,
     transaction,
     settingsOf,
-    questionsBetween,
-    questionsOn,
+    reserve,
+    release,
     insertPair,
     recordCall,
     factsOf,
@@ -84,9 +84,9 @@ const refusal = async (promise: Promise<unknown>) => {
 };
 
 describe('AiAskService.prepare', () => {
-  it('prepares a question: the prompt, the child’s facts, and the limit', async () => {
-    const { service, questionsOn, transaction } = build();
-    questionsOn.mockResolvedValue(3);
+  it('prepares a question: the prompt, the child’s facts, a place held and the limit', async () => {
+    const { service, reserve, transaction } = build();
+    reserve.mockResolvedValue({ refused: null, askedToday: 3 });
     const prepared = await service.prepare(parent, 'child-1', 'How is my attendance?');
     expect(prepared).toMatchObject({
       studentId: 'child-1',
@@ -99,6 +99,19 @@ describe('AiAskService.prepare', () => {
     });
     expect(prepared.system).toContain('Summary of the student');
     expect(prepared.questionId).not.toBe(prepared.answerId);
+    expect(reserve).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        id: prepared.reservationId,
+        studentId: 'child-1',
+        chatDate: '2026-11-17',
+        monthStart: '2026-11-01',
+        dailyLimit: 20,
+        monthlyCap: 3000,
+        // The time limit and a margin, so a place nobody gave back expires soon after the answer could have ended.
+        ttlSeconds: 55,
+      }),
+    );
     // The school's settings are read in a tenant that has the child's Society and Institution.
     expect(transaction).toHaveBeenCalledWith(
       expect.objectContaining({ societyId: 'society-1', institutionIds: ['institution-1'] }),
@@ -107,56 +120,65 @@ describe('AiAskService.prepare', () => {
   });
 
   it('refuses while the platform pauses the assistant, before reading anything', async () => {
-    const { service, settingsOf } = build({ AI_PAUSED: true });
+    const { service, settingsOf, reserve } = build({ AI_PAUSED: true });
     const error = await refusal(service.prepare(parent, 'child-1', 'Hi'));
     expect([error.status, error.code]).toEqual([503, 'AI_PAUSED']);
     expect(settingsOf).not.toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled();
   });
 
-  it('refuses a school that Super Admin switched off', async () => {
-    const { service, settingsOf } = build();
+  it('refuses a school that Super Admin switched off, without holding a place', async () => {
+    const { service, settingsOf, reserve } = build();
     settingsOf.mockResolvedValue({ aiEnabled: false, monthlyQuestionCap: null });
     const error = await refusal(service.prepare(parent, 'child-1', 'Hi'));
     expect([error.status, error.code]).toEqual([403, 'AI_DISABLED']);
+    expect(reserve).not.toHaveBeenCalled();
   });
 
   it('refuses at the child’s daily limit, with the seconds to midnight', async () => {
-    const { service, questionsOn } = build({ AI_DAILY_QUESTION_LIMIT: 2 });
-    questionsOn.mockResolvedValue(2);
+    const { service, reserve } = build({ AI_DAILY_QUESTION_LIMIT: 2 });
+    reserve.mockResolvedValue({ refused: 'daily', askedToday: 2 });
     const error = await refusal(service.prepare(parent, 'child-1', 'Hi'));
     expect([error.status, error.code]).toEqual([429, 'AI_DAILY_LIMIT']);
     expect(error.options.retryAfterSeconds).toBe(13.5 * 3600);
   });
 
-  it('refuses at the school’s monthly cap: its own cap first, the platform’s default without one', async () => {
-    const { service, settingsOf, questionsBetween } = build();
+  it('refuses at the school’s monthly cap, with the seconds to the 1st', async () => {
+    const { service, reserve } = build();
+    reserve.mockResolvedValue({ refused: 'monthly', askedToday: 0 });
+    const error = await refusal(service.prepare(parent, 'child-1', 'Hi'));
+    expect([error.status, error.code]).toEqual([429, 'AI_MONTHLY_LIMIT']);
+    expect(error.options.retryAfterSeconds).toBe(13 * 86_400 + 13.5 * 3600);
+  });
+
+  it('asks for the school’s own cap, and the platform’s default without one', async () => {
+    const { service, settingsOf, reserve } = build();
     settingsOf.mockResolvedValue({ aiEnabled: true, monthlyQuestionCap: 100 });
-    questionsBetween.mockResolvedValue(100);
-    const own = await refusal(service.prepare(parent, 'child-1', 'Hi'));
-    expect([own.status, own.code]).toEqual([429, 'AI_MONTHLY_LIMIT']);
-    expect(own.options.retryAfterSeconds).toBe(13 * 86_400 + 13.5 * 3600);
-    settingsOf.mockResolvedValue(undefined);
-    questionsBetween.mockResolvedValue(2999);
-    await expect(service.prepare(parent, 'child-1', 'Hi')).resolves.toBeDefined();
-    questionsBetween.mockResolvedValue(3000);
-    expect((await refusal(service.prepare(parent, 'child-1', 'Hi'))).code).toBe('AI_MONTHLY_LIMIT');
-  });
-
-  it('lets a cap of 0 stop every question', async () => {
-    const { service, settingsOf } = build();
-    settingsOf.mockResolvedValue({ aiEnabled: true, monthlyQuestionCap: 0 });
-    expect((await refusal(service.prepare(parent, 'child-1', 'Hi'))).code).toBe('AI_MONTHLY_LIMIT');
-  });
-
-  it('reads the month’s usage from its 1st to today', async () => {
-    const { service, questionsBetween } = build();
     await service.prepare(parent, 'child-1', 'Hi');
-    expect(questionsBetween).toHaveBeenCalledWith(
+    expect(reserve).toHaveBeenLastCalledWith(
       expect.anything(),
-      'institution-1',
-      '2026-11-01',
-      '2026-11-17',
+      expect.objectContaining({ monthlyCap: 100 }),
     );
+    settingsOf.mockResolvedValue({ aiEnabled: true, monthlyQuestionCap: 0 });
+    await service.prepare(parent, 'child-1', 'Hi');
+    expect(reserve).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ monthlyCap: 0 }),
+    );
+    settingsOf.mockResolvedValue(undefined);
+    await service.prepare(parent, 'child-1', 'Hi');
+    expect(reserve).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ monthlyCap: 3000 }),
+    );
+  });
+
+  it('gives the place back when the child’s facts cannot be read', async () => {
+    const { service, factsOf, release, reserve } = build();
+    factsOf.mockRejectedValue(new Error('database down'));
+    await expect(service.prepare(parent, 'child-1', 'Hi')).rejects.toThrow('database down');
+    const id = (reserve.mock.calls[0] as unknown as [unknown, { id: string }])[1].id;
+    expect(release).toHaveBeenCalledWith(expect.anything(), id);
   });
 });
 
@@ -165,8 +187,8 @@ const prepared = (service: AiAskService): Promise<PreparedQuestion> =>
 
 describe('AiAskService.answer', () => {
   it('streams the answer word by word, stores both messages and logs one answered call', async () => {
-    const { service, model, insertPair, recordCall, questionsOn } = build();
-    questionsOn.mockResolvedValue(4);
+    const { service, model, insertPair, recordCall, reserve, release } = build();
+    reserve.mockResolvedValue({ refused: null, askedToday: 4 });
     model.answerNext('Your attendance is 92 percent this month.');
     const pieces: string[] = [];
     const done = await service.answer(
@@ -188,10 +210,12 @@ describe('AiAskService.answer', () => {
       expect.anything(),
       expect.objectContaining({ outcome: 1, model: 'fake-model', studentId: 'child-1' }),
     );
+    // The place held for the question is given back in the same transaction that stores the answer.
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('turns a provider failure into AI_UNAVAILABLE: logged as failed, nothing stored', async () => {
-    const { service, model, insertPair, recordCall } = build();
+    const { service, model, insertPair, recordCall, release } = build();
     model.failNext();
     const error = await refusal(
       service.answer(await prepared(service), new AbortController().signal, () => undefined),
@@ -202,6 +226,7 @@ describe('AiAskService.answer', () => {
       expect.anything(),
       expect.objectContaining({ outcome: 2 }),
     );
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('treats an empty answer as a failure', async () => {
@@ -238,7 +263,7 @@ describe('AiAskService.answer', () => {
   });
 
   it('still reports the answer’s own error when the failed call cannot be logged', async () => {
-    const { service, model, recordCall } = build();
+    const { service, model, recordCall, release } = build();
     model.failNext();
     recordCall.mockRejectedValue(new Error('database down'));
     expect(
@@ -248,5 +273,7 @@ describe('AiAskService.answer', () => {
         )
       ).code,
     ).toBe('AI_UNAVAILABLE');
+    // The place is still given back, alone.
+    expect(release).toHaveBeenCalledTimes(1);
   });
 });

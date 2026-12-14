@@ -68,6 +68,7 @@ export async function removeScratchSocieties(
     await sql`alter table ai_chat_messages no force row level security`.execute(tx);
     await sql`alter table ai_usage_events no force row level security`.execute(tx);
     await sql`alter table ai_reports no force row level security`.execute(tx);
+    await sql`alter table ai_question_reservations no force row level security`.execute(tx);
     await sql`alter table ai_usage_daily no force row level security`.execute(tx);
     await sql`alter table ai_institution_settings no force row level security`.execute(tx);
     await sql`alter table student_guardians no force row level security`.execute(tx);
@@ -130,6 +131,9 @@ export async function removeScratchSocieties(
     await sql`delete from ai_chat_messages where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from ai_usage_events where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from ai_reports where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from ai_question_reservations where society_id in (${sql.join(ids)})`.execute(
+      tx,
+    );
     await sql`delete from ai_usage_daily where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from ai_institution_settings where society_id in (${sql.join(ids)})`.execute(
       tx,
@@ -202,6 +206,7 @@ export async function removeScratchSocieties(
     await sql`alter table ai_chat_messages force row level security`.execute(tx);
     await sql`alter table ai_usage_events force row level security`.execute(tx);
     await sql`alter table ai_reports force row level security`.execute(tx);
+    await sql`alter table ai_question_reservations force row level security`.execute(tx);
     await sql`alter table ai_usage_daily force row level security`.execute(tx);
     await sql`alter table ai_institution_settings force row level security`.execute(tx);
     await sql`alter table student_guardians force row level security`.execute(tx);

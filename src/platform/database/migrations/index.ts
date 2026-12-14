@@ -78,6 +78,8 @@ import * as m0076 from './2026_12_08_0076_section_blocked_guard.js';
 import * as m0077 from './2026_12_08_0077_inbox_target_institution_fees.js';
 import * as m0078 from './2026_12_08_0078_audit_logs_platform_read.js';
 import * as m0079 from './2026_12_14_0079_ai_schema.js';
+import * as m0080 from './2026_12_14_0080_ai_question_reservations.js';
+import * as m0081 from './2026_12_14_0081_ai_version_triggers.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -167,6 +169,8 @@ const migrations: Record<string, Migration> = {
   '2026_12_08_0077_inbox_target_institution_fees': m0077,
   '2026_12_08_0078_audit_logs_platform_read': m0078,
   '2026_12_14_0079_ai_schema': m0079,
+  '2026_12_14_0080_ai_question_reservations': m0080,
+  '2026_12_14_0081_ai_version_triggers': m0081,
 };
 
 export const migrationProvider: MigrationProvider = {

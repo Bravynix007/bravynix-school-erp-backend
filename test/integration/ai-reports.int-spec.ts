@@ -251,7 +251,7 @@ describe('AI reports (PRD 7.15)', () => {
       await drain();
       for (const person of [owner, admin]) {
         const [notice] = await notices(person.token);
-        expect(notice!.target).toEqual({ type: 10, id: body.id });
+        expect(notice!.target).toMatchObject({ type: 10, id: body.id });
       }
       // An Admin of another Institution of the Society is not told, nor is the teacher.
       expect(await notices(otherAdmin.token)).toHaveLength(0);

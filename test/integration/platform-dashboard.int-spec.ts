@@ -180,7 +180,7 @@ describe('PLT-01 dashboard and the outstanding dues of PLT-02 and PLT-04 (API de
   });
 
   describe('the counts', () => {
-    it('has the shape of the contract, with the figures that are not built yet as null', async () => {
+    it('has the shape of the contract, with the students not built yet as null', async () => {
       const res = await api('get', dashboardPath, admin);
       expect(res.status).toBe(200);
       expect(res.body.data).toEqual({
@@ -190,7 +190,7 @@ describe('PLT-01 dashboard and the outstanding dues of PLT-02 and PLT-04 (API de
         duesOutstandingAmount: expect.stringMatching(/^\d+\.\d{2}$/),
         duesCollectedThisMonthAmount: expect.stringMatching(/^\d+\.\d{2}$/),
         duesCollectedLastMonthAmount: expect.stringMatching(/^\d+\.\d{2}$/),
-        openAiReports: null,
+        openAiReports: expect.any(Number),
       });
     });
 

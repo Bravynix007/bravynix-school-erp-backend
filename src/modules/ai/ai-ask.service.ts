@@ -41,6 +41,8 @@ export interface PreparedQuestion {
   /** The questions answered about the child today before this one. */
   askedBefore: number;
   dailyLimit: number;
+  /** The place held for this question until its call is recorded (migration 0080). */
+  reservationId: string;
   questionId: string;
   answerId: string;
 }
@@ -109,29 +111,41 @@ export class AiAskService {
     };
     const read = await this.database.transaction(school, async (tx) => ({
       settings: await this.settings.settingsOf(tx, context.institutionId),
-      asked: await this.chat.questionsOn(tx, studentId, today),
-      month: await this.settings.questionsBetween(
-        tx,
-        context.institutionId,
-        monthStartOf(today),
-        today,
-      ),
       chat: await this.chat.messagesOn(tx, studentId, principal.personId, today),
     }));
     if (read.settings?.aiEnabled === false) throw AppException.forbidden(ErrorCode.AI_DISABLED);
     const dailyLimit = env.AI_DAILY_QUESTION_LIMIT;
-    if (read.asked >= dailyLimit) {
+    // The checks and the place held are one step under a lock, so questions that start together cannot all pass
+    // (migration 0080). A place is held from here until the call is recorded.
+    const reservationId = newId();
+    const reserved = await this.database.transaction(school, (tx) =>
+      this.chat.reserve(tx, {
+        id: reservationId,
+        studentId,
+        chatDate: today,
+        monthStart: monthStartOf(today),
+        dailyLimit,
+        monthlyCap: read.settings?.monthlyQuestionCap ?? env.AI_DEFAULT_MONTHLY_QUESTIONS,
+        ttlSeconds: Math.ceil(env.AI_TIMEOUT_MS / 1000) + 30,
+      }),
+    );
+    if (reserved.refused === 'daily') {
       throw new AppException(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.AI_DAILY_LIMIT, {
         retryAfterSeconds: secondsUntilIstMidnight(startedAt),
       });
     }
-    const cap = read.settings?.monthlyQuestionCap ?? env.AI_DEFAULT_MONTHLY_QUESTIONS;
-    if (read.month >= cap) {
+    if (reserved.refused === 'monthly') {
       throw new AppException(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.AI_MONTHLY_LIMIT, {
         retryAfterSeconds: secondsUntilIstNextMonth(startedAt),
       });
     }
-    const facts = await this.summary.factsOf(principal, studentId);
+    let facts;
+    try {
+      facts = await this.summary.factsOf(principal, studentId);
+    } catch (error) {
+      await this.release(context.tenant, reservationId);
+      throw error;
+    }
     return {
       studentId,
       personId: principal.personId,
@@ -144,8 +158,9 @@ export class AiAskService {
       system: systemPrompt(renderSummary(facts)),
       history: historyOf(read.chat),
       suggestions: suggestionsOf(facts),
-      askedBefore: read.asked,
+      askedBefore: reserved.askedToday,
       dailyLimit,
+      reservationId,
       questionId: newId(),
       answerId: newId(),
     };
@@ -231,6 +246,7 @@ export class AiAskService {
         tx,
         this.call(prepared, AiCallOutcome.answered, tokens, answeredAt),
       );
+      await this.chat.release(tx, prepared.reservationId);
     });
     return {
       question: { ...question, createdAt: question.createdAt.toISOString() },
@@ -259,18 +275,31 @@ export class AiAskService {
     };
   }
 
-  /** A failed or cancelled call goes in the log; if even that fails, the answer's own error is the one that counts. */
+  /**
+   * A failed or cancelled call goes in the log, and gives its place back in the same transaction; if even that fails,
+   * the place is given back alone (it would expire on its own), and the answer's own error is the one that counts.
+   */
   private async record(
     prepared: PreparedQuestion,
     outcome: number,
     tokens: { input: number; output: number },
   ): Promise<void> {
     try {
-      await this.database.transaction(prepared.tenant, (tx) =>
-        this.chat.recordCall(tx, this.call(prepared, outcome, tokens, this.clock.now())),
-      );
+      await this.database.transaction(prepared.tenant, async (tx) => {
+        await this.chat.recordCall(tx, this.call(prepared, outcome, tokens, this.clock.now()));
+        await this.chat.release(tx, prepared.reservationId);
+      });
     } catch (error) {
       this.log.warn(`The call could not be logged: ${String(error)}`);
+      await this.release(prepared.tenant, prepared.reservationId);
+    }
+  }
+
+  private async release(tenant: TenantContext, reservationId: string): Promise<void> {
+    try {
+      await this.database.transaction(tenant, (tx) => this.chat.release(tx, reservationId));
+    } catch (error) {
+      this.log.warn(`A place held for a question could not be given back: ${String(error)}`);
     }
   }
 }
