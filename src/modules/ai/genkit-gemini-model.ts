@@ -2,8 +2,8 @@ import { googleAI } from '@genkit-ai/google-genai';
 import { genkit, type Genkit } from 'genkit';
 import { AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
 
-/** A short, steady answer: the rules ask for under 60 words. */
-const MAX_OUTPUT_TOKENS = 300;
+/** A short, steady answer: the rules ask for under 60 words about records and under 150 for learning. */
+const MAX_OUTPUT_TOKENS = 600;
 const TEMPERATURE = 0.3;
 
 /**
@@ -31,7 +31,7 @@ export class GenkitGeminiModel extends AiModel {
         content: [{ text: message.text }],
       })),
       prompt: request.question,
-      // The answer is short school facts: no hidden "thinking" tokens to pay for or wait for.
+      // The answer is short: no hidden "thinking" tokens to pay for or wait for.
       config: {
         temperature: TEMPERATURE,
         maxOutputTokens: MAX_OUTPUT_TOKENS,

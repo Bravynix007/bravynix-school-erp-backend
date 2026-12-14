@@ -8,6 +8,7 @@ import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { AiModel } from '../../src/modules/ai/ai-model.js';
+import { REFUSAL } from '../../src/modules/ai/ai-prompt.js';
 import { FakeAiModel } from '../../src/modules/ai/fake-ai-model.js';
 import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
 import { personaByKey } from '../../src/seeds/two-worlds.js';
@@ -118,8 +119,13 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
       asSuperAdmin(),
       async (tx) =>
         (
-          await sql<{ call_outcome: number; input_tokens: number; model: string }>`
-          select call_outcome, input_tokens, model from ai_usage_events
+          await sql<{
+            call_outcome: number;
+            input_tokens: number;
+            model: string;
+            prompt_version: number;
+          }>`
+          select call_outcome, input_tokens, model, prompt_version from ai_usage_events
           where institution_id = ${institutionId} order by created_at, id
         `.execute(tx)
         ).rows,
@@ -296,6 +302,7 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     const log = await usageLog();
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({ call_outcome: 1, model: 'fake-model' });
+    expect(log[0]!.prompt_version).toBe(2);
     expect(log[0]!.input_tokens).toBeGreaterThan(0);
   });
 
@@ -304,7 +311,8 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     await streamed(asha.id, 'Second question');
     const [first, second] = model.requests;
     expect(first!.system).toContain('under 60 words');
-    expect(first!.system).toContain('I can help only with school-related queries.');
+    expect(first!.system).toContain('under 150 words');
+    expect(first!.system).toContain(REFUSAL);
     expect(first!.system).toContain('Today is Tuesday, 2026-11-17');
     expect(first!.system).toContain('ATTENDANCE');
     for (const name of ['Asha', 'Menon', 'Ravi']) expect(first!.system).not.toContain(name);
