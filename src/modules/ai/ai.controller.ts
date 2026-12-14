@@ -1,18 +1,28 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Res } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
 import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
-import { AiChildQueryDto } from './ai.dto.js';
+import { AppException } from '../../common/http/app-exception.js';
+import { ErrorCode } from '../../common/http/error-codes.js';
+import { RawResponse } from '../../common/http/raw-response.decorator.js';
+import { message } from '../../common/i18n/messages.js';
+import { RequestContext } from '../../common/request-context/request-context.js';
+import { AiAskService, AiCancelled } from './ai-ask.service.js';
+import { AiChildQueryDto, AskQuestionDto } from './ai.dto.js';
 import type { AiConversationResource, AiSuggestionsResource } from './ai.resource.js';
 import { AiService } from './ai.service.js';
 
-/** AI-01 and AI-02 (API design 10.23a): the assistant's chat of today and its suggested questions. */
+/** AI-01 to AI-03 (API design 10.23a, 10.24): the assistant's chat of today, its suggested questions, and asking it. */
 @ApiTags('AI assistant')
 @Controller('ai')
 export class AiController {
-  constructor(private readonly ai: AiService) {}
+  constructor(
+    private readonly ai: AiService,
+    private readonly asking: AiAskService,
+  ) {}
 
   @Policy({
     roles: [RoleCode.StudentParent],
@@ -40,5 +50,50 @@ export class AiController {
     @Query() query: AiChildQueryDto,
   ): Promise<AiSuggestionsResource> {
     return this.ai.suggestions(principal, query.studentId);
+  }
+
+  @Policy({
+    roles: [RoleCode.StudentParent],
+    scope: 'institution',
+    operationId: 'AI-03',
+    rule: 'Asks the assistant a question about the caller’s own child and streams the answer word by word (text/event-stream: start, delta, done, error); refused before the stream with 404 for another child, 403 CHILD_ACCESS_BLOCKED, 403 AI_DISABLED, 429 AI_DAILY_LIMIT, 429 AI_MONTHLY_LIMIT, 503 AI_PAUSED; a failed answer is an error event AI_UNAVAILABLE and does not count',
+  })
+  // The answer is a stream of events, not an envelope; every refusal before it is still the ordinary error envelope.
+  @RawResponse()
+  @Post('messages')
+  async ask(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: AskQuestionDto,
+    @Res() res: Response,
+  ): Promise<void> {
+    const prepared = await this.asking.prepare(principal, body.studentId, body.message);
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-store');
+    // A proxy in front must not hold the words back until the answer is whole.
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders();
+    const phoneGone = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) phoneGone.abort();
+    });
+    const send = (event: string, data: unknown) => {
+      if (!res.destroyed && !res.writableEnded) {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      }
+    };
+    send('start', { questionId: prepared.questionId });
+    try {
+      const answered = await this.asking.answer(prepared, phoneGone.signal, (text) =>
+        send('delta', { text }),
+      );
+      send('done', answered);
+    } catch (error) {
+      if (!(error instanceof AiCancelled)) {
+        const code = error instanceof AppException ? error.code : ErrorCode.AI_UNAVAILABLE;
+        send('error', { code, message: message(code, RequestContext.current()?.language) });
+      }
+    }
+    res.end();
   }
 }

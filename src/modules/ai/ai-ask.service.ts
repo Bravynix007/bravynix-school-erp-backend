@@ -1,0 +1,305 @@
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { AppException } from '../../common/http/app-exception.js';
+import { ErrorCode } from '../../common/http/error-codes.js';
+import { newId } from '../../common/ids/ids.js';
+import { Clock } from '../../common/time/clock.js';
+import { AppConfig } from '../../config/app-config.js';
+import { DatabaseService, type TenantContext } from '../../platform/database/index.js';
+import { ChildContexts } from '../../platform/tenancy/index.js';
+import { AiModel, type AiHistoryMessage } from './ai-model.js';
+import { AiChatRepository } from './ai-chat.repository.js';
+import { historyOf, PROMPT_VERSION, systemPrompt } from './ai-prompt.js';
+import { AiSettingsRepository } from './ai-settings.repository.js';
+import {
+  AiCallOutcome,
+  AiSender,
+  estimateCostInr,
+  monthStartOf,
+  remainingQuestions,
+  secondsUntilIstMidnight,
+  secondsUntilIstNextMonth,
+} from './ai.rules.js';
+import { renderSummary, suggestionsOf } from './child-summary.rules.js';
+import { ChildSummaryService } from './child-summary.service.js';
+import { WordChunker } from './word-chunker.js';
+
+/** Everything an accepted question needs to be answered: what the checks read, and the ids the answer will have. */
+export interface PreparedQuestion {
+  studentId: string;
+  personId: string;
+  question: string;
+  tenant: TenantContext;
+  societyId: string;
+  institutionId: string;
+  /** The India date the question was asked on. */
+  today: string;
+  startedAt: Date;
+  system: string;
+  history: AiHistoryMessage[];
+  suggestions: string[];
+  /** The questions answered about the child today before this one. */
+  askedBefore: number;
+  dailyLimit: number;
+  /** The place held for this question until its call is recorded (migration 0080). */
+  reservationId: string;
+  questionId: string;
+  answerId: string;
+}
+
+/** What AI-03 ends with (API design 10.24). */
+export interface AnsweredQuestion {
+  question: { id: string; content: string; createdAt: string };
+  answer: { id: string; content: string; createdAt: string };
+  suggestions: string[];
+  remainingToday: number;
+}
+
+/** The phone went away: the call to the model was cancelled and nothing is stored for the question. */
+export class AiCancelled extends Error {
+  constructor() {
+    super('The question was cancelled by the phone');
+  }
+}
+
+/**
+ * AI-03 (API design 10.24): the checks that come before an answer, and the answer itself. The refusals are ordinary
+ * errors thrown before anything streams, so a phone needs no special case for them; what fails once the answer is
+ * running is `AI_UNAVAILABLE`, which the stream says in an `error` event.
+ */
+@Injectable()
+export class AiAskService {
+  private readonly log = new Logger(AiAskService.name);
+
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly children: ChildContexts,
+    private readonly chat: AiChatRepository,
+    private readonly settings: AiSettingsRepository,
+    private readonly summary: ChildSummaryService,
+    private readonly model: AiModel,
+    private readonly config: AppConfig,
+    private readonly clock: Clock,
+  ) {}
+
+  /**
+   * 404 for a child that is not theirs, 403 `CHILD_ACCESS_BLOCKED`, 423 `SECTION_BLOCKED`; 503 `AI_PAUSED` while the
+   * platform pauses the assistant; 403 `AI_DISABLED` when Super Admin switched it off for the Institution; 429
+   * `AI_DAILY_LIMIT` after the child's questions of the day; 429 `AI_MONTHLY_LIMIT` when the Institution's questions
+   * this month reach its cap. A refused question is not counted and nothing is stored.
+   */
+  async prepare(
+    principal: Principal,
+    studentId: string,
+    question: string,
+  ): Promise<PreparedQuestion> {
+    const context = await this.children.of(principal, studentId);
+    const { env } = this.config;
+    if (env.AI_PAUSED) {
+      throw new AppException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.AI_PAUSED, {
+        retryAfterSeconds: 300,
+      });
+    }
+    const startedAt = this.clock.now();
+    const today = this.clock.todayIst();
+    // The school's settings and usage are read for the child's school: the parent's tenant gains its Society and
+    // Institution, after the child was checked.
+    const school: TenantContext = {
+      ...context.tenant,
+      societyId: context.societyId,
+      institutionIds: [context.institutionId],
+    };
+    const read = await this.database.transaction(school, async (tx) => ({
+      settings: await this.settings.settingsOf(tx, context.institutionId),
+      chat: await this.chat.messagesOn(tx, studentId, principal.personId, today),
+    }));
+    if (read.settings?.aiEnabled === false) throw AppException.forbidden(ErrorCode.AI_DISABLED);
+    const dailyLimit = env.AI_DAILY_QUESTION_LIMIT;
+    // The checks and the place held are one step under a lock, so questions that start together cannot all pass
+    // (migration 0080). A place is held from here until the call is recorded.
+    const reservationId = newId();
+    const reserved = await this.database.transaction(school, (tx) =>
+      this.chat.reserve(tx, {
+        id: reservationId,
+        studentId,
+        chatDate: today,
+        monthStart: monthStartOf(today),
+        dailyLimit,
+        monthlyCap: read.settings?.monthlyQuestionCap ?? env.AI_DEFAULT_MONTHLY_QUESTIONS,
+        ttlSeconds: Math.ceil(env.AI_TIMEOUT_MS / 1000) + 30,
+      }),
+    );
+    if (reserved.refused === 'daily') {
+      throw new AppException(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.AI_DAILY_LIMIT, {
+        retryAfterSeconds: secondsUntilIstMidnight(startedAt),
+      });
+    }
+    if (reserved.refused === 'monthly') {
+      throw new AppException(HttpStatus.TOO_MANY_REQUESTS, ErrorCode.AI_MONTHLY_LIMIT, {
+        retryAfterSeconds: secondsUntilIstNextMonth(startedAt),
+      });
+    }
+    let facts;
+    try {
+      facts = await this.summary.factsOf(principal, studentId);
+    } catch (error) {
+      await this.release(context.tenant, reservationId);
+      throw error;
+    }
+    return {
+      studentId,
+      personId: principal.personId,
+      question,
+      tenant: context.tenant,
+      societyId: context.societyId,
+      institutionId: context.institutionId,
+      today,
+      startedAt,
+      system: systemPrompt(renderSummary(facts)),
+      history: historyOf(read.chat),
+      suggestions: suggestionsOf(facts),
+      askedBefore: reserved.askedToday,
+      dailyLimit,
+      reservationId,
+      questionId: newId(),
+      answerId: newId(),
+    };
+  }
+
+  /**
+   * Asks the model and sends the answer on, word by word, through `onDelta`. Stores both messages and the call once
+   * the answer is complete. `signal` aborts when the phone disconnects: the call to the provider is cancelled, the call
+   * is logged as cancelled and the question does not count (`AiCancelled`). A provider error, an empty answer or
+   * more than `AI_TIMEOUT_MS` is `AI_UNAVAILABLE` (503): logged as failed, not counted, nothing stored.
+   */
+  async answer(
+    prepared: PreparedQuestion,
+    signal: AbortSignal,
+    onDelta: (text: string) => void,
+  ): Promise<AnsweredQuestion> {
+    const limit = AbortSignal.any([signal, AbortSignal.timeout(this.config.env.AI_TIMEOUT_MS)]);
+    const chunker = new WordChunker();
+    let shown = '';
+    const send = (text: string) => {
+      if (text === '') return;
+      shown += text;
+      onDelta(text);
+    };
+    let tokens = { input: 0, output: 0 };
+    try {
+      const result = await this.model.stream(
+        {
+          system: prepared.system,
+          history: prepared.history,
+          question: prepared.question,
+          signal: limit,
+        },
+        (text) => send(chunker.push(text)),
+      );
+      send(chunker.flush());
+      tokens = { input: result.inputTokens, output: result.outputTokens };
+      if (shown.trim() === '') throw new Error('The model answered nothing');
+    } catch (error) {
+      if (signal.aborted) {
+        await this.record(prepared, AiCallOutcome.cancelled, tokens);
+        throw new AiCancelled();
+      }
+      this.log.warn(`The model could not answer: ${String(error)}`);
+      await this.record(prepared, AiCallOutcome.failed, tokens);
+      throw new AppException(HttpStatus.SERVICE_UNAVAILABLE, ErrorCode.AI_UNAVAILABLE, {
+        retryAfterSeconds: 5,
+      });
+    }
+    const question = {
+      id: prepared.questionId,
+      content: prepared.question,
+      createdAt: prepared.startedAt,
+    };
+    const answeredAt = new Date(
+      Math.max(this.clock.now().getTime(), prepared.startedAt.getTime() + 1),
+    );
+    const answer = { id: prepared.answerId, content: shown, createdAt: answeredAt };
+    await this.database.transaction(prepared.tenant, async (tx) => {
+      const row = (
+        message: { id: string; content: string; createdAt: Date },
+        sender: number,
+        input: number | null,
+        output: number | null,
+      ) => ({
+        id: message.id,
+        chat_date: prepared.today,
+        created_at: message.createdAt,
+        society_id: prepared.societyId,
+        institution_id: prepared.institutionId,
+        student_id: prepared.studentId,
+        user_id: prepared.personId,
+        sender,
+        content: message.content,
+        input_tokens: input,
+        output_tokens: output,
+      });
+      await this.chat.insertPair(tx, [
+        row(question, AiSender.user, null, null),
+        row(answer, AiSender.assistant, tokens.input, tokens.output),
+      ]);
+      await this.chat.recordCall(
+        tx,
+        this.call(prepared, AiCallOutcome.answered, tokens, answeredAt),
+      );
+      await this.chat.release(tx, prepared.reservationId);
+    });
+    return {
+      question: { ...question, createdAt: question.createdAt.toISOString() },
+      answer: { ...answer, createdAt: answeredAt.toISOString() },
+      suggestions: prepared.suggestions,
+      remainingToday: remainingQuestions(prepared.dailyLimit, prepared.askedBefore + 1),
+    };
+  }
+
+  private call(
+    prepared: PreparedQuestion,
+    outcome: number,
+    tokens: { input: number; output: number },
+    at: Date,
+  ) {
+    return {
+      studentId: prepared.studentId,
+      usageDate: prepared.today,
+      model: this.model.name,
+      promptVersion: PROMPT_VERSION,
+      inputTokens: tokens.input,
+      outputTokens: tokens.output,
+      costInr: estimateCostInr(tokens.input, tokens.output),
+      outcome,
+      at,
+    };
+  }
+
+  /**
+   * A failed or cancelled call goes in the log, and gives its place back in the same transaction; if even that fails,
+   * the place is given back alone (it would expire on its own), and the answer's own error is the one that counts.
+   */
+  private async record(
+    prepared: PreparedQuestion,
+    outcome: number,
+    tokens: { input: number; output: number },
+  ): Promise<void> {
+    try {
+      await this.database.transaction(prepared.tenant, async (tx) => {
+        await this.chat.recordCall(tx, this.call(prepared, outcome, tokens, this.clock.now()));
+        await this.chat.release(tx, prepared.reservationId);
+      });
+    } catch (error) {
+      this.log.warn(`The call could not be logged: ${String(error)}`);
+      await this.release(prepared.tenant, prepared.reservationId);
+    }
+  }
+
+  private async release(tenant: TenantContext, reservationId: string): Promise<void> {
+    try {
+      await this.database.transaction(tenant, (tx) => this.chat.release(tx, reservationId));
+    } catch (error) {
+      this.log.warn(`A place held for a question could not be given back: ${String(error)}`);
+    }
+  }
+}

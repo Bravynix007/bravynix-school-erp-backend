@@ -10,6 +10,8 @@ const base = {
 };
 const SECRET = 'unit-test-secret-not-used-anywhere-0123456789';
 const KEY = Buffer.alloc(32, 9).toString('base64');
+/** What a deployed environment sets for the assistant: the fake driver is refused there. */
+const AI = { AI_DRIVER: 'gemini', GEMINI_API_KEY: 'unit-test-key-not-real' };
 const R2 = {
   R2_ENDPOINT: 'https://acct.r2.cloudflarestorage.com',
   R2_ACCESS_KEY_ID: 'access-key',
@@ -96,6 +98,7 @@ describe('parseEnv', () => {
         NODE_ENV: 'production',
         EMAIL_DRIVER: 'smtp',
         PUSH_DRIVER: 'firebase',
+        ...AI,
         FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
         SMTP_URL: 'smtp://x',
         OPENAPI_UI: 'true',
@@ -109,6 +112,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'staging',
       EMAIL_DRIVER: 'smtp',
       PUSH_DRIVER: 'firebase',
+      ...AI,
       FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
       STORAGE_DRIVER: 'r2',
       ...R2,
@@ -132,6 +136,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'staging',
       EMAIL_DRIVER: 'smtp',
       PUSH_DRIVER: 'firebase',
+      ...AI,
       FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
       SMTP_URL: 'smtp://x',
       EMAIL_FROM: 'BravyNix <no-reply@bravynix.in>',
@@ -157,6 +162,7 @@ describe('parseEnv', () => {
       ...base,
       EMAIL_DRIVER: 'smtp',
       PUSH_DRIVER: 'firebase',
+      ...AI,
       FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
       SMTP_URL: 'smtp://x',
       EMAIL_FROM: 'BravyNix <no-reply@bravynix.in>',
@@ -211,6 +217,7 @@ describe('parseEnv', () => {
         NODE_ENV,
         EMAIL_DRIVER: 'smtp',
         PUSH_DRIVER: 'firebase',
+        ...AI,
         FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
         STORAGE_DRIVER: 'r2',
         ...R2,
@@ -249,6 +256,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'production',
       EMAIL_DRIVER: 'smtp',
       PUSH_DRIVER: 'firebase',
+      ...AI,
       FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
       STORAGE_DRIVER: 'r2',
       ...R2,
@@ -292,6 +300,7 @@ describe('parseEnv', () => {
       NODE_ENV: 'production',
       EMAIL_DRIVER: 'smtp',
       PUSH_DRIVER: 'firebase',
+      ...AI,
       FIREBASE_SERVICE_ACCOUNT_FILE: '/run/secrets/firebase.json',
       STORAGE_DRIVER: 'r2',
       ...R2,
@@ -355,5 +364,34 @@ describe('parseEnv', () => {
     it('rejects anything but true or false for the echo', () => {
       expect(() => parseEnv({ ...base, OTP_DEV_ECHO: 'yes' })).toThrow(/OTP_DEV_ECHO/);
     });
+  });
+});
+
+describe('the assistant settings', () => {
+  it('needs the key for the gemini driver and refuses the fake driver when deployed', () => {
+    expect(parseEnv({ ...base }).AI_DRIVER).toBe('fake');
+    expect(() => parseEnv({ ...base, AI_DRIVER: 'gemini' })).toThrow(/GEMINI_API_KEY/);
+    expect(parseEnv({ ...base, ...AI }).GEMINI_API_KEY).toBe(AI.GEMINI_API_KEY);
+    for (const NODE_ENV of ['staging', 'production']) {
+      expect(() =>
+        parseEnv({ ...base, NODE_ENV, EMAIL_DRIVER: 'smtp', SMTP_URL: 'smtp://x' }),
+      ).toThrow(/AI_DRIVER/);
+    }
+  });
+
+  it('reads the pause, the timeout and the default monthly cap', () => {
+    const env = parseEnv({
+      ...base,
+      AI_PAUSED: 'true',
+      AI_TIMEOUT_MS: '10000',
+      AI_DEFAULT_MONTHLY_QUESTIONS: '500',
+    });
+    expect([env.AI_PAUSED, env.AI_TIMEOUT_MS, env.AI_DEFAULT_MONTHLY_QUESTIONS]).toEqual([
+      true,
+      10000,
+      500,
+    ]);
+    expect(parseEnv({ ...base }).AI_PAUSED).toBe(false);
+    expect(() => parseEnv({ ...base, AI_TIMEOUT_MS: '10' })).toThrow(/AI_TIMEOUT_MS/);
   });
 });

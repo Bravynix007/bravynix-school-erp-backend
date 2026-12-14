@@ -646,6 +646,12 @@ describe('tenant tables (DDD 15.3 checks in the build)', () => {
         .record(tx, { action: 'auth.login', institutionId: null, societyId: null }),
     );
     for (const table of await tenantTables()) {
+      // A table the app role has no right on at all is reached only through definer functions
+      // (`ai_question_reservations`): it shows no row by being closed, and is still checked for forced security above.
+      const { rows: granted } = await sql<{ ok: boolean }>`
+        select has_table_privilege(${table.name}, 'select') as ok
+      `.execute(database.db);
+      if (!granted[0]!.ok) continue;
       const { rows } = await sql<{ n: number }>`
         select count(*)::int as n from ${sql.table(table.name)}
       `.execute(database.db);
