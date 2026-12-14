@@ -65,7 +65,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     end;
     $$
   `.execute(db);
-  await sql`revoke all on function ai_claim_cap_notice(uuid, date, smallint) from public`.execute(db);
+  await sql`revoke all on function ai_claim_cap_notice(uuid, date, smallint) from public`.execute(
+    db,
+  );
   await sql`
     do $$
     begin
