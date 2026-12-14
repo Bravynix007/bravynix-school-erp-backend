@@ -21,6 +21,7 @@ const row = (patch: Partial<SessionRow> = {}): SessionRow => ({
   endedAt: null,
   endReason: null,
   accountStatus: AccountStatus.Active as number,
+  displayName: 'Asha Rao',
   ...patch,
 });
 
@@ -69,6 +70,7 @@ describe('SessionTokenVerifier.verify', () => {
       societyId: 'soc-1',
       clientType: 'mobile',
       viaSupportAccess: false,
+      displayName: 'Asha Rao',
     });
   });
 

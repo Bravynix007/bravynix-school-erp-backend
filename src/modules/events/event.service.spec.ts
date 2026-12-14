@@ -25,6 +25,7 @@ const principal = (roleCode: number) =>
     societyId: 'society-1',
     clientType: 'mobile',
     viaSupportAccess: false,
+    displayName: null,
   }) as Principal;
 const owner = principal(2);
 const admin = principal(3);

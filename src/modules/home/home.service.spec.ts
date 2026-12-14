@@ -32,6 +32,7 @@ const principal = (roleCode: Principal['roleCode']): Principal => ({
   societyId: 's',
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 });
 const event = (id: string, isHoliday = false) => ({ id, isHoliday });
 

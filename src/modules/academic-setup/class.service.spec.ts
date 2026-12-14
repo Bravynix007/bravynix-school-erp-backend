@@ -18,6 +18,7 @@ const owner = {
   societyId: 'society-1',
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 } as Principal;
 
 const tenant: TenantContext = {

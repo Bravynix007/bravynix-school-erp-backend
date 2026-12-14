@@ -74,6 +74,8 @@ export class PolicyGuard implements CanActivate {
     const ctx = RequestContext.current();
     if (ctx) {
       ctx.personId = principal.personId;
+      // The name is frozen on each audit row as it reads now (DDD audit_logs).
+      ctx.displayName = principal.displayName ?? undefined;
       ctx.societyId = principal.societyId ?? undefined;
       ctx.roleCode = principal.roleCode ?? undefined;
     }

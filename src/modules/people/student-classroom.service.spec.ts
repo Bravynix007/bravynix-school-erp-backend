@@ -20,6 +20,7 @@ const teacher = {
   societyId: 'society-1',
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 } as Principal;
 
 const placed: PlacedRow = {

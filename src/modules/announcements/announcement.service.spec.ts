@@ -29,6 +29,7 @@ const principal = (roleCode: Principal['roleCode']): Principal => ({
   societyId: SOCIETY,
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 });
 
 const scope = (institutionIds: string[]): RequestScope =>

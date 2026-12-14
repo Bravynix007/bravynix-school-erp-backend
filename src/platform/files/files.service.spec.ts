@@ -21,6 +21,7 @@ const admin = (overrides: Partial<Principal> = {}): Principal =>
     societyId: 'society-1',
     clientType: 'mobile',
     viaSupportAccess: false,
+    displayName: null,
     ...overrides,
   }) as Principal;
 

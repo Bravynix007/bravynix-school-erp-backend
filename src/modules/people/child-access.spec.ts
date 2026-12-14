@@ -27,6 +27,7 @@ const principal = (roleCode: RoleCode | null = 5): Principal => ({
   societyId: null,
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
 });
 
 const access = (children: GuardedChild[]) => {

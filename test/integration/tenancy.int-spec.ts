@@ -39,6 +39,7 @@ const caller = (society: { id: string } | null, roleCode: 1 | 2 | 3 = 2) => ({
   societyId: society?.id ?? null,
   clientType: 'mobile' as const,
   viaSupportAccess: false,
+  displayName: null,
 });
 
 const addInstitution = (societyId: string, code: string) => (tx: Tx) =>

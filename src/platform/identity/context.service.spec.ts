@@ -29,6 +29,7 @@ const principal = (patch: Partial<Principal> = {}): Principal => ({
   societyId: null,
   clientType: 'mobile',
   viaSupportAccess: false,
+  displayName: null,
   ...patch,
 });
 

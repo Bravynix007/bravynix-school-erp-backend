@@ -71,6 +71,7 @@ export class SessionTokenVerifier extends AccessTokenVerifier {
 
     return {
       personId: session.userId,
+      displayName: session.displayName,
       sessionId: session.id,
       roleCode: session.activeRoleCode as RoleCode | null,
       societyId: session.activeSocietyId,

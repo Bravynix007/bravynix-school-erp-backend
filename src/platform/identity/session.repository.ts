@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { sql } from 'kysely';
 import { RoleCode } from '../../common/auth/roles.js';
 import type { Db, Tx } from '../database/index.js';
+import { personName } from './person-name.js';
 
 /** One active grant: a role, in a Society for roles 2 and 3, in an Institution for role 3. */
 export interface Grant {
@@ -74,6 +75,8 @@ export interface SessionRow {
   endedAt: Date | null;
   endReason: number | null;
   accountStatus: number;
+  /** The person's first and last name, for the audit log; null when the account has neither. */
+  displayName: string | null;
 }
 
 /** A refresh token with its session, read with the token row locked. */
@@ -96,6 +99,8 @@ const SESSION_COLUMNS = [
   's.ended_at',
   's.end_reason',
   'u.account_status',
+  'u.first_name',
+  'u.last_name',
 ] as const;
 
 function toSession(row: {
@@ -110,6 +115,8 @@ function toSession(row: {
   ended_at: Date | null;
   end_reason: number | null;
   account_status: number;
+  first_name: string | null;
+  last_name: string | null;
 }): SessionRow {
   return {
     id: row.id,
@@ -123,6 +130,7 @@ function toSession(row: {
     endedAt: row.ended_at,
     endReason: row.end_reason,
     accountStatus: row.account_status,
+    displayName: personName(row.first_name, row.last_name),
   };
 }
 
