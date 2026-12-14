@@ -1,4 +1,6 @@
 import {
+  capLevelsReached,
+  capUsedPercent,
   estimateCostInr,
   monthStartOf,
   secondsUntilIstMidnight,
@@ -29,5 +31,26 @@ describe('the assistant’s time and cost rules', () => {
     expect(estimateCostInr(1_000_000, 0)).toBe(25.2);
     expect(estimateCostInr(0, 1_000_000)).toBe(210);
     expect(estimateCostInr(2000, 60)).toBeCloseTo(0.063, 4);
+  });
+
+  it('works out the cap levels a month has reached', () => {
+    expect(capLevelsReached(0, 100)).toEqual([]);
+    expect(capLevelsReached(79, 100)).toEqual([]);
+    expect(capLevelsReached(80, 100)).toEqual([80]);
+    expect(capLevelsReached(99, 100)).toEqual([80]);
+    expect(capLevelsReached(100, 100)).toEqual([80, 100]);
+    expect(capLevelsReached(250, 100)).toEqual([80, 100]);
+    // 80% of 3 is 2.4, so the third question is the first that reaches it.
+    expect(capLevelsReached(2, 3)).toEqual([]);
+    expect(capLevelsReached(3, 3)).toEqual([80, 100]);
+    expect(capLevelsReached(5, 0)).toEqual([]);
+  });
+
+  it('shows how much of the cap is used, with one decimal, and a cap of 0 as used up', () => {
+    expect(capUsedPercent(0, 3000)).toBe(0);
+    expect(capUsedPercent(1, 3)).toBe(33.3);
+    expect(capUsedPercent(2400, 3000)).toBe(80);
+    expect(capUsedPercent(3600, 3000)).toBe(120);
+    expect(capUsedPercent(0, 0)).toBe(100);
   });
 });

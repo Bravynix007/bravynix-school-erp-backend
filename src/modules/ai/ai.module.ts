@@ -18,6 +18,9 @@ import { AiReportController } from './ai-report.controller.js';
 import { AiReportRepository } from './ai-report.repository.js';
 import { AiReportFigures, AiReportService } from './ai-report.service.js';
 import { PlatformAiReportController } from './platform-ai-report.controller.js';
+import { PlatformAiUsageController } from './platform-ai-usage.controller.js';
+import { AiUsageRepository } from './ai-usage.repository.js';
+import { AiUsageService } from './ai-usage.service.js';
 import { AiController } from './ai.controller.js';
 import { AiService } from './ai.service.js';
 import { ChildSummaryService } from './child-summary.service.js';
@@ -37,7 +40,12 @@ import { ChildSummaryService } from './child-summary.service.js';
     PeopleModule,
     TimetableModule,
   ],
-  controllers: [AiController, AiReportController, PlatformAiReportController],
+  controllers: [
+    AiController,
+    AiReportController,
+    PlatformAiReportController,
+    PlatformAiUsageController,
+  ],
   providers: [
     AiChatRepository,
     AiSettingsRepository,
@@ -46,6 +54,8 @@ import { ChildSummaryService } from './child-summary.service.js';
     AiReportRepository,
     AiReportService,
     AiReportFigures,
+    AiUsageRepository,
+    AiUsageService,
     ChildSummaryService,
     {
       provide: AiModel,

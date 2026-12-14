@@ -1,0 +1,397 @@
+import { Kysely, PostgresDialect, sql } from 'kysely';
+import request from 'supertest';
+import { createPool } from '../../src/platform/database/database.service.js';
+import { runMigrations } from '../../src/platform/database/migrator.js';
+import { JobRunner } from '../../src/platform/jobs/index.js';
+import { PushSender } from '../../src/platform/notifications/index.js';
+import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
+import { personaByKey } from '../../src/seeds/two-worlds.js';
+import { apiCaller } from '../support/api.js';
+import { superAdminToken } from '../support/admin-token.js';
+import { readAuditRows } from '../support/audit-rows.js';
+import { FixtureModule } from '../support/fixture.module.js';
+import { clearLoginState } from '../support/login-state.js';
+import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtures.js';
+import { SchoolKit, succeeded, type SchoolStudent } from '../support/school-kit.js';
+import { signInMobile } from '../support/sessions.js';
+import { createTestApp, type TestApp } from '../support/test-app.js';
+
+const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
+const superAdmin = personaByKey('SA1');
+const TODAY = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+const MISSING = '0f0f0f0f-0f0f-4f0f-8f0f-0f0f0f0f0f0f';
+
+const parentEmail = () => `${Math.random().toString(36).slice(2)}@parent.test`;
+const guardianOf = (email: string) => ({
+  firstName: 'Ravi',
+  relation: 1,
+  phone: { countryCode: '91', number: '9845012345' },
+  email,
+  isPrimary: true,
+  isEmergencyContact: true,
+});
+
+interface UsageRow {
+  institutionId: string;
+  institutionName: string;
+  societyId: string;
+  societyName: string;
+  aiEnabled: boolean;
+  monthlyQuestionCap: number | null;
+  effectiveCap: number;
+  questionsToday: number;
+  questionsThisMonth: number;
+  inputTokensThisMonth: number;
+  outputTokensThisMonth: number;
+  estimatedCostInr: string;
+  capUsedPercent: number;
+  version: number;
+}
+
+/** PLT-46, PLT-47 and the cap notices (API design 10.28a; PRD 7.15): what each school uses and what Super Admin allows. */
+describe('AI usage and caps (PRD 7.15)', () => {
+  let ownerDb: Kysely<unknown>;
+  let t: TestApp;
+  let fixtures: PlatformFixtures;
+  let api: ReturnType<typeof apiCaller>;
+  let kit: SchoolKit;
+  let runner: JobRunner;
+  let societyId: string;
+  let institutionId: string;
+  let otherInstitutionId: string;
+  let owner: SignedInPerson;
+  let admin: SignedInPerson;
+  let otherAdmin: SignedInPerson;
+  let platformToken: string;
+  let asha: SchoolStudent;
+  let parentToken: string;
+
+  const drain = async () => {
+    while (await runner.runNext()) {
+      // the worker drains the queue
+    }
+  };
+  const ask = async (message = 'How is my attendance?') => {
+    const res = await request(t.app.getHttpServer())
+      .post('/v1/ai/messages')
+      .set('Authorization', `Bearer ${parentToken}`)
+      .send({ studentId: asha.id, message });
+    // The next question comes after this answer, as it does for a person.
+    t.clock.advance(5000);
+    return res;
+  };
+  const patch = (id: string, body: object, token = platformToken) =>
+    api('patch', `/v1/platform/institutions/${id}/ai-settings`, token, body);
+  const usage = (query = '') =>
+    api('get', `/v1/platform/ai-usage?societyId=${societyId}${query}`, platformToken);
+  const rowOf = async (id: string, query = '') => {
+    const res = succeeded(await usage(query), 200, 'usage');
+    return (res.body.data as unknown as UsageRow[]).find((row) => row.institutionId === id)!;
+  };
+  const notices = async (token: string) =>
+    (
+      await Promise.all(
+        [1, 2, 3, 4].map((tab) =>
+          api('get', `/v1/notifications?tab=${tab.toString()}&limit=100`, token),
+        ),
+      )
+    )
+      .flatMap((res) => res.body.data as unknown as { title: string; target: unknown }[])
+      .filter((item) => item.title.startsWith('Assistant'));
+
+  beforeAll(async () => {
+    await runMigrations(migrationUrl, 'latest');
+    ownerDb = new Kysely({
+      dialect: new PostgresDialect({ pool: createPool(migrationUrl, 2, 30_000) }),
+    });
+    await writeIdentitySeed(ownerDb);
+    await sql`select maintenance.ensure_ai_chat_partitions(${TODAY}::date, 2)`.execute(ownerDb);
+    await sql`select maintenance.ensure_ai_usage_event_partitions(${`${TODAY.slice(0, 7)}-01`}::date, 1)`.execute(
+      ownerDb,
+    );
+    t = await createTestApp({ imports: [FixtureModule] });
+    fixtures = new PlatformFixtures(t, ownerDb);
+    api = apiCaller(t);
+    kit = new SchoolKit(t, api);
+    runner = t.app.get(JobRunner);
+    vi.spyOn(t.app.get(PushSender, { strict: false }), 'send').mockImplementation((messages) =>
+      Promise.resolve(messages.map(() => 'sent' as const)),
+    );
+  });
+
+  afterAll(async () => {
+    await sql`select maintenance.drop_ai_chat_partitions_before((now() at time zone 'Asia/Kolkata')::date)`.execute(
+      ownerDb,
+    );
+    await t.close();
+    await ownerDb.destroy();
+  });
+
+  beforeEach(async () => {
+    t.clock.set(new Date());
+    t.email.clear();
+    await clearLoginState(ownerDb);
+    platformToken = await superAdminToken(t, ownerDb, superAdmin.id);
+    const categoryId = (await kit.masters(platformToken, 'class-categories')).find(
+      (c) => c.code === 'HIGH_SCHOOL',
+    )!.id;
+    const predefinedClass = (await kit.masters(platformToken, 'predefined-classes')).find(
+      (c) => c.code === 'C10',
+    )!.id;
+    const predefinedSection = (await kit.masters(platformToken, 'predefined-sections')).find(
+      (s) => s.code === 'A',
+    )!.id;
+    societyId = await kit.society(platformToken);
+    owner = await fixtures.owner(societyId);
+    institutionId = await kit.institution(owner.token, categoryId);
+    otherInstitutionId = await kit.institution(owner.token, categoryId);
+    const year = await kit.year(owner.token, institutionId);
+    const classId = await kit.klass(owner.token, institutionId, predefinedClass);
+    const sectionId = await kit.section(owner.token, classId, predefinedSection);
+    admin = await fixtures.institutionAdmin(societyId, [institutionId]);
+    otherAdmin = await fixtures.institutionAdmin(societyId, [otherInstitutionId]);
+    const email = parentEmail();
+    asha = await kit.student(
+      owner.token,
+      institutionId,
+      { academicYearId: year, classId, sectionId },
+      { firstName: 'Asha', lastName: 'Menon', guardians: [guardianOf(email)] },
+    );
+    parentToken = (await signInMobile(t, email)).accessToken;
+  });
+
+  afterEach(async () => {
+    await clearLoginState(ownerDb);
+    await kit.cleanup(ownerDb);
+    await fixtures.cleanup();
+  });
+
+  describe('PLT-46 usage of the month', () => {
+    it('lists each Institution with its use, the default cap and the platform figures', async () => {
+      await ask();
+      await ask('And my marks?');
+      const res = succeeded(await usage(), 200, 'usage');
+      expect(res.body.meta).toMatchObject({
+        page: 1,
+        totalItems: 2,
+        platform: { defaultMonthlyQuestionCap: 3000, paused: false },
+      });
+      const rows = res.body.data as unknown as UsageRow[];
+      // The Institution with the use comes first.
+      expect(rows.map((row) => row.institutionId)).toEqual([institutionId, otherInstitutionId]);
+      expect(rows[0]).toMatchObject({
+        societyId,
+        aiEnabled: true,
+        monthlyQuestionCap: null,
+        effectiveCap: 3000,
+        questionsToday: 2,
+        questionsThisMonth: 2,
+        capUsedPercent: 0.1,
+        version: 1,
+      });
+      expect(rows[0]!.inputTokensThisMonth).toBeGreaterThan(0);
+      expect(rows[0]!.outputTokensThisMonth).toBeGreaterThan(0);
+      expect(rows[0]!.estimatedCostInr).toMatch(/^\d+\.\d{4}$/);
+      expect(rows[1]).toMatchObject({
+        questionsToday: 0,
+        questionsThisMonth: 0,
+        inputTokensThisMonth: 0,
+        estimatedCostInr: '0.0000',
+        capUsedPercent: 0,
+      });
+    });
+
+    it('shows another month, filters by name and sorts by the share of the cap used', async () => {
+      await ask();
+      expect(await rowOf(institutionId, '&month=2020-01')).toMatchObject({
+        questionsThisMonth: 0,
+        // Today is today, whichever month is asked for.
+        questionsToday: 1,
+      });
+      const society = (await rowOf(institutionId)).societyName;
+      const named = async (q: string) =>
+        (
+          succeeded(await usage(`&q=${encodeURIComponent(q)}`), 200, 'usage').body
+            .data as unknown as UsageRow[]
+        ).length;
+      expect(await named(society)).toBe(2);
+      expect(await named('no such school anywhere')).toBe(0);
+      // A smaller cap makes the same use a bigger share, so that Institution leads on `capUsedPercent`.
+      succeeded(await patch(otherInstitutionId, { version: 1, monthlyQuestionCap: 0 }), 200, 'set');
+      const byShare = succeeded(await usage('&sort=capUsedPercent'), 200, 'usage');
+      expect((byShare.body.data as unknown as UsageRow[]).map((row) => row.institutionId)).toEqual([
+        otherInstitutionId,
+        institutionId,
+      ]);
+      expect((await rowOf(otherInstitutionId)).capUsedPercent).toBe(100);
+    });
+
+    it('pages the list', async () => {
+      const page = succeeded(await usage('&limit=1&page=2'), 200, 'usage');
+      expect(page.body.meta).toMatchObject({ page: 2, limit: 1, totalItems: 2, totalPages: 2 });
+      expect(page.body.data as unknown as UsageRow[]).toHaveLength(1);
+    });
+
+    it('refuses what it cannot read, and everybody but Super Admin', async () => {
+      for (const query of [
+        '&month=2026-13',
+        '&month=26-01',
+        '&sort=name',
+        '&q=a',
+        '&societyId=x',
+      ]) {
+        const res = await usage(query);
+        expect([query, res.status]).toEqual([query, 400]);
+      }
+      for (const token of [owner.token, admin.token, parentToken]) {
+        expect((await api('get', '/v1/platform/ai-usage', token)).status).toBe(403);
+      }
+    });
+  });
+
+  describe('PLT-47 the switch and the cap', () => {
+    it('sets the cap, answers the Institution’s row and takes effect on the next question', async () => {
+      const res = succeeded(
+        await patch(institutionId, { version: 1, monthlyQuestionCap: 1 }),
+        200,
+        'set',
+      );
+      expect(res.body.data).toMatchObject({
+        institutionId,
+        monthlyQuestionCap: 1,
+        effectiveCap: 1,
+        aiEnabled: true,
+        version: 2,
+      });
+      expect((await ask()).status).toBe(200);
+      const refused = await ask();
+      expect([refused.status, refused.body.code]).toEqual([429, 'AI_MONTHLY_LIMIT']);
+      // A cap lower than the use stops it at once; null goes back to the platform default.
+      succeeded(await patch(institutionId, { version: 2, monthlyQuestionCap: null }), 200, 'reset');
+      expect((await ask()).status).toBe(200);
+      expect(await rowOf(institutionId)).toMatchObject({
+        monthlyQuestionCap: null,
+        effectiveCap: 3000,
+        questionsThisMonth: 2,
+        version: 3,
+      });
+    });
+
+    it('switches the assistant off and on again', async () => {
+      succeeded(await patch(institutionId, { version: 1, aiEnabled: false }), 200, 'off');
+      const refused = await ask();
+      expect([refused.status, refused.body.code]).toEqual([403, 'AI_DISABLED']);
+      expect(await rowOf(institutionId)).toMatchObject({ aiEnabled: false, version: 2 });
+      // The other Institution of the Society is not affected.
+      expect(await rowOf(otherInstitutionId)).toMatchObject({ aiEnabled: true, version: 1 });
+      succeeded(await patch(institutionId, { version: 2, aiEnabled: true }), 200, 'on');
+      expect((await ask()).status).toBe(200);
+    });
+
+    it('answers 409 to a stale version and changes nothing when nothing changes', async () => {
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 10 }), 200, 'set');
+      const stale = await patch(institutionId, { version: 1, monthlyQuestionCap: 20 });
+      expect([stale.status, stale.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+      expect(await rowOf(institutionId)).toMatchObject({ monthlyQuestionCap: 10, version: 2 });
+      // The same values again: no new version and no audit entry.
+      succeeded(await patch(institutionId, { version: 2, monthlyQuestionCap: 10 }), 200, 'same');
+      expect((await rowOf(institutionId)).version).toBe(2);
+      // An Institution without settings that is "changed" to the defaults stays without them.
+      succeeded(await patch(otherInstitutionId, { version: 1, aiEnabled: true }), 200, 'same');
+      expect((await rowOf(otherInstitutionId)).version).toBe(1);
+      const entries = await readAuditRows<{ action: string }>(
+        ownerDb,
+        sql`entity_id in (${institutionId}, ${otherInstitutionId}) and action = 'ai_settings.update'`,
+      );
+      expect(entries).toHaveLength(1);
+    });
+
+    it('lets one of two first changes win, and tells the other', async () => {
+      const [a, b] = await Promise.all([
+        patch(institutionId, { version: 1, monthlyQuestionCap: 5 }),
+        patch(institutionId, { version: 1, monthlyQuestionCap: 6 }),
+      ]);
+      expect([a.status, b.status].toSorted()).toEqual([200, 409]);
+      expect((await rowOf(institutionId)).version).toBe(2);
+    });
+
+    it('refuses what is not a setting', async () => {
+      const cases: [string, object, number][] = [
+        ['no version', { monthlyQuestionCap: 5 }, 400],
+        ['no setting', { version: 1 }, 400],
+        ['a negative cap', { version: 1, monthlyQuestionCap: -1 }, 400],
+        ['a cap over a million', { version: 1, monthlyQuestionCap: 1_000_001 }, 400],
+        ['a fraction', { version: 1, monthlyQuestionCap: 2.5 }, 400],
+        ['a number in text', { version: 1, monthlyQuestionCap: '5' }, 400],
+        ['a null switch', { version: 1, aiEnabled: null }, 400],
+        ['a switch in text', { version: 1, aiEnabled: 'false' }, 400],
+      ];
+      for (const [name, body, status] of cases) {
+        expect([name, (await patch(institutionId, body)).status]).toEqual([name, status]);
+      }
+      expect((await rowOf(institutionId)).version).toBe(1);
+      expect((await patch(MISSING, { version: 1, aiEnabled: false })).status).toBe(404);
+      expect((await patch('not-a-uuid', { version: 1, aiEnabled: false })).status).toBe(404);
+      for (const token of [owner.token, admin.token, parentToken]) {
+        expect((await patch(institutionId, { version: 1, aiEnabled: false }, token)).status).toBe(
+          403,
+        );
+      }
+    });
+
+    it('audits what changed, old and new, with the Society and the Institution', async () => {
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 40 }), 200, 'set');
+      succeeded(await patch(institutionId, { version: 2, aiEnabled: false }), 200, 'off');
+      const entries = await readAuditRows<{
+        action: string;
+        society_id: string;
+        institution_id: string;
+        old_values: Record<string, unknown>;
+        new_values: Record<string, unknown>;
+      }>(ownerDb, sql`entity_id = ${institutionId} and action = 'ai_settings.update'`);
+      expect(entries).toHaveLength(2);
+      expect(entries[0]).toMatchObject({
+        society_id: societyId,
+        institution_id: institutionId,
+        old_values: { monthly_question_cap: null },
+        new_values: { monthly_question_cap: 40 },
+      });
+      expect(entries[1]).toMatchObject({
+        old_values: { ai_enabled: true },
+        new_values: { ai_enabled: false },
+      });
+    });
+  });
+
+  describe('the notices at 80% and 100% of the cap', () => {
+    it('tells the Owners and Admins of that Institution once at each line', async () => {
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 5 }), 200, 'set');
+      for (let n = 1; n <= 3; n++) await ask();
+      await drain();
+      expect(await notices(owner.token)).toHaveLength(0);
+      // The fourth answer is 80% of five; the fifth is all of it. Asked together, each line still speaks once.
+      await Promise.all([ask(), ask()]);
+      await drain();
+      for (const person of [owner, admin]) {
+        expect((await notices(person.token)).map((item) => item.title).toSorted()).toEqual([
+          'Assistant limit reached',
+          'Assistant use at 80% of the limit',
+        ]);
+      }
+      expect((await notices(owner.token)).every((item) => item.target === null)).toBe(true);
+      // Nobody at the other Institution is told, and a refused question says nothing more.
+      expect(await notices(otherAdmin.token)).toHaveLength(0);
+      expect((await ask()).status).toBe(429);
+      await drain();
+      expect(await notices(owner.token)).toHaveLength(2);
+      expect((await rowOf(institutionId)).capUsedPercent).toBe(100);
+    });
+
+    it('says nothing for a cap of zero', async () => {
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 0 }), 200, 'set');
+      expect((await ask()).status).toBe(429);
+      await drain();
+      expect(await notices(owner.token)).toHaveLength(0);
+    });
+  });
+});
