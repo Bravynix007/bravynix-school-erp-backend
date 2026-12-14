@@ -3,7 +3,9 @@ import { AppException } from '../../common/http/app-exception.js';
 import type { Clock } from '../../common/time/clock.js';
 import type { AppConfig } from '../../config/app-config.js';
 import type { DatabaseService } from '../../platform/database/index.js';
-import type { ChildContexts } from '../../platform/tenancy/index.js';
+import type { GrantDirectory } from '../../platform/identity/index.js';
+import type { Notifications } from '../../platform/notifications/index.js';
+import type { ChildContexts, InstitutionDirectory } from '../../platform/tenancy/index.js';
 import type { AiChatRepository } from './ai-chat.repository.js';
 import { AiAskService, AiCancelled, type PreparedQuestion } from './ai-ask.service.js';
 import type { AiSettingsRepository } from './ai-settings.repository.js';
@@ -26,6 +28,9 @@ function build(env: Record<string, unknown> = {}) {
     (_tenant, work) => work({}),
   );
   const settingsOf = vi.fn<Reader>().mockResolvedValue(undefined);
+  const questionsBetween = vi.fn<Reader>().mockResolvedValue(0);
+  const claimCapNotice = vi.fn<Reader>().mockResolvedValue(true);
+  const notify = vi.fn<Reader>().mockResolvedValue('job');
   const reserve = vi.fn<Reader>().mockResolvedValue({ refused: null, askedToday: 0 });
   const release = vi.fn<Reader>().mockResolvedValue(undefined);
   const messagesOn = vi.fn<Reader>().mockResolvedValue([]);
@@ -46,8 +51,15 @@ function build(env: Record<string, unknown> = {}) {
   const service = new AiAskService(
     { transaction } as unknown as DatabaseService,
     { of } as unknown as ChildContexts,
-    { reserve, release, messagesOn, insertPair, recordCall } as unknown as AiChatRepository,
-    { settingsOf } as unknown as AiSettingsRepository,
+    {
+      reserve,
+      release,
+      messagesOn,
+      insertPair,
+      recordCall,
+      claimCapNotice,
+    } as unknown as AiChatRepository,
+    { settingsOf, questionsBetween } as unknown as AiSettingsRepository,
     { factsOf } as unknown as ChildSummaryService,
     model,
     {
@@ -60,12 +72,24 @@ function build(env: Record<string, unknown> = {}) {
       },
     } as unknown as AppConfig,
     { now: () => NOW, todayIst: () => '2026-11-17' } as unknown as Clock,
+    {
+      adminIdsOf: vi.fn<Reader>().mockResolvedValue(['owner-1', 'admin-1']),
+    } as unknown as GrantDirectory,
+    {
+      names: vi
+        .fn<Reader>()
+        .mockResolvedValue(new Map([['institution-1', { name: 'Green Valley' }]])),
+    } as unknown as InstitutionDirectory,
+    { notify } as unknown as Notifications,
   );
   return {
     service,
     model,
     transaction,
     settingsOf,
+    questionsBetween,
+    claimCapNotice,
+    notify,
     reserve,
     release,
     insertPair,
@@ -275,5 +299,79 @@ describe('AiAskService.answer', () => {
     ).toBe('AI_UNAVAILABLE');
     // The place is still given back, alone.
     expect(release).toHaveBeenCalledTimes(1);
+  });
+});
+
+const answerOne = async (build_: ReturnType<typeof build>) =>
+  build_.service.answer(
+    await prepared(build_.service),
+    new AbortController().signal,
+    () => undefined,
+  );
+
+describe('AiAskService.answer: the notices of the school’s cap', () => {
+  it('says nothing below 80% of the cap', async () => {
+    const built = build();
+    built.questionsBetween.mockResolvedValue(2399);
+    await answerOne(built);
+    expect(built.claimCapNotice).not.toHaveBeenCalled();
+    expect(built.notify).not.toHaveBeenCalled();
+  });
+
+  it('tells the Owners and Admins at 80%, once', async () => {
+    const built = build();
+    built.questionsBetween.mockResolvedValue(2400);
+    await answerOne(built);
+    expect(built.claimCapNotice).toHaveBeenCalledTimes(1);
+    expect(built.claimCapNotice).toHaveBeenCalledWith(
+      expect.anything(),
+      'child-1',
+      '2026-11-01',
+      80,
+    );
+    expect(built.notify).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        category: 9,
+        target: null,
+        sourceKey: 'ai-cap:institution-1:2026-11-01:80',
+        receivers: [{ userId: 'owner-1' }, { userId: 'admin-1' }],
+      }),
+      'parent-1',
+    );
+  });
+
+  it('tells them again at 100%, and both when one answer crosses both lines', async () => {
+    const built = build();
+    built.settingsOf.mockResolvedValue({ aiEnabled: true, monthlyQuestionCap: 10 });
+    built.questionsBetween.mockResolvedValue(10);
+    await answerOne(built);
+    expect(
+      built.claimCapNotice.mock.calls.map((call) => (call as unknown as unknown[])[3]),
+    ).toEqual([80, 100]);
+    expect(built.notify).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing for a line another answer already claimed', async () => {
+    const built = build();
+    built.questionsBetween.mockResolvedValue(2500);
+    built.claimCapNotice.mockResolvedValue(false);
+    await answerOne(built);
+    expect(built.notify).not.toHaveBeenCalled();
+  });
+
+  it('keeps the answer when the notice cannot be sent', async () => {
+    const built = build();
+    built.questionsBetween.mockResolvedValue(3000);
+    built.claimCapNotice.mockRejectedValue(new Error('database down'));
+    await expect(answerOne(built)).resolves.toMatchObject({ answer: expect.anything() });
+  });
+
+  it('says nothing for a school whose cap is 0', async () => {
+    const built = build();
+    built.settingsOf.mockResolvedValue({ aiEnabled: true, monthlyQuestionCap: 0 });
+    built.questionsBetween.mockResolvedValue(0);
+    await answerOne(built);
+    expect(built.claimCapNotice).not.toHaveBeenCalled();
   });
 });

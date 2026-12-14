@@ -44,3 +44,21 @@ export function estimateCostInr(inputTokens: number, outputTokens: number): numb
   const inr = (inputTokens * 25.2 + outputTokens * 210) / 1_000_000;
   return Math.round(inr * 1_000_000) / 1_000_000;
 }
+
+/** The cap levels a month's questions have reached, 80 and 100 (percent), for the notices (API design 10.28a). */
+export const CAP_NOTICE_LEVELS = [80, 100] as const;
+
+/**
+ * The levels reached once `answered` questions are counted against a cap. A cap of 0 reaches none: the assistant is
+ * off for the school, which is no news to tell them.
+ */
+export function capLevelsReached(answered: number, cap: number): number[] {
+  if (cap <= 0) return [];
+  return CAP_NOTICE_LEVELS.filter((level) => answered * 100 >= cap * level);
+}
+
+/** How much of the cap is used, in percent with one decimal; a cap of 0 is used up. */
+export function capUsedPercent(answered: number, cap: number): number {
+  if (cap <= 0) return 100;
+  return Math.round((answered * 1000) / cap) / 10;
+}

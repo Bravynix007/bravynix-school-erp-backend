@@ -6,7 +6,10 @@ import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
 import { AppConfig } from '../../config/app-config.js';
 import { DatabaseService, type TenantContext } from '../../platform/database/index.js';
-import { ChildContexts } from '../../platform/tenancy/index.js';
+import { GrantDirectory } from '../../platform/identity/index.js';
+import { Notifications } from '../../platform/notifications/index.js';
+import { ChildContexts, InstitutionDirectory } from '../../platform/tenancy/index.js';
+import { capNotice } from './ai-cap.notice.js';
 import { AiModel, type AiHistoryMessage } from './ai-model.js';
 import { AiChatRepository } from './ai-chat.repository.js';
 import { historyOf, PROMPT_VERSION, systemPrompt } from './ai-prompt.js';
@@ -14,6 +17,7 @@ import { AiSettingsRepository } from './ai-settings.repository.js';
 import {
   AiCallOutcome,
   AiSender,
+  capLevelsReached,
   estimateCostInr,
   monthStartOf,
   remainingQuestions,
@@ -80,6 +84,9 @@ export class AiAskService {
     private readonly model: AiModel,
     private readonly config: AppConfig,
     private readonly clock: Clock,
+    private readonly grants: GrantDirectory,
+    private readonly institutions: InstitutionDirectory,
+    private readonly notifications: Notifications,
   ) {}
 
   /**
@@ -248,12 +255,67 @@ export class AiAskService {
       );
       await this.chat.release(tx, prepared.reservationId);
     });
+    await this.noticeCaps(prepared, answeredAt);
     return {
       question: { ...question, createdAt: question.createdAt.toISOString() },
       answer: { ...answer, createdAt: answeredAt.toISOString() },
       suggestions: prepared.suggestions,
       remainingToday: remainingQuestions(prepared.dailyLimit, prepared.askedBefore + 1),
     };
+  }
+
+  /**
+   * After an answer is stored: tells the Owners and Admins, once, that the school's questions this month reached 80%
+   * and then all of its cap (API design 10.28a). A question that crosses a line claims its notice, and the others find
+   * it claimed, so one notice goes out whatever the order of answers. The answer is already stored, so a failure here
+   * is logged and changes nothing for the parent.
+   */
+  private async noticeCaps(prepared: PreparedQuestion, at: Date): Promise<void> {
+    try {
+      const school: TenantContext = {
+        ...prepared.tenant,
+        societyId: prepared.societyId,
+        institutionIds: [prepared.institutionId],
+      };
+      const month = monthStartOf(prepared.today);
+      const levels = await this.database.transaction(school, async (tx) => {
+        const settings = await this.settings.settingsOf(tx, prepared.institutionId);
+        const cap = settings?.monthlyQuestionCap ?? this.config.env.AI_DEFAULT_MONTHLY_QUESTIONS;
+        const used = await this.settings.questionsBetween(
+          tx,
+          prepared.institutionId,
+          month,
+          prepared.today,
+        );
+        return capLevelsReached(used, cap);
+      });
+      if (levels.length === 0) return;
+      // Asked before the claiming transaction opens: the read takes a connection of its own.
+      const admins = await this.grants.adminIdsOf(prepared.societyId, prepared.institutionId);
+      await this.database.transaction(school, async (tx) => {
+        for (const level of levels) {
+          if (!(await this.chat.claimCapNotice(tx, prepared.studentId, month, level))) continue;
+          const names = await this.institutions.names(tx, [prepared.institutionId]);
+          await this.notifications.notify(
+            tx,
+            capNotice(
+              {
+                societyId: prepared.societyId,
+                institutionId: prepared.institutionId,
+                institutionName: names.get(prepared.institutionId)?.name ?? '',
+                month,
+                level,
+                at,
+              },
+              admins,
+            ),
+            prepared.personId,
+          );
+        }
+      });
+    } catch (error) {
+      this.log.warn(`The notice of the school's AI limit could not be sent: ${String(error)}`);
+    }
   }
 
   private call(

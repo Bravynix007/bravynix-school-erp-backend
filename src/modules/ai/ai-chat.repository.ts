@@ -66,6 +66,22 @@ export class AiChatRepository {
     };
   }
 
+  /**
+   * Claims the notice that this Institution's questions reached `level` percent of the cap in this month: true for the
+   * one question that wins the claim and must send it, false for every other (migration 0082).
+   */
+  async claimCapNotice(
+    tx: Tx,
+    studentId: string,
+    monthStart: string,
+    level: number,
+  ): Promise<boolean> {
+    const { rows } = await sql<{ claimed: boolean }>`
+      select ai_claim_cap_notice(${studentId}::uuid, ${monthStart}::date, ${level}::smallint) as claimed
+    `.execute(tx);
+    return rows[0]!.claimed;
+  }
+
   /** Gives the place back, in the transaction that records the call (or alone when the call cannot be recorded). */
   async release(tx: Tx, reservationId: string): Promise<void> {
     await sql`select ai_release_question(${reservationId}::uuid)`.execute(tx);
