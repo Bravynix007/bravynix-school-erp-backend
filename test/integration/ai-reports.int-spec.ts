@@ -285,6 +285,12 @@ describe('AI reports (PRD 7.15)', () => {
           'VALIDATION_FAILED',
         ],
         [
+          'a null comment',
+          { studentId: asha.id, messageId: answerId, reason: 3, comment: null },
+          400,
+          'VALIDATION_FAILED',
+        ],
+        [
           'a blank comment',
           { studentId: asha.id, messageId: answerId, reason: 3, comment: '  ' },
           400,
@@ -454,6 +460,8 @@ describe('AI reports (PRD 7.15)', () => {
       });
       const noNote = await move(made.id, { version: 2, reportStatus: 3 });
       expect([noNote.status, noNote.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      const nullNote = await move(made.id, { version: 2, reportStatus: 3, resolutionNote: null });
+      expect([nullNote.status, nullNote.body.code]).toEqual([400, 'VALIDATION_FAILED']);
       const stale = await move(made.id, { version: 1, reportStatus: 3, resolutionNote: 'Fixed' });
       expect([stale.status, stale.body.code]).toEqual([409, 'VERSION_CONFLICT']);
       const resolved = await move(made.id, {
@@ -503,6 +511,85 @@ describe('AI reports (PRD 7.15)', () => {
         (await move(made.id, { version: 1, reportStatus: 3, resolutionNote: 'Answer was right' }))
           .status,
       ).toBe(200);
+    });
+
+    it('makes a move wait for another that holds the report, and then answers 409 to the stale one', async () => {
+      const made = await reported();
+      let release!: () => void;
+      const open = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked!: () => void;
+      const taken = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      // Another screen's move is half done: the row is changed (version 2) and not yet committed.
+      const holder = ownerDb.transaction().execute(async (tx) => {
+        await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+        await sql`update ai_reports set report_status = 2 where id = ${made.id}`.execute(tx);
+        locked();
+        await open;
+      });
+      await taken;
+      const pending = move(made.id, { version: 1, reportStatus: 3, resolutionNote: 'Too late' });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      release();
+      await holder;
+      const res = await pending;
+      expect([res.status, res.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+      const [row] = await stored();
+      expect(row!.reported_answer).not.toBeNull();
+    });
+
+    it('moves the version of a report and of an Institution’s AI settings with every change', async () => {
+      const made = await reported();
+      const versions = () =>
+        ownerDb.transaction().execute(async (tx) => {
+          await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+          const reportRow = await sql<{
+            version: number;
+          }>`select version from ai_reports where id = ${made.id}`.execute(tx);
+          const settings = await sql<{
+            version: number;
+          }>`select version from ai_institution_settings where institution_id = ${institutionId}`.execute(
+            tx,
+          );
+          return [reportRow.rows[0]!.version, settings.rows[0]?.version];
+        });
+      await ownerDb.transaction().execute(async (tx) => {
+        await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+        await sql`insert into ai_institution_settings (institution_id, society_id) values (${institutionId}, ${societyId})`.execute(
+          tx,
+        );
+      });
+      expect(await versions()).toEqual([1, 1]);
+      await ownerDb.transaction().execute(async (tx) => {
+        await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+        await sql`update ai_reports set report_status = 2 where id = ${made.id}`.execute(tx);
+        await sql`update ai_institution_settings set monthly_question_cap = 7 where institution_id = ${institutionId}`.execute(
+          tx,
+        );
+      });
+      expect(await versions()).toEqual([2, 2]);
+    });
+
+    it('tells every active Super Admin by email, and none whose grant was revoked', async () => {
+      const sa2 = personaByKey('SA2');
+      const setRevoked = (revoked: boolean) =>
+        ownerDb.transaction().execute(async (tx) => {
+          await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+          await sql`update role_assignments set revoked_at = ${revoked ? new Date() : null}
+            where user_id = ${sa2.id} and role_code = 1`.execute(tx);
+        });
+      await setRevoked(true);
+      try {
+        await reported();
+        await t.app.get(BackgroundMailer).flush();
+        const mails = t.email.all().filter((mail) => mail.template === 'ai-report-new');
+        expect(mails.map((mail) => mail.to)).toEqual([superAdmin.email]);
+      } finally {
+        await setRevoked(false);
+      }
     });
 
     it('lets only Super Admin move a report', async () => {

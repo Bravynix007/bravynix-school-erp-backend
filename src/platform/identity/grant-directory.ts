@@ -171,7 +171,7 @@ export class GrantDirectory {
   }
 
   /** The people with an active Super Admin grant, by name: whom a platform notice by email reaches. */
-  async superAdmins(): Promise<SocietyOwner[]> {
+  async superAdmins(): Promise<AccountHolder[]> {
     const rows = await this.database.db
       .selectFrom('role_assignments as grant')
       .innerJoin('users', 'users.id', 'grant.user_id')
@@ -348,9 +348,12 @@ export interface OwnerGrant extends SocietyOwner {
   grantedAt: Date;
 }
 
-export interface SocietyOwner {
+/** A person with an account, by name, as a notice by email needs them. */
+export interface AccountHolder {
   id: string;
   email: string;
   displayName: string;
   accountStatus: number;
 }
+
+export type SocietyOwner = AccountHolder;
