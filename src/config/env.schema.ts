@@ -154,6 +154,20 @@ export const envSchema = z
 
     /** Questions one parent account may ask the assistant about one child in an India day (PRD 7.15; API design 10.24). */
     AI_DAILY_QUESTION_LIMIT: z.coerce.number().int().min(1).max(1000).default(20),
+    /** The assistant's model: `gemini` (Gemini through Genkit, needs `GEMINI_API_KEY`) or `fake` (development and tests). */
+    AI_DRIVER: z.enum(['fake', 'gemini']).default('fake'),
+    /** The Gemini key. Only in the secret store of the deployment, never in the repository or the app (SDD 13.6). */
+    GEMINI_API_KEY: z.string().min(1).optional(),
+    AI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+    /** How long one answer may take before the question is given up (API design 10.24: 25 seconds). */
+    AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(25000),
+    /** Questions a month for an Institution that has no cap of its own (PRD decision 39). */
+    AI_DEFAULT_MONTHLY_QUESTIONS: z.coerce.number().int().min(0).max(1000000).default(3000),
+    /** The emergency switch for the whole platform: the assistant answers 503 `AI_PAUSED`. */
+    AI_PAUSED: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
 
     /** Serve the OpenAPI document at /docs. Never on in production. */
     OPENAPI_UI: z
@@ -170,6 +184,20 @@ export const envSchema = z
       });
     }
     const deployed = env.NODE_ENV === 'staging' || env.NODE_ENV === 'production';
+    if (env.AI_DRIVER === 'gemini' && !env.GEMINI_API_KEY) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['GEMINI_API_KEY'],
+        message: 'is required when AI_DRIVER=gemini',
+      });
+    }
+    if (deployed && env.AI_DRIVER === 'fake') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_DRIVER'],
+        message: 'must be gemini in staging and production: the fake driver answers nothing real',
+      });
+    }
     if (
       env.PUSH_DRIVER === 'firebase' &&
       !env.FIREBASE_SERVICE_ACCOUNT_JSON &&

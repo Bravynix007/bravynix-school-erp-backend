@@ -49,6 +49,12 @@ const en: Catalogue = {
   RATE_LIMITED: 'Too many requests, please try again shortly',
   INTERNAL_ERROR: 'Something went wrong',
   SERVICE_UNAVAILABLE: 'The service is temporarily unavailable, please try again',
+  // The AI assistant (API design 10.24)
+  AI_DISABLED: 'The assistant is not available for this school.',
+  AI_DAILY_LIMIT: 'Daily query limit reached.',
+  AI_MONTHLY_LIMIT: 'Monthly AI limit reached for this school.',
+  AI_PAUSED: 'The assistant is paused for now, please try again later.',
+  AI_UNAVAILABLE: 'The assistant is busy, please try again.',
   // Login (API design 6.2, 10.1, 10.2)
   OTP_SENT_IF_REGISTERED: 'If this email is registered, a code has been sent',
   OTP_RESEND_TOO_SOON: 'Please wait a minute before asking for another code',

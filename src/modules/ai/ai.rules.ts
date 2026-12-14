@@ -16,3 +16,31 @@ export const MAX_QUESTION_LENGTH = 1000;
 /** How many more questions a parent account may ask about a child today, never below zero. */
 export const remainingQuestions = (dailyLimit: number, askedToday: number): number =>
   Math.max(0, dailyLimit - askedToday);
+
+const IST_OFFSET_MS = 330 * 60_000;
+
+/** Whole seconds from `now` to the next 00:00 in India (the daily limit starts again), at least 1. */
+export function secondsUntilIstMidnight(now: Date): number {
+  const ist = now.getTime() + IST_OFFSET_MS;
+  const day = 86_400_000;
+  return Math.max(1, Math.ceil((day - (ist % day)) / 1000));
+}
+
+/** Whole seconds from `now` to 00:00 India time on the 1st of the next month (the monthly cap starts again), at least 1. */
+export function secondsUntilIstNextMonth(now: Date): number {
+  const ist = new Date(now.getTime() + IST_OFFSET_MS);
+  const next = Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth() + 1, 1);
+  return Math.max(1, Math.ceil((next - ist.getTime()) / 1000));
+}
+
+/** The first day (`YYYY-MM-01`) of the month of a `YYYY-MM-DD` date. */
+export const monthStartOf = (date: string): string => `${date.slice(0, 7)}-01`;
+
+/**
+ * What a call cost, in rupees, as an estimate for the Super Admin's usage page: Gemini 2.5 Flash at about 0.30 and
+ * 2.50 US dollars a million tokens in and out, at 84 rupees a dollar (Assumed; not a bill).
+ */
+export function estimateCostInr(inputTokens: number, outputTokens: number): number {
+  const inr = (inputTokens * 25.2 + outputTokens * 210) / 1_000_000;
+  return Math.round(inr * 1_000_000) / 1_000_000;
+}

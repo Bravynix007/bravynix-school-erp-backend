@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { sql, type Selectable } from 'kysely';
+import { sql, type Insertable, type Selectable } from 'kysely';
 import type { Tx } from '../../platform/database/index.js';
 import type { AiChatMessagesTable } from './ai.tables.js';
 
@@ -36,4 +36,39 @@ export class AiChatRepository {
     }>`select ai_questions_today(${studentId}, ${chatDate}::date) as asked`.execute(tx);
     return rows[0]!.asked;
   }
+
+  /** The question and its answer of one call, stored once the answer is complete. */
+  async insertPair(tx: Tx, rows: readonly NewAiChatMessage[]): Promise<void> {
+    await tx
+      .insertInto('ai_chat_messages')
+      .values([...rows])
+      .execute();
+  }
+
+  /**
+   * One call to the model, written to the usage log and added to the Institution's day by the definer function
+   * (the app role cannot write those tables, DDD 9.11). Only an answered call counts as a question.
+   */
+  async recordCall(tx: Tx, call: AiCallRecord): Promise<void> {
+    await sql`
+      select ai_record_call(${call.studentId}, ${call.usageDate}::date, ${call.model}, ${call.promptVersion}::smallint,
+        ${call.inputTokens}, ${call.outputTokens}, ${call.costInr}, ${call.outcome}::smallint, ${call.at})
+    `.execute(tx);
+  }
+}
+
+export type NewAiChatMessage = Insertable<AiChatMessagesTable>;
+
+export interface AiCallRecord {
+  studentId: string;
+  /** The India date of the call. */
+  usageDate: string;
+  model: string;
+  promptVersion: number;
+  inputTokens: number;
+  outputTokens: number;
+  costInr: number;
+  /** `AiCallOutcome`. */
+  outcome: number;
+  at: Date;
 }
