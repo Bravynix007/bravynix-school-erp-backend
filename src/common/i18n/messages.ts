@@ -53,6 +53,7 @@ const en: Catalogue = {
   AI_DISABLED: 'The assistant is not available for this school.',
   AI_DAILY_LIMIT: 'Daily query limit reached.',
   AI_MONTHLY_LIMIT: 'Monthly AI limit reached for this school.',
+  ALREADY_REPORTED: 'You have already reported this answer.',
   AI_PAUSED: 'The assistant is paused for now, please try again later.',
   AI_UNAVAILABLE: 'The assistant is busy, please try again.',
   // Login (API design 6.2, 10.1, 10.2)

@@ -7,17 +7,25 @@ import { FeesModule } from '../fees/index.js';
 import { PeopleModule } from '../people/index.js';
 import { TimetableModule } from '../timetable/index.js';
 import { AppConfig } from '../../config/app-config.js';
+import { NotificationsModule } from '../../platform/notifications/index.js';
 import { AiAskService } from './ai-ask.service.js';
 import { AiChatRepository } from './ai-chat.repository.js';
 import { AiModel } from './ai-model.js';
 import { AiSettingsRepository } from './ai-settings.repository.js';
 import { FakeAiModel } from './fake-ai-model.js';
 import { GenkitGeminiModel } from './genkit-gemini-model.js';
+import { AiReportController } from './ai-report.controller.js';
+import { AiReportRepository } from './ai-report.repository.js';
+import { AiReportFigures, AiReportService } from './ai-report.service.js';
+import { PlatformAiReportController } from './platform-ai-report.controller.js';
 import { AiController } from './ai.controller.js';
 import { AiService } from './ai.service.js';
 import { ChildSummaryService } from './child-summary.service.js';
 
-/** The AI assistant for students and parents (PRD 7.15): it answers from one child's summary, never from the open web. */
+/**
+ * The AI assistant for students and parents (PRD 7.15): it answers from one child's summary, never from the open web;
+ * a parent can report an answer, and Super Admin settles the reports.
+ */
 @Module({
   imports: [
     AttendanceModule,
@@ -25,15 +33,19 @@ import { ChildSummaryService } from './child-summary.service.js';
     EventsModule,
     ExamsModule,
     FeesModule,
+    NotificationsModule,
     PeopleModule,
     TimetableModule,
   ],
-  controllers: [AiController],
+  controllers: [AiController, AiReportController, PlatformAiReportController],
   providers: [
     AiChatRepository,
     AiSettingsRepository,
     AiService,
     AiAskService,
+    AiReportRepository,
+    AiReportService,
+    AiReportFigures,
     ChildSummaryService,
     {
       provide: AiModel,
@@ -44,6 +56,6 @@ import { ChildSummaryService } from './child-summary.service.js';
           : new FakeAiModel(),
     },
   ],
-  exports: [AiModel],
+  exports: [AiModel, AiReportFigures],
 })
 export class AiModule {}

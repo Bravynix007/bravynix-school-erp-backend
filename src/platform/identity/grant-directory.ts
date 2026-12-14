@@ -170,6 +170,30 @@ export class GrantDirectory {
     }));
   }
 
+  /** The people with an active Super Admin grant, by name: whom a platform notice by email reaches. */
+  async superAdmins(): Promise<SocietyOwner[]> {
+    const rows = await this.database.db
+      .selectFrom('role_assignments as grant')
+      .innerJoin('users', 'users.id', 'grant.user_id')
+      .select([
+        'users.id',
+        'users.email',
+        'users.first_name',
+        'users.last_name',
+        'users.account_status',
+      ])
+      .where('grant.role_code', '=', 1)
+      .where('grant.revoked_at', 'is', null)
+      .orderBy('users.id')
+      .execute();
+    return rows.map((row) => ({
+      id: row.id,
+      email: row.email,
+      displayName: personName(row.first_name, row.last_name) ?? row.email,
+      accountStatus: reportedStatus(row.account_status),
+    }));
+  }
+
   /**
    * Every active Society Owner grant, a page at a time (PLT-11). `q` matches the
    * person's name or email, ignoring case.

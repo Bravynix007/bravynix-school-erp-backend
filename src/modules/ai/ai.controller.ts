@@ -5,23 +5,27 @@ import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
 import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
+import type { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { RawResponse } from '../../common/http/raw-response.decorator.js';
 import { message } from '../../common/i18n/messages.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
 import { AiAskService, AiCancelled } from './ai-ask.service.js';
+import { ReportAnswerDto } from './ai-report.dto.js';
+import { AiReportService } from './ai-report.service.js';
 import { AiChildQueryDto, AskQuestionDto } from './ai.dto.js';
 import type { AiConversationResource, AiSuggestionsResource } from './ai.resource.js';
 import { AiService } from './ai.service.js';
 
-/** AI-01 to AI-03 (API design 10.23a, 10.24): the assistant's chat of today, its suggested questions, and asking it. */
+/** AI-01 to AI-04 (API design 10.23a to 10.25): the assistant's chat of today, its suggested questions, asking it, and reporting an answer. */
 @ApiTags('AI assistant')
 @Controller('ai')
 export class AiController {
   constructor(
     private readonly ai: AiService,
     private readonly asking: AiAskService,
+    private readonly reports: AiReportService,
   ) {}
 
   @Policy({
@@ -95,5 +99,19 @@ export class AiController {
       }
     }
     res.end();
+  }
+
+  @Policy({
+    roles: [RoleCode.StudentParent],
+    scope: 'institution',
+    operationId: 'AI-04',
+    rule: 'Reports an answer from the caller’s own chat of today about their own child, with a reason and a comment (required for Other); copies the chat up to the answer into the report, tells the Owners and Admins in scope by notice and every Super Admin by email; 404 for another child or a message that is not an answer in today’s chat; 409 ALREADY_REPORTED',
+  })
+  @Post('reports')
+  report(
+    @CurrentPrincipal() principal: Principal,
+    @Body() body: ReportAnswerDto,
+  ): Promise<ApiResult<{ id: string; reportStatus: number; createdAt: string }>> {
+    return this.reports.report(principal, body);
   }
 }
