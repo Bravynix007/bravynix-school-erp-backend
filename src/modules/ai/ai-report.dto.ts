@@ -5,6 +5,7 @@ import { DEFAULT_LIMIT, MAX_LIMIT } from '../../common/pagination/pagination.js'
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
+import { WhenPresent } from '../../common/validation/when-present.js';
 import { MAX_REPORT_COMMENT, MAX_RESOLUTION_NOTE } from './ai-report.rules.js';
 import { AiReportReason, AiReportStatus } from './ai.rules.js';
 
@@ -36,7 +37,7 @@ export class ReportAnswerDto {
     maxLength: MAX_REPORT_COMMENT,
     description: 'Required when the reason is 3',
   })
-  @IsOptional()
+  @WhenPresent()
   @IsString()
   @Length(1, MAX_REPORT_COMMENT)
   @NotBlank()
@@ -100,7 +101,7 @@ export class ChangeAiReportStatusDto extends VersionDto {
     maxLength: MAX_RESOLUTION_NOTE,
     description: 'Required for 3, not allowed for 2',
   })
-  @IsOptional()
+  @WhenPresent()
   @IsString()
   @Length(1, MAX_RESOLUTION_NOTE)
   @NotBlank()
