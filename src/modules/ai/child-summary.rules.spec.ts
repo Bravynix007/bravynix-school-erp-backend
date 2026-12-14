@@ -97,6 +97,12 @@ describe('scrub', () => {
     );
   });
 
+  it('leaves a one-letter part of the name alone, so an initial does not rename every letter', () => {
+    expect(scrub('K went home with Sharma and k too', ['K Sharma'])).toBe(
+      'K went home with the student and k too',
+    );
+  });
+
   it('takes out a name given with a title and a street address', () => {
     expect(scrub('Ask Ravi sir or Mrs Rao; bring the form to 14 MG Road, Indiranagar')).toBe(
       'Ask a teacher or a teacher; bring the form to an address',
@@ -216,6 +222,14 @@ describe('suggestionsOf', () => {
     expect(suggestionsOf(facts)).not.toContain('When is my next exam?');
     facts.upcomingExams = [{ name: 'On now', startDate: '2026-11-15', endDate: '2026-11-19' }];
     expect(suggestionsOf(facts)).toContain('When is my next exam?');
+  });
+
+  it('counts an exam exactly seven days ahead as coming up, and one eight days ahead as not', () => {
+    const facts = full();
+    facts.upcomingExams = [{ name: 'Unit test', startDate: '2026-11-24', endDate: '2026-11-24' }];
+    expect(suggestionsOf(facts)).toContain('When is my next exam?');
+    facts.upcomingExams = [{ name: 'Unit test', startDate: '2026-11-25', endDate: '2026-11-25' }];
+    expect(suggestionsOf(facts)).not.toContain('When is my next exam?');
   });
 
   it('puts the fee and exam questions first and keeps one general question with both', () => {

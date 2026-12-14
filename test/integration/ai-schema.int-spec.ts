@@ -415,6 +415,28 @@ describe('AI schema (DDD 9.11)', () => {
       }
     });
 
+    it('leaves out a call of the next India day, and counts it on that day', async () => {
+      const child = seededStudentId('C-A1-one');
+      await sql`select maintenance.ensure_ai_usage_event_partitions(date_trunc('month', ${today})::date, 1)`.execute(
+        ownerDb,
+      );
+      const counts = await rolledBack(parentA, async (tx) => {
+        // An answered call at 01:00 on the next India day.
+        await sql`
+          select ai_record_call(${child}, ${today} + 1, 'gemini-2.5-flash', 1::smallint, 1, 1, 0, 1::smallint,
+            ((${today} + 1)::timestamp at time zone 'Asia/Kolkata') + interval '1 hour')
+        `.execute(tx);
+        const countOn = async (day: unknown) =>
+          (
+            await sql<{
+              n: number;
+            }>`select ai_questions_today(${child}, ${day}) as n`.execute(tx)
+          ).rows[0]!.n;
+        return [await countOn(today), await countOn(sql`${today} + 1`)];
+      });
+      expect(counts).toEqual([1, 1]);
+    });
+
     it('is written for a child of the caller only, by a parent only', async () => {
       const own = parentA.childIds![0]!;
       const other = seededStudentId('C-B1-one');
@@ -493,6 +515,18 @@ describe('AI schema (DDD 9.11)', () => {
       ).toEqual([[a1.id, true, 500]]);
       expect(await read(schoolOfB, 'ai_institution_settings')).toHaveLength(1);
       expect(await read(superAdmin, 'ai_institution_settings')).toHaveLength(2);
+    });
+
+    it('are read inside the caller’s own Institution only, not in another Institution of the same Society', async () => {
+      expect(
+        (await read(adminA1, 'ai_institution_settings')).map((row) => row.institution_id),
+      ).toEqual([a1.id]);
+      // The Admin of the other Institution of Society A sees none: the row is another Institution's.
+      expect(await read(adminA2, 'ai_institution_settings')).toEqual([]);
+      // The Owner of both sees the row of the Institution that has one.
+      expect(
+        (await read(ownerA, 'ai_institution_settings')).map((row) => row.institution_id),
+      ).toEqual([a1.id]);
     });
 
     it('refuses a cap below 0 or above 1,000,000', async () => {
@@ -586,6 +620,30 @@ describe('AI schema (DDD 9.11)', () => {
       expect(dropped.rows[0]!.dropped).toBe(1);
       expect(await exists('ai_usage_events_2025_01')).toBe(false);
       expect(await read(superAdmin, 'ai_usage_events')).not.toEqual([]);
+    });
+
+    it('keeps the month that holds the day 13 months back, and drops the month before it', async () => {
+      const { rows } = await sql<{ keep: string; gone: string; first: string }>`
+        select to_char(date_trunc('month', now() - make_interval(months => 13)), 'YYYY_MM') as keep,
+          to_char(date_trunc('month', now() - make_interval(months => 14)), 'YYYY_MM') as gone,
+          to_char(date_trunc('month', now() - make_interval(months => 14)), 'YYYY-MM-DD') as first
+      `.execute(ownerDb);
+      const { keep, gone, first } = rows[0]!;
+      await sql`select maintenance.ensure_ai_usage_event_partitions(${first}::date, 1)`.execute(
+        ownerDb,
+      );
+      expect(await exists(`ai_usage_events_${gone}`)).toBe(true);
+      expect(await exists(`ai_usage_events_${keep}`)).toBe(true);
+      await sql`select maintenance.drop_ai_usage_event_partitions(13)`.execute(ownerDb);
+      expect(await exists(`ai_usage_events_${gone}`)).toBe(false);
+      expect(await exists(`ai_usage_events_${keep}`)).toBe(true);
+      // Longer keeps both.
+      await sql`select maintenance.ensure_ai_usage_event_partitions(${first}::date, 0)`.execute(
+        ownerDb,
+      );
+      await sql`select maintenance.drop_ai_usage_event_partitions(14)`.execute(ownerDb);
+      expect(await exists(`ai_usage_events_${gone}`)).toBe(true);
+      await sql`select maintenance.drop_ai_usage_event_partitions(13)`.execute(ownerDb);
     });
 
     it('refuses to keep the usage log for less than 13 months', async () => {

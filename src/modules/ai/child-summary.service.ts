@@ -1,7 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { addDays } from '../../common/time/calendar-days.js';
-import { Clock } from '../../common/time/clock.js';
+import { Clock, toIstDate } from '../../common/time/clock.js';
 import { ChildContexts } from '../../platform/tenancy/index.js';
 import { DiaryService } from '../diary/index.js';
 import { EventService } from '../events/index.js';
@@ -231,7 +231,7 @@ export class ChildSummaryService {
       ...stars,
       recent: achievements
         .slice(0, STARS)
-        .map((star) => ({ tier: star.tier, date: star.createdAt.slice(0, 10) })),
+        .map((star) => ({ tier: star.tier, date: toIstDate(new Date(star.createdAt)) })),
     };
   }
 }
