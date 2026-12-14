@@ -34,7 +34,7 @@ export interface AiUsageRow {
 /** The per-Institution use of the month for PLT-46, from `ai_usage_daily` and the settings; never chat text. */
 @Injectable()
 export class AiUsageRepository {
-  /** One page of the active Institutions, the largest first by the sort asked; a cap of 0 counts as used up. */
+  /** One page of the active Institutions, the largest first by the sort asked; a cap of 0 counts as used up (100%). */
   async page(
     tx: Tx,
     filter: AiUsageFilter,
@@ -44,7 +44,7 @@ export class AiUsageRepository {
   ): Promise<AiUsageRow[]> {
     const primary =
       order === 'capUsedPercent'
-        ? sql`(case when effective_cap <= 0 then 100 else questions_month::numeric / effective_cap end) desc`
+        ? sql`(case when effective_cap <= 0 then 100 else questions_month * 100.0 / effective_cap end) desc`
         : sql`questions_month desc`;
     const { rows } = await sql<AiUsageRow>`
       ${this.base(filter)}

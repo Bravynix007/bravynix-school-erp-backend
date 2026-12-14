@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
+import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { JobRunner } from '../../src/platform/jobs/index.js';
@@ -88,6 +90,15 @@ describe('AI usage and caps (PRD 7.15)', () => {
     const res = succeeded(await usage(query), 200, 'usage');
     return (res.body.data as unknown as UsageRow[]).find((row) => row.institutionId === id)!;
   };
+  const listed = async () =>
+    (succeeded(await usage(), 200, 'usage').body.data as unknown as UsageRow[]).map(
+      (row) => row.institutionId,
+    );
+  const setStatus = (table: 'institutions' | 'societies', id: string, status: number) =>
+    ownerDb.transaction().execute(async (tx) => {
+      await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+      await sql`update ${sql.table(table)} set status = ${status} where id = ${id}`.execute(tx);
+    });
   const notices = async (token: string) =>
     (
       await Promise.all(
@@ -226,6 +237,41 @@ describe('AI usage and caps (PRD 7.15)', () => {
       expect((await rowOf(otherInstitutionId)).capUsedPercent).toBe(100);
     });
 
+    it('sorts an Institution over its cap before one whose cap is zero', async () => {
+      // Two answers against a cap of one is 200%; a cap of zero is 100%. Both are percent, so 200% leads.
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 1 }), 200, 'set');
+      succeeded(await patch(otherInstitutionId, { version: 1, monthlyQuestionCap: 0 }), 200, 'set');
+      // Two answers are recorded as the parent's own call would record them.
+      for (const at of [`${TODAY}T05:00:00Z`, `${TODAY}T05:00:05Z`]) {
+        await t.app
+          .get(DatabaseService)
+          .transaction({ personId: owner.person, roleCode: 5, childIds: [asha.id] }, (tx) =>
+            sql`select ai_record_call(${asha.id}, ${TODAY}::date, 'fake-model', 1::smallint, 1, 1, 0, 1::smallint, ${at}::timestamptz)`.execute(
+              tx,
+            ),
+          );
+      }
+      const rows = succeeded(await usage('&sort=capUsedPercent'), 200, 'usage').body
+        .data as unknown as UsageRow[];
+      expect(rows.map((row) => [row.institutionId, row.capUsedPercent])).toEqual([
+        [institutionId, 200],
+        [otherInstitutionId, 100],
+      ]);
+    });
+
+    it('lists only active Institutions of active Societies, and says 404 to PLT-47 for the others', async () => {
+      expect((await listed()).toSorted()).toEqual([institutionId, otherInstitutionId].toSorted());
+      await setStatus('institutions', otherInstitutionId, 0);
+      expect(await listed()).toEqual([institutionId]);
+      expect((await patch(otherInstitutionId, { version: 1, aiEnabled: false })).status).toBe(404);
+      // A deactivated Society takes its Institutions out of the list, whatever their own state.
+      await setStatus('societies', societyId, 0);
+      expect(await listed()).toEqual([]);
+      expect((await patch(institutionId, { version: 1, aiEnabled: false })).status).toBe(404);
+      await setStatus('societies', societyId, 1);
+      await setStatus('institutions', otherInstitutionId, 1);
+    });
+
     it('pages the list', async () => {
       const page = succeeded(await usage('&limit=1&page=2'), 200, 'usage');
       expect(page.body.meta).toMatchObject({ page: 2, limit: 1, totalItems: 2, totalPages: 2 });
@@ -315,6 +361,35 @@ describe('AI usage and caps (PRD 7.15)', () => {
       expect((await rowOf(institutionId)).version).toBe(2);
     });
 
+    it('makes a change wait for another that holds the settings, and then answers 409 to the stale one', async () => {
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 10 }), 200, 'set');
+      let release!: () => void;
+      const open = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked!: () => void;
+      const taken = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      // Another screen's change is half done: the row is changed (version 3) and not yet committed.
+      const holder = ownerDb.transaction().execute(async (tx) => {
+        await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+        await sql`update ai_institution_settings set monthly_question_cap = 20 where institution_id = ${institutionId}`.execute(
+          tx,
+        );
+        locked();
+        await open;
+      });
+      await taken;
+      const pending = patch(institutionId, { version: 2, monthlyQuestionCap: 30 });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      release();
+      await holder;
+      const res = await pending;
+      expect([res.status, res.body.code]).toEqual([409, 'VERSION_CONFLICT']);
+      expect(await rowOf(institutionId)).toMatchObject({ monthlyQuestionCap: 20, version: 3 });
+    });
+
     it('refuses what is not a setting', async () => {
       const cases: [string, object, number][] = [
         ['no version', { monthlyQuestionCap: 5 }, 400],
@@ -385,6 +460,47 @@ describe('AI usage and caps (PRD 7.15)', () => {
       await drain();
       expect(await notices(owner.token)).toHaveLength(2);
       expect((await rowOf(institutionId)).capUsedPercent).toBe(100);
+    });
+
+    it('says nothing more at a later answer that is still under the next line', async () => {
+      succeeded(await patch(institutionId, { version: 1, monthlyQuestionCap: 10 }), 200, 'set');
+      for (let n = 1; n <= 8; n++) await ask();
+      await drain();
+      expect(await notices(owner.token)).toHaveLength(1);
+      // The ninth answer is 90%: past the 80% line already told, short of the 100% line. The clock moved on, so a
+      // repeated notice would be a second one in the inbox.
+      await ask();
+      await drain();
+      expect(await notices(owner.token)).toHaveLength(1);
+      expect(await notices(admin.token)).toHaveLength(1);
+    });
+
+    it('claims a notice only for a child of the caller', async () => {
+      const database = t.app.get(DatabaseService);
+      const month = `${TODAY.slice(0, 7)}-01`;
+      const claim = (
+        tenant: { personId: string; roleCode: number; childIds?: string[] },
+        student: string,
+      ) =>
+        database.transaction(tenant, (tx) =>
+          sql`select ai_claim_cap_notice(${student}::uuid, ${month}::date, 80::smallint)`.execute(
+            tx,
+          ),
+        );
+      // Another family's child, a child that does not exist, and a caller who is not a parent.
+      await expect(
+        claim({ personId: owner.person, roleCode: 5, childIds: [randomUUID()] }, asha.id),
+      ).rejects.toMatchObject({ code: '42501' });
+      await expect(
+        claim({ personId: owner.person, roleCode: 5, childIds: [asha.id] }, randomUUID()),
+      ).rejects.toMatchObject({ code: '42501' });
+      await expect(claim({ personId: owner.person, roleCode: 4 }, asha.id)).rejects.toMatchObject({
+        code: '42501',
+      });
+      // The guardian's own child claims it, once.
+      const own = { personId: owner.person, roleCode: 5, childIds: [asha.id] };
+      expect((await claim(own, asha.id)).rows[0]).toEqual({ ai_claim_cap_notice: true });
+      expect((await claim(own, asha.id)).rows[0]).toEqual({ ai_claim_cap_notice: false });
     });
 
     it('says nothing for a cap of zero', async () => {
