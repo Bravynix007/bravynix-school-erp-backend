@@ -161,7 +161,7 @@ describe('AI schema (DDD 9.11)', () => {
   const record = (tenant: TenantContext, studentId: string, outcome: number) =>
     rolledBack(tenant, async (tx) => {
       await sql`
-        select ai_record_call(${studentId}, ${today}, 'gemini-2.5-flash', 1::smallint, 100, 20, 0.001, ${outcome}::smallint)
+        select ai_record_call(${studentId}, ${today}, 'gemini-2.5-flash', 1::smallint, 100, 20, 0.001, ${outcome}::smallint, now())
       `.execute(tx);
       const day = await sql<{ question_count: number; input_tokens: string }>`
         select question_count, input_tokens::text from ai_usage_daily where institution_id = ${a1.id}
@@ -365,6 +365,53 @@ describe('AI schema (DDD 9.11)', () => {
         const done = await record(schoolOfA, seededStudentId('C-A1-one'), outcome);
         expect(done.day).toEqual({ question_count: 3, input_tokens: '1900' });
         expect(done.last.call_outcome).toBe(outcome);
+      }
+    });
+
+    it('is counted for a child over every guardian who asked, by answered questions only', async () => {
+      const child = seededStudentId('C-A1-one');
+      const counted = await rolledBack(schoolOfA, async (tx) => {
+        const count = async () =>
+          (await sql<{ n: number }>`select ai_questions_today(${child}, ${today}) as n`.execute(tx))
+            .rows[0]!.n;
+        const call = (outcome: number) =>
+          sql`select ai_record_call(${child}, ${today}, 'gemini-2.5-flash', 1::smallint, 1, 1, 0, ${outcome}::smallint, now())`.execute(
+            tx,
+          );
+        const before = await count();
+        await call(1);
+        await call(2);
+        await sql`select set_config('app.person_id', ${personaByKey('P-cross').id}, true)`.execute(
+          tx,
+        );
+        await call(1);
+        await call(3);
+        return [before, await count()];
+      });
+      expect(counted).toEqual([1, 3]);
+    });
+
+    it('is counted for a child of the caller only, by a parent only, and per India day', async () => {
+      const child = seededStudentId('C-A1-one');
+      const count = (tenant: TenantContext, studentId: string, day: unknown = today) =>
+        rolledBack(
+          tenant,
+          async (tx) =>
+            (
+              await sql<{
+                n: number;
+              }>`select ai_questions_today(${studentId}, ${day}) as n`.execute(tx)
+            ).rows[0]!.n,
+        );
+      expect(await count(parentA, child)).toBe(1);
+      expect(await count(parentA, child, sql`${today} + 1`)).toBe(0);
+      await expect(count(parentA, seededStudentId('C-B1-one'))).rejects.toThrow(
+        /not about a child of the caller/,
+      );
+      for (const staff of [ownerA, adminA1, teacherA, superAdmin]) {
+        await expect(count({ ...staff, childIds: [child] }, child)).rejects.toThrow(
+          /not about a child of the caller/,
+        );
       }
     });
 

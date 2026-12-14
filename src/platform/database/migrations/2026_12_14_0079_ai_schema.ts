@@ -209,6 +209,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`
     create index ix_ai_usage_events_institution_created on ai_usage_events (institution_id, created_at desc)
   `.execute(db);
+  await sql`
+    create index ix_ai_usage_events_student_created on ai_usage_events (student_id, created_at desc)
+  `.execute(db);
   await sql`alter table ai_usage_events enable row level security`.execute(db);
   await sql`alter table ai_usage_events force row level security`.execute(db);
   await sql`
@@ -280,7 +283,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`
     create function ai_record_call(
       p_student_id uuid, p_usage_date date, p_model varchar, p_prompt_version smallint,
-      p_input_tokens integer, p_output_tokens integer, p_cost_inr numeric, p_outcome smallint
+      p_input_tokens integer, p_output_tokens integer, p_cost_inr numeric, p_outcome smallint,
+      p_at timestamptz
     ) returns void
     language plpgsql
     security definer
@@ -305,10 +309,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       perform set_config('app.society_id', child.society_id::text, true);
       perform set_config('app.institution_ids', child.institution_id::text, true);
       insert into ai_usage_events
-        (society_id, institution_id, student_id, user_id, model, prompt_version, input_tokens, output_tokens,
-         estimated_cost_inr, call_outcome)
-      values (child.society_id, child.institution_id, p_student_id, caller, p_model, p_prompt_version,
-        p_input_tokens, p_output_tokens, p_cost_inr, p_outcome);
+        (created_at, society_id, institution_id, student_id, user_id, model, prompt_version, input_tokens,
+         output_tokens, estimated_cost_inr, call_outcome)
+      values (coalesce(p_at, now()), child.society_id, child.institution_id, p_student_id, caller, p_model,
+        p_prompt_version, p_input_tokens, p_output_tokens, p_cost_inr, p_outcome);
       -- Only an answered question counts towards the day and the month.
       insert into ai_usage_daily
         (usage_date, institution_id, society_id, question_count, input_tokens, output_tokens, estimated_cost_inr)
@@ -326,15 +330,54 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     $$
   `.execute(db);
   await sql`
-    revoke all on function ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint)
+    revoke all on function ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint, timestamptz)
       from public
   `.execute(db);
   await sql`
     do $$
     begin
       if exists (select 1 from pg_roles where rolname = 'erp_app') then
-        grant execute on function ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint)
+        grant execute on function ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint, timestamptz)
           to erp_app;
+      end if;
+    end;
+    $$
+  `.execute(db);
+
+  // How many questions were answered about a child on an India day, by every guardian: the daily limit is the child's
+  // (PRD 7.15), while a parent reads only their own chat. Read from the usage log as the platform, for a child of the
+  // caller only, and it returns the number alone.
+  await sql`
+    create function ai_questions_today(p_student_id uuid, p_chat_date date) returns integer
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, public, pg_temp
+    as $$
+    declare
+      caller_role text := current_setting('app.role_code', true);
+      answered integer;
+    begin
+      if app_current_role_code() is distinct from 5 or app_current_person_id() is null
+         or p_student_id is null or p_student_id <> all (app_current_child_ids()) then
+        raise exception 'the question is not about a child of the caller' using errcode = '42501';
+      end if;
+      perform set_config('app.role_code', '1', true);
+      select count(*)::integer into answered
+      from ai_usage_events e
+      where e.student_id = p_student_id and e.call_outcome = 1
+        and e.created_at >= (p_chat_date::timestamp at time zone 'Asia/Kolkata')
+        and e.created_at < ((p_chat_date + 1)::timestamp at time zone 'Asia/Kolkata');
+      perform set_config('app.role_code', coalesce(caller_role, ''), true);
+      return answered;
+    end;
+    $$
+  `.execute(db);
+  await sql`revoke all on function ai_questions_today(uuid, date) from public`.execute(db);
+  await sql`
+    do $$
+    begin
+      if exists (select 1 from pg_roles where rolname = 'erp_app') then
+        grant execute on function ai_questions_today(uuid, date) to erp_app;
       end if;
     end;
     $$
@@ -512,8 +555,9 @@ export async function down(db: Kysely<unknown>): Promise<void> {
     );
   }
   await sql`
-    drop function if exists ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint)
+    drop function if exists ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint, timestamptz)
   `.execute(db);
+  await sql`drop function if exists ai_questions_today(uuid, date)`.execute(db);
   await sql`drop function if exists maintenance.drop_ai_usage_event_partitions(integer)`.execute(
     db,
   );
