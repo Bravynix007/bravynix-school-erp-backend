@@ -31,18 +31,20 @@ describe('AI schema (DDD 9.11)', () => {
   let t: TestApp;
   let database: DatabaseService;
 
-  const parentA = {
-    societyId: socA.id,
-    institutionIds: [a1.id],
+  // A parent's request carries the person and the child, and no Society or Institution (ChildAccess).
+  const parentA: TenantContext = {
     personId: personaByKey('P-A1-one').id,
     roleCode: 5,
+    childIds: [seededStudentId('C-A1-one')],
   };
-  const parentB = {
-    societyId: socB.id,
-    institutionIds: [b1.id],
+  const parentB: TenantContext = {
     personId: personaByKey('P-B1').id,
     roleCode: 5,
+    childIds: [seededStudentId('C-B1-one')],
   };
+  // What the server adds to that, once it has checked the child, for the usage and the settings of the child's school.
+  const schoolOfA: TenantContext = { ...parentA, societyId: socA.id, institutionIds: [a1.id] };
+  const schoolOfB: TenantContext = { ...parentB, societyId: socB.id, institutionIds: [b1.id] };
   const ownerA = {
     societyId: socA.id,
     institutionIds: [a1.id, a2.id],
@@ -112,7 +114,7 @@ describe('AI schema (DDD 9.11)', () => {
     database.transaction(parentA, (tx) =>
       sql`
         insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content)
-        values (${today}, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId}, ${sender}, ${content})
+        values (${today}, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId!}, ${sender}, ${content})
       `.execute(tx),
     );
 
@@ -143,7 +145,7 @@ describe('AI schema (DDD 9.11)', () => {
     );
 
   const add = (institutionId: string, societyId: string) =>
-    rolledBack(parentA, async (tx) => {
+    rolledBack(schoolOfA, async (tx) => {
       await sql`
         insert into ai_usage_daily (usage_date, institution_id, society_id, question_count)
         values (${today}, ${institutionId}, ${societyId}, 1)
@@ -158,7 +160,7 @@ describe('AI schema (DDD 9.11)', () => {
     });
 
   const insertEvent = (userId: string) =>
-    rolledBack(parentA, (tx) =>
+    rolledBack(schoolOfA, (tx) =>
       sql`
         insert into ai_usage_events
           (society_id, institution_id, student_id, user_id, model, prompt_version, call_outcome)
@@ -220,19 +222,25 @@ describe('AI schema (DDD 9.11)', () => {
     it('is read by the person who asked, and by nobody else', async () => {
       expect(await read(parentA, 'ai_chat_messages')).toHaveLength(2);
       expect(await read(parentB, 'ai_chat_messages')).toHaveLength(2);
-      // A parent of the other world, an Owner, an Admin and a teacher of this one see none of it.
-      expect(await read({ ...parentB, societyId: socA.id }, 'ai_chat_messages')).toEqual([]);
+      // Another account with the same child, a parent of the other world, an Owner, an Admin and a teacher see none of it.
+      expect(
+        await read({ ...parentA, personId: personaByKey('P-cross').id }, 'ai_chat_messages'),
+      ).toEqual([]);
+      expect(await read({ ...parentB, childIds: parentA.childIds }, 'ai_chat_messages')).toEqual(
+        [],
+      );
       for (const other of [ownerA, adminA1, teacherA, superAdmin]) {
         expect(await read(other, 'ai_chat_messages')).toEqual([]);
       }
     });
 
-    it('is written only as the person, in their own Society', async () => {
-      await expect(writeMessage(parentA, parentA.personId)).resolves.toBeDefined();
+    it('is written only as the person, about their own child', async () => {
+      await expect(writeMessage(parentA, parentA.personId!)).resolves.toBeDefined();
+      await expect(writeMessage(parentB, parentB.personId!)).rejects.toThrow(/row-level security/);
       await expect(writeMessage(parentA, personaByKey('P-cross').id)).rejects.toThrow(
         /row-level security/,
       );
-      await expect(writeMessage(ownerA, parentA.personId)).rejects.toThrow(/row-level security/);
+      await expect(writeMessage(ownerA, parentA.personId!)).rejects.toThrow(/row-level security/);
     });
 
     it('is never changed or deleted by the app role', async () => {
@@ -262,7 +270,9 @@ describe('AI schema (DDD 9.11)', () => {
       expect(await read(adminA2, 'ai_reports')).toEqual([]);
       expect(await read(teacherA, 'ai_reports')).toEqual([]);
       expect(await read(parentB, 'ai_reports')).toHaveLength(1);
-      expect(await read({ ...parentB, societyId: socA.id }, 'ai_reports')).toEqual([]);
+      expect(
+        await read({ ...parentB, personId: personaByKey('P-cross').id }, 'ai_reports'),
+      ).toEqual([]);
       expect(await read(superAdmin, 'ai_reports')).toHaveLength(2);
     });
 
@@ -273,9 +283,13 @@ describe('AI schema (DDD 9.11)', () => {
       ).toEqual([]);
     });
 
-    it('is written by its reporter as themselves', async () => {
-      await expect(report(adminA1, personaByKey('IA-A1').id)).resolves.toBeDefined();
-      await expect(report(adminA1, personaByKey('SO-A1').id)).rejects.toThrow(/row-level security/);
+    it('is written by the parent of the child as themselves, and by nobody else', async () => {
+      await expect(report(parentA, parentA.personId!)).resolves.toBeDefined();
+      await expect(report(parentA, personaByKey('P-cross').id)).rejects.toThrow(
+        /row-level security/,
+      );
+      await expect(report(parentB, parentB.personId!)).rejects.toThrow(/row-level security/);
+      await expect(report(adminA1, personaByKey('IA-A1').id)).rejects.toThrow(/row-level security/);
     });
 
     it('has its status changed by Super Admin alone, and a Resolved one needs a note', async () => {
@@ -298,7 +312,7 @@ describe('AI schema (DDD 9.11)', () => {
         database.transaction(parentA, (tx) =>
           sql`
             insert into ai_reports (society_id, institution_id, student_id, reporter_user_id, reason)
-            values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId}, 3)
+            values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId!}, 3)
           `.execute(tx),
         ),
       ).rejects.toThrow(/ck_ai_reports_comment/);
@@ -323,7 +337,7 @@ describe('AI schema (DDD 9.11)', () => {
 
     it('logs each call without text, and only Super Admin reads the log', async () => {
       expect(await read(superAdmin, 'ai_usage_events')).toHaveLength(2);
-      for (const other of [ownerA, adminA1, parentA, parentB]) {
+      for (const other of [ownerA, adminA1, schoolOfA, schoolOfB]) {
         expect(await read(other, 'ai_usage_events')).toEqual([]);
       }
       const { rows } = await sql<{ column_name: string }>`
@@ -333,7 +347,7 @@ describe('AI schema (DDD 9.11)', () => {
     });
 
     it('adds a call of the parent as themselves only', async () => {
-      await expect(insertEvent(parentA.personId)).resolves.toBeDefined();
+      await expect(insertEvent(parentA.personId!)).resolves.toBeDefined();
       await expect(insertEvent(personaByKey('P-cross').id)).rejects.toThrow(/row-level security/);
     });
   });
@@ -342,16 +356,16 @@ describe('AI schema (DDD 9.11)', () => {
     it('are written by Super Admin alone', async () => {
       await expect(set(ownerA)).rejects.toThrow(/row-level security/);
       await expect(set(adminA1)).rejects.toThrow(/row-level security/);
-      await expect(set(parentA)).rejects.toThrow(/row-level security/);
+      await expect(set(schoolOfA)).rejects.toThrow(/row-level security/);
       await expect(set(superAdmin)).resolves.toBeDefined();
     });
 
     it("are read for the child's own Institution, and Super Admin reads all", async () => {
-      const own = await read(parentA, 'ai_institution_settings');
+      const own = await read(schoolOfA, 'ai_institution_settings');
       expect(
         own.map((row) => [row.institution_id, row.ai_enabled, row.monthly_question_cap]),
       ).toEqual([[a1.id, true, 500]]);
-      expect(await read(parentB, 'ai_institution_settings')).toHaveLength(1);
+      expect(await read(schoolOfB, 'ai_institution_settings')).toHaveLength(1);
       expect(await read(superAdmin, 'ai_institution_settings')).toHaveLength(2);
     });
 
@@ -381,7 +395,7 @@ describe('AI schema (DDD 9.11)', () => {
         database.transaction(parentA, (tx) =>
           sql`
             insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content)
-            values ((now() at time zone 'Asia/Kolkata')::date + 20, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId}, 1, 'hi')
+            values ((now() at time zone 'Asia/Kolkata')::date + 20, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId!}, 1, 'hi')
           `.execute(tx),
         ),
       ).rejects.toThrow(/no partition/);
@@ -397,7 +411,7 @@ describe('AI schema (DDD 9.11)', () => {
           insert into ai_chat_messages
             (chat_date, society_id, institution_id, student_id, user_id, sender, content)
           values ((now() at time zone 'Asia/Kolkata')::date - 1, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')},
-            ${parentA.personId}, 1, 'an old question')
+            ${parentA.personId!}, 1, 'an old question')
         `.execute(tx),
       );
       expect(await exists(yesterday)).toBe(true);

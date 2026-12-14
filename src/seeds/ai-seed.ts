@@ -49,6 +49,19 @@ async function writeIn(tx: Kysely<unknown>): Promise<void> {
     const studentId = seededStudentId(chat.child);
     const base = 9501 + index * 10;
     await sql`select set_config('app.person_id', ${parentId}, true)`.execute(tx);
+    // The usage log is Super Admin's to read, so it is written before the seed acts as the parent.
+    await sql`
+      insert into ai_usage_events
+        (id, created_at, society_id, institution_id, student_id, user_id, model, prompt_version, input_tokens,
+         output_tokens, estimated_cost_inr, call_outcome)
+      values (${seedId(base + 2)}, date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata',
+        ${societyId}, ${home.id}, ${studentId}, ${parentId}, 'gemini-2.5-flash', 1, 600,
+        80, 0.0014, 1)
+      on conflict (id, created_at) do nothing
+    `.execute(tx);
+    // As the parent's own request runs: the person and the child, with the Society the server adds for the usage row.
+    await sql`select set_config('app.role_code', '5', true)`.execute(tx);
+    await sql`select set_config('app.child_ids', ${studentId}, true)`.execute(tx);
     await sql`
       insert into ai_chat_messages
         (id, chat_date, society_id, institution_id, student_id, user_id, sender, content, input_tokens, output_tokens)
@@ -58,15 +71,6 @@ async function writeIn(tx: Kysely<unknown>): Promise<void> {
         (${seedId(base + 1)}, (now() at time zone 'Asia/Kolkata')::date, ${societyId}, ${home.id}, ${studentId},
           ${parentId}, 2, 'Your attendance this month is 92 percent.', 600, 80)
       on conflict (id, chat_date) do nothing
-    `.execute(tx);
-    await sql`
-      insert into ai_usage_events
-        (id, created_at, society_id, institution_id, student_id, user_id, model, prompt_version, input_tokens,
-         output_tokens, estimated_cost_inr, call_outcome)
-      values (${seedId(base + 2)}, date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata',
-        ${societyId}, ${home.id}, ${studentId}, ${parentId}, 'gemini-2.5-flash', 1, 600,
-        80, 0.0014, 1)
-      on conflict (id, created_at) do nothing
     `.execute(tx);
     await sql`
       insert into ai_reports
@@ -81,6 +85,7 @@ async function writeIn(tx: Kysely<unknown>): Promise<void> {
       on conflict (id) do nothing
     `.execute(tx);
     await sql`select set_config('app.person_id', '', true)`.execute(tx);
+    await sql`select set_config('app.child_ids', '', true)`.execute(tx);
   }
   await clearScope(tx);
 }

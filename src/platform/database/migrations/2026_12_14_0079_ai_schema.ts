@@ -47,7 +47,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   `.execute(db);
   await sql`alter table ai_chat_messages enable row level security`.execute(db);
   await sql`alter table ai_chat_messages force row level security`.execute(db);
-  const own = `society_id = app_current_society_id() and user_id = app_current_person_id()`;
+  // A parent's request names the child it is about (`app.child_ids`) and no Society or Institution (ChildAccess), so a
+  // parent's rows are matched by the person and the child.
+  const own = `user_id = app_current_person_id() and student_id = any (app_current_child_ids())`;
   await sql
     .raw(`create policy ai_chat_messages_select on ai_chat_messages for select using (${own})`)
     .execute(db);
@@ -106,22 +108,22 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   `.execute(db);
   await sql`alter table ai_reports enable row level security`.execute(db);
   await sql`alter table ai_reports force row level security`.execute(db);
-  // The reporter writes a report in their own Society; an Owner or Admin reads their scope; Super Admin reads all and
-  // alone changes it (PRD decision 22).
-  await sql`
-    create policy ai_reports_insert on ai_reports for insert
-      with check (
-        society_id = app_current_society_id() and reporter_user_id = app_current_person_id()
-      )
-  `.execute(db);
+  // The parent who received the answer writes and reads their own report, by person and child as in the chat; an Owner
+  // or Admin reads their scope; Super Admin reads all and alone changes it (PRD decision 22).
+  const reporter = `reporter_user_id = app_current_person_id() and student_id = any (app_current_child_ids())`;
+  await sql
+    .raw(`create policy ai_reports_insert on ai_reports for insert with check (${reporter})`)
+    .execute(db);
+  await sql
+    .raw(`create policy ai_reports_select_reporter on ai_reports for select using (${reporter})`)
+    .execute(db);
   await sql`
     create policy ai_reports_select_scope on ai_reports for select
       using (
         society_id = app_current_society_id()
         and (
-          (app_current_role_code() = 2)
+          app_current_role_code() = 2
           or (app_current_role_code() = 3 and institution_id = any (app_current_institution_ids()))
-          or reporter_user_id = app_current_person_id()
         )
       )
   `.execute(db);
