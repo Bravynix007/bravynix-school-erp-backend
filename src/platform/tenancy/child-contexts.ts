@@ -11,4 +11,13 @@ export abstract class ChildContexts {
    * `SECTION_BLOCKED` when the Institution has its students blocked, 403 `CHILD_ACCESS_BLOCKED` for a blocked child).
    */
   abstract of(principal: Principal, studentId: string): Promise<InstitutionContext>;
+
+  /**
+   * The child's first and last name, once `of` has let the parent in (the same refusals). For code that must keep the
+   * name out of what it sends on, such as the assistant's summary (SDD 13.6).
+   */
+  abstract namesOf(
+    principal: Principal,
+    studentId: string,
+  ): Promise<{ firstName: string; lastName: string | null }>;
 }

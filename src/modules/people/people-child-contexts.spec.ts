@@ -17,4 +17,18 @@ describe('PeopleChildContexts', () => {
     ).toBe(context);
     expect(of).toHaveBeenCalledWith(parent, 'child-1');
   });
+
+  it('gives the names of a child the parent may read, from the child access', async () => {
+    const namesOf = vi
+      .fn<ChildAccess['namesOf']>()
+      .mockResolvedValue({ firstName: 'Aarav', lastName: null });
+    const parent = { personId: 'parent-1', roleCode: 5 } as Principal;
+    expect(
+      await new PeopleChildContexts({ namesOf } as unknown as ChildAccess).namesOf(
+        parent,
+        'child-1',
+      ),
+    ).toEqual({ firstName: 'Aarav', lastName: null });
+    expect(namesOf).toHaveBeenCalledWith(parent, 'child-1');
+  });
 });

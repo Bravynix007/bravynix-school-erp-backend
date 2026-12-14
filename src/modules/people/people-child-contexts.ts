@@ -13,4 +13,11 @@ export class PeopleChildContexts extends ChildContexts {
   of(principal: Principal, studentId: string): Promise<InstitutionContext> {
     return this.access.of(principal, studentId);
   }
+
+  namesOf(
+    principal: Principal,
+    studentId: string,
+  ): Promise<{ firstName: string; lastName: string | null }> {
+    return this.access.namesOf(principal, studentId);
+  }
 }

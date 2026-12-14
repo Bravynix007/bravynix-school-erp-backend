@@ -12,6 +12,7 @@ import { AdsModule } from './modules/ads/index.js';
 import { AuditLogModule } from './modules/audit-log/index.js';
 import { AdmissionsModule } from './modules/admissions/index.js';
 import { AttendanceModule } from './modules/attendance/index.js';
+import { AiModule } from './modules/ai/index.js';
 import { DiaryModule } from './modules/diary/index.js';
 import { AnnouncementsModule } from './modules/announcements/index.js';
 import { EventsModule } from './modules/events/index.js';
@@ -113,6 +114,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     FeesModule,
     PlatformBillingModule,
     PlatformDashboardModule,
+    AiModule,
   ],
 })
 export class AppModule {}

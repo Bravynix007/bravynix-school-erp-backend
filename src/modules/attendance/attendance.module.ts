@@ -22,6 +22,6 @@ import { StudentCalendarService } from './student-calendar.service.js';
     AttendanceRegisters,
     AttendanceCards,
   ],
-  exports: [AttendanceRegisters, AttendanceCards],
+  exports: [AttendanceRegisters, AttendanceCards, StudentCalendarService],
 })
 export class AttendanceModule {}
