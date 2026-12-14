@@ -10,7 +10,7 @@ describe('the assistant’s prompt', () => {
     expect(prompt).toContain(REFUSAL);
     expect(prompt).toContain('under 60 words');
     expect(prompt).toContain('never invent');
-    expect(prompt.endsWith('Attendance: 92 percent.')).toBe(true);
+    expect(prompt.endsWith('<summary>\nAttendance: 92 percent.\n</summary>')).toBe(true);
   });
 
   it('lets the assistant help with learning, after it decides what kind of question it is', () => {
