@@ -2,6 +2,9 @@ import type { ObjectStorage } from '../files/index.js';
 import type { IdempotencyService } from '../idempotency/index.js';
 import type { DueFile, SweepsRepository } from './sweeps.repository.js';
 import {
+  AI_CHAT_DAYS_AHEAD,
+  AI_USAGE_KEEP_MONTHS,
+  AI_USAGE_MONTHS_AHEAD,
   ATTENDANCE_YEARS_AHEAD,
   FILE_BATCH,
   INBOX_KEEP_DAYS,
@@ -23,6 +26,14 @@ function build(batches: DueFile[][] = []) {
     ensureAttendancePartitions: vi
       .fn<SweepsRepository['ensureAttendancePartitions']>()
       .mockResolvedValue(1),
+    ensureAiChatPartitions: vi
+      .fn<SweepsRepository['ensureAiChatPartitions']>()
+      .mockResolvedValue(3),
+    dropAiChatPartitions: vi.fn<SweepsRepository['dropAiChatPartitions']>().mockResolvedValue(1),
+    ensureAiUsagePartitions: vi
+      .fn<SweepsRepository['ensureAiUsagePartitions']>()
+      .mockResolvedValue(2),
+    dropAiUsagePartitions: vi.fn<SweepsRepository['dropAiUsagePartitions']>().mockResolvedValue(1),
   };
   for (const batch of batches) repository.dueFiles.mockResolvedValueOnce(batch);
   repository.dueFiles.mockResolvedValue([]);
@@ -53,6 +64,10 @@ describe('SweepsService.sweep', () => {
       inboxPartitionsMade: 2,
       inboxPartitionsDropped: 1,
       attendancePartitionsMade: 1,
+      aiChatPartitionsMade: 3,
+      aiChatPartitionsDropped: 1,
+      aiUsagePartitionsMade: 2,
+      aiUsagePartitionsDropped: 1,
     });
   });
 
@@ -134,6 +149,10 @@ describe('SweepsService.sweep', () => {
       inboxPartitionsMade: 2,
       inboxPartitionsDropped: 1,
       attendancePartitionsMade: 1,
+      aiChatPartitionsMade: 3,
+      aiChatPartitionsDropped: 1,
+      aiUsagePartitionsMade: 2,
+      aiUsagePartitionsDropped: 1,
     });
   });
 
@@ -160,5 +179,24 @@ describe('SweepsService.sweep', () => {
       attendancePartitionsMade: 0,
       inboxPartitionsDropped: 1,
     });
+  });
+
+  it('makes the AI chat partitions ahead, drops earlier days, and does both when the other fails', async () => {
+    const { service, repository } = build();
+    await service.sweep();
+    expect(repository.ensureAiChatPartitions).toHaveBeenCalledWith(AI_CHAT_DAYS_AHEAD);
+    expect(repository.dropAiChatPartitions).toHaveBeenCalledTimes(1);
+    repository.ensureAiChatPartitions.mockRejectedValue(new Error('database is busy'));
+    expect(await service.sweep()).toMatchObject({
+      aiChatPartitionsMade: 0,
+      aiChatPartitionsDropped: 1,
+    });
+  });
+
+  it('makes the AI usage partitions ahead and drops those past 13 months', async () => {
+    const { service, repository } = build();
+    await service.sweep();
+    expect(repository.ensureAiUsagePartitions).toHaveBeenCalledWith(AI_USAGE_MONTHS_AHEAD);
+    expect(repository.dropAiUsagePartitions).toHaveBeenCalledWith(AI_USAGE_KEEP_MONTHS);
   });
 });

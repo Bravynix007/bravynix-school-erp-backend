@@ -71,6 +71,40 @@ export class SweepsRepository {
     return rows[0]!.made;
   }
 
+  /** Makes the daily partitions of the AI chats from today (India time) on; says how many were new. */
+  async ensureAiChatPartitions(daysAhead: number): Promise<number> {
+    const { rows } = await sql<{ made: number }>`
+      select maintenance.ensure_ai_chat_partitions(
+        (now() at time zone 'Asia/Kolkata')::date, ${daysAhead}::integer
+      ) as made
+    `.execute(this.database.db);
+    return rows[0]!.made;
+  }
+
+  /** Drops the AI chat partitions of every day before today in India: a chat lasts until 00:00 there (PRD decision 23). */
+  async dropAiChatPartitions(): Promise<number> {
+    const { rows } = await sql<{ dropped: number }>`
+      select maintenance.drop_ai_chat_partitions_before((now() at time zone 'Asia/Kolkata')::date) as dropped
+    `.execute(this.database.db);
+    return rows[0]!.dropped;
+  }
+
+  /** Makes the monthly partitions of the AI usage log from this month on; says how many were new. */
+  async ensureAiUsagePartitions(monthsAhead: number): Promise<number> {
+    const { rows } = await sql<{ made: number }>`
+      select maintenance.ensure_ai_usage_event_partitions(current_date, ${monthsAhead}::integer) as made
+    `.execute(this.database.db);
+    return rows[0]!.made;
+  }
+
+  /** Drops the AI usage partitions that ended `months` ago; says how many. */
+  async dropAiUsagePartitions(months: number): Promise<number> {
+    const { rows } = await sql<{ dropped: number }>`
+      select maintenance.drop_ai_usage_event_partitions(${months}::integer) as dropped
+    `.execute(this.database.db);
+    return rows[0]!.dropped;
+  }
+
   /** Drops the inbox partitions that ended `days` ago; says how many. */
   async dropInboxPartitions(days: number): Promise<number> {
     const { rows } = await sql<{ dropped: number }>`

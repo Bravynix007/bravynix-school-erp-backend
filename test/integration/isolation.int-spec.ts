@@ -5,6 +5,7 @@ import { DatabaseService, type TenantContext } from '../../src/platform/database
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
+import { writeAiSeed } from '../../src/seeds/ai-seed.js';
 import { writeAdsSeed } from '../../src/seeds/ads-seed.js';
 import { writeAdmissionsSeed } from '../../src/seeds/admissions-seed.js';
 import { writeAnnouncementsSeed } from '../../src/seeds/announcements-seed.js';
@@ -92,7 +93,7 @@ const tenantTables = async () => {
         and a.attname = 'institution_id' and not a.attisdropped) as "hasInstitution"
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
-      and c.relname <> all (array['role_assignments', 'auth_sessions', 'access_blocks', 'institution_price_rates', 'platform_dues', 'number_sequences'])
+      and c.relname <> all (array['role_assignments', 'auth_sessions', 'access_blocks', 'institution_price_rates', 'platform_dues', 'number_sequences', 'ai_chat_messages', 'ai_usage_events'])
       and (c.relname = 'societies' or exists (
         select 1 from pg_attribute a where a.attrelid = c.oid
           and a.attname ~ '(^|_)(society|institution)_id$' and not a.attisdropped))
@@ -161,6 +162,7 @@ describe('tenant isolation', () => {
     await writeAdsSeed(ownerDb);
     await writeAdmissionsSeed(ownerDb);
     await writeAnnouncementsSeed(ownerDb);
+    await writeAiSeed(ownerDb);
     await clearLoginState(ownerDb);
     // Role 3 grants need a staff record, which arrives with the People module.
     for (const caller of Object.values(callers)) {
@@ -220,6 +222,9 @@ describe('tenant isolation', () => {
         'academic_years',
         'ad_banners',
         'admission_enquiries',
+        'ai_institution_settings',
+        'ai_reports',
+        'ai_usage_daily',
         'announcements',
         'attendance_exceptions',
         'attendance_sessions',

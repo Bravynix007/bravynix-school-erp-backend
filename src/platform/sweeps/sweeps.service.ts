@@ -1,5 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import {
+  AI_CHAT_DAYS_AHEAD,
+  AI_USAGE_KEEP_MONTHS,
+  AI_USAGE_MONTHS_AHEAD,
   ATTENDANCE_YEARS_AHEAD,
   FILE_BATCH,
   DOCUMENT_FILE_DAYS,
@@ -29,6 +32,14 @@ export interface SweepReport {
   inboxPartitionsDropped: number;
   /** Yearly partitions of the attendance marks made ahead of time. */
   attendancePartitionsMade: number;
+  /** Daily partitions of the AI chats made ahead of time. */
+  aiChatPartitionsMade: number;
+  /** AI chat partitions of earlier days dropped whole (the midnight clearing, PRD decision 23). */
+  aiChatPartitionsDropped: number;
+  /** Monthly partitions of the AI usage log made ahead of time. */
+  aiUsagePartitionsMade: number;
+  /** AI usage partitions dropped for being past their 13 months. */
+  aiUsagePartitionsDropped: number;
 }
 
 /**
@@ -54,6 +65,10 @@ export class SweepsService {
       inboxPartitionsMade: 0,
       inboxPartitionsDropped: 0,
       attendancePartitionsMade: 0,
+      aiChatPartitionsMade: 0,
+      aiChatPartitionsDropped: 0,
+      aiUsagePartitionsMade: 0,
+      aiUsagePartitionsDropped: 0,
     };
     report.filesExpired = await this.part('expire files', () =>
       this.sweeps.expireFiles(DOCUMENT_FILE_DAYS, UNREFERENCED_GRACE_HOURS),
@@ -75,6 +90,19 @@ export class SweepsService {
     );
     report.attendancePartitionsMade = await this.part('make attendance partitions', () =>
       this.sweeps.ensureAttendancePartitions(ATTENDANCE_YEARS_AHEAD),
+    );
+    // The chats of earlier days go whole, after today's partition and the next days' exist.
+    report.aiChatPartitionsMade = await this.part('make AI chat partitions', () =>
+      this.sweeps.ensureAiChatPartitions(AI_CHAT_DAYS_AHEAD),
+    );
+    report.aiChatPartitionsDropped = await this.part('drop earlier AI chats', () =>
+      this.sweeps.dropAiChatPartitions(),
+    );
+    report.aiUsagePartitionsMade = await this.part('make AI usage partitions', () =>
+      this.sweeps.ensureAiUsagePartitions(AI_USAGE_MONTHS_AHEAD),
+    );
+    report.aiUsagePartitionsDropped = await this.part('drop old AI usage partitions', () =>
+      this.sweeps.dropAiUsagePartitions(AI_USAGE_KEEP_MONTHS),
     );
     this.logger.log(report, 'Sweep done');
     return report;
