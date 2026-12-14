@@ -5,7 +5,7 @@ import { AppConfig } from '../../config/app-config.js';
 import { DatabaseService } from '../../platform/database/index.js';
 import { ChildContexts } from '../../platform/tenancy/index.js';
 import { AiChatRepository } from './ai-chat.repository.js';
-import { AiSender, remainingQuestions } from './ai.rules.js';
+import { remainingQuestions } from './ai.rules.js';
 import {
   aiMessageResource,
   type AiConversationResource,
@@ -28,16 +28,17 @@ export class AiService {
 
   /**
    * AI-01: the caller's chat about their child today (India time; yesterday's is already gone), oldest first, and the
-   * questions that are left of the day's limit. 404 for a child that is not theirs, 403 `CHILD_ACCESS_BLOCKED`.
+   * questions that are left of the day's limit (the child's, over every guardian). 404 for a child that is not
+   * theirs, 403 `CHILD_ACCESS_BLOCKED`.
    */
   async today(principal: Principal, studentId: string): Promise<AiConversationResource> {
     const context = await this.children.of(principal, studentId);
     const date = this.clock.todayIst();
-    const rows = await this.database.transaction(context.tenant, (tx) =>
-      this.chat.messagesOn(tx, studentId, principal.personId, date),
-    );
+    const { rows, asked } = await this.database.transaction(context.tenant, async (tx) => ({
+      rows: await this.chat.messagesOn(tx, studentId, principal.personId, date),
+      asked: await this.chat.questionsOn(tx, studentId, date),
+    }));
     const dailyLimit = this.config.env.AI_DAILY_QUESTION_LIMIT;
-    const asked = rows.filter((row) => row.sender === AiSender.user).length;
     return {
       date,
       messages: rows.map(aiMessageResource),

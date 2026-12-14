@@ -88,6 +88,12 @@ describe('the AI assistant reads (PRD 7.15)', () => {
             values (${chatDate}, ${at}, ${societyId}, ${institutionId}, ${studentId}, ${parentPerson},
               ${sender}, ${content})`.execute(tx),
     );
+  /** An answered question of a guardian, as AI-03 writes it: the usage log is what the daily limit counts. */
+  const answered = (studentId: string, at: string, guardian = parentPerson) =>
+    database.transaction({ ...asParent(studentId), personId: guardian }, (tx) =>
+      sql`select ai_record_call(${studentId}, ${at.slice(0, 10)}::date, 'gemini-2.5-flash', 1::smallint,
+              10, 5, 0, 1::smallint, ${at}::timestamptz)`.execute(tx),
+    );
   const today = async (studentId: string, token: string) => {
     const res = await api('get', `/v1/ai/conversations/today?studentId=${studentId}`, token);
     return succeeded(res, 200, 'today').body.data as unknown as Conversation;
@@ -117,6 +123,9 @@ describe('the AI assistant reads (PRD 7.15)', () => {
     });
     await writeIdentitySeed(ownerDb);
     await sql`select maintenance.ensure_ai_chat_partitions(date '2026-11-16', 3)`.execute(ownerDb);
+    await sql`select maintenance.ensure_ai_usage_event_partitions(date '2026-11-01', 0)`.execute(
+      ownerDb,
+    );
     t = await createTestApp({ imports: [FixtureModule] });
     database = t.app.get(DatabaseService);
     fixtures = new PlatformFixtures(t, ownerDb);
@@ -194,8 +203,10 @@ describe('the AI assistant reads (PRD 7.15)', () => {
 
     it('lists today’s messages oldest first, leaves out yesterday’s and counts only the questions', async () => {
       await say(asha.id, 1, 'Old question', `${YESTERDAY}T10:00:00Z`, YESTERDAY);
+      await answered(asha.id, `${YESTERDAY}T10:00:00Z`);
       await say(asha.id, 2, 'Second, the answer.', `${TODAY}T04:00:02Z`);
       await say(asha.id, 1, 'First, the question?', `${TODAY}T04:00:01Z`);
+      await answered(asha.id, `${TODAY}T04:00:01Z`);
       const chat = await today(asha.id, parentToken);
       expect(chat.messages.map((m) => [m.sender, m.content])).toEqual([
         ['user', 'First, the question?'],
@@ -205,8 +216,15 @@ describe('the AI assistant reads (PRD 7.15)', () => {
       expect(chat.remainingToday).toBe(19);
     });
 
-    it('starts again at midnight India time', async () => {
+    it('counts the child’s questions over every guardian, and starts again at midnight India time', async () => {
       await say(asha.id, 1, 'A question', `${TODAY}T04:00:01Z`);
+      await answered(asha.id, `${TODAY}T04:00:01Z`);
+      // A second guardian asked two more about the same child: the limit is the child's, not the account's.
+      await answered(asha.id, `${TODAY}T04:10:00Z`, ownerPerson);
+      await answered(asha.id, `${TODAY}T04:20:00Z`, ownerPerson);
+      const same = await today(asha.id, parentToken);
+      expect(same.messages).toHaveLength(1);
+      expect(same.remainingToday).toBe(17);
       t.clock.set(`${TODAY}T18:45:00.000Z`);
       // The phone signs in again, as its session has run out by the next morning.
       const chat = await today(asha.id, (await signInMobile(t, emailOfA)).accessToken);

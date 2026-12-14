@@ -1,7 +1,7 @@
 import type { ChildFacts } from './child-facts.js';
 import {
   daysBetween,
-  plainText,
+  scrub,
   renderSummary,
   suggestionsOf,
   weekdayOf,
@@ -67,19 +67,44 @@ const full = (): ChildFacts => ({
     silver: 1,
     gold: 1,
     platinum: 0,
-    recent: [{ tier: 2, description: 'Quiz winner' }],
+    recent: [{ tier: 2, date: '2026-11-10' }],
   },
 });
 
-describe('plainText', () => {
+describe('scrub', () => {
   it('takes out an email address and a phone number and keeps the rest on one line', () => {
     expect(
-      plainText('Call  Mr Rao on +91 98450 12345\nor mail rao@school.test about the trip'),
-    ).toBe('Call Mr Rao on or mail about the trip');
+      scrub('Call  the office on +91 98450 12345\nor mail rao@school.test about the trip'),
+    ).toBe('Call the office on or mail about the trip');
+    expect(scrub('Landline 080-23456789 or 9845012345 or 098450 12345 please')).toBe(
+      'Landline or or please',
+    );
+  });
+
+  it('keeps a date, a page range and a mark that look like numbers', () => {
+    expect(scrub('Submit the project by 2026-12-20, pages 12 to 15, 20-12-2026, 100 marks')).toBe(
+      'Submit the project by 2026-12-20, pages 12 to 15, 20-12-2026, 100 marks',
+    );
+  });
+
+  it('puts "the student" for the child’s own first, last and full name, in any case', () => {
+    const names = ['Aarav', 'Sharma'];
+    expect(scrub('Aarav Sharma won the inter-school science quiz', names)).toBe(
+      'the student won the inter-school science quiz',
+    );
+    expect(scrub('Tell AARAV and sharma to bring the form. Sharmaji too', names)).toBe(
+      'Tell the student and the student to bring the form. Sharmaji too',
+    );
+  });
+
+  it('takes out a name given with a title and a street address', () => {
+    expect(scrub('Ask Ravi sir or Mrs Rao; bring the form to 14 MG Road, Indiranagar')).toBe(
+      'Ask a teacher or a teacher; bring the form to an address',
+    );
   });
 
   it('cuts a long text at the limit with an ellipsis', () => {
-    const text = plainText('word '.repeat(100), 20);
+    const text = scrub('word '.repeat(100), [], 20);
     expect(text.length).toBeLessThanOrEqual(20);
     expect(text.endsWith('…')).toBe(true);
   });
@@ -139,7 +164,7 @@ describe('renderSummary', () => {
     expect(text).toContain('no. 2 Rs 32000.00 due 2026-12-15 (upcoming)');
     expect(text).toContain('Tuesday: 08:30-09:10 Mathematics');
     expect(text).toContain('Annual Day: 2026-11-25');
-    expect(text).toContain('Gold: Quiz winner');
+    expect(text).toContain('Gold star on 2026-11-10');
   });
 
   it('names nobody and carries no contact detail, whatever a teacher typed', () => {

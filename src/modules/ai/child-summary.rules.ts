@@ -10,14 +10,46 @@ const TEXT_LIMIT = 160;
 /** How many days ahead an exam or a fee still counts as coming up for a suggested question. */
 export const COMING_UP_DAYS = 7;
 
+const escapeRegExp = (text: string): string =>
+  text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+
+/** An email address; a mobile number (10 digits from 6 to 9, with or without +91, 91 or 0 and a space or dash in the
+ * middle) or a landline with its area code. A date such as 2026-12-20 or a page range is none of these. */
+const EMAIL = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const MOBILE = /(?<![\d-])(?:\+91[\s-]?|91[\s-]|0)?[6-9]\d{4}[\s-]?\d{5}(?![\d-])/g;
+const LANDLINE = /(?<![\d-])0\d{2,4}[\s-]\d{6,8}(?![\d-])/g;
+/** "14 MG Road, Indiranagar": a house number, the street and, after a comma, the area. */
+const ADDRESS =
+  /\b\d+[A-Za-z]?[,/-]?\s+(?:[A-Z][\w.']*\s+){0,3}(?:Road|Rd|Street|St|Lane|Nagar|Colony|Avenue|Layout|Cross|Main|Marg)\b(?:,\s*[A-Z][\w']*(?:\s+[A-Z][\w']*){0,2})?/g;
+/** "Mrs Rao", "Rao sir": a teacher or a parent named by a title. */
+const TITLED =
+  /\b(?:Mr|Mrs|Ms|Miss|Dr|Shri|Smt)\.?\s+[A-Z][a-z']+|\b[A-Z][a-z']+\s+(?:sir|madam|ma'am|mam)\b/g;
+
 /**
- * Free text a teacher or admin wrote (homework, a star, an event title) as one short line with anything that looks like
- * an email address or a phone number taken out, so the summary carries no contact detail whatever was typed (SDD 13.6).
+ * Free text a teacher or admin wrote (homework, an event title) as one short line with the child's own name, a name
+ * given with a title, an email address, a phone number and a street address taken out, so the summary names nobody
+ * whatever was typed (SDD 13.6). A name that is given with no title and is not the child's cannot be found by rule; the
+ * summary says it only to the model, which is told to name nobody.
  */
-export function plainText(text: string, limit = TEXT_LIMIT): string {
-  const line = text
-    .replaceAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, '')
-    .replaceAll(/\+?\d[\d\s-]{6,}\d/g, '')
+export function scrub(text: string, names: readonly string[] = [], limit = TEXT_LIMIT): string {
+  const own = names
+    .flatMap((name) => name.split(/\s+/))
+    .filter((part) => part.length >= 2)
+    .toSorted((a, b) => b.length - a.length);
+  let line = text;
+  if (own.length > 0) {
+    line = line.replaceAll(
+      new RegExp(`\\b(?:${own.map(escapeRegExp).join('|')})\\b`, 'gi'),
+      'the student',
+    );
+    line = line.replaceAll(/\bthe student(?:\s+the student)+\b/gi, 'the student');
+  }
+  line = line
+    .replaceAll(EMAIL, '')
+    .replaceAll(ADDRESS, 'an address')
+    .replaceAll(TITLED, 'a teacher')
+    .replaceAll(MOBILE, '')
+    .replaceAll(LANDLINE, '')
     .replaceAll(/\s+/g, ' ')
     .trim();
   return line.length > limit ? `${line.slice(0, limit - 1).trimEnd()}…` : line;
@@ -77,7 +109,7 @@ function homeworkLines(facts: ChildFacts): string {
   if (facts.homework.length === 0) return 'HOMEWORK: no diary entry in the last three days.';
   return [
     'HOMEWORK (diary, newest first):',
-    ...facts.homework.map((h) => `- ${h.date} ${h.subject}: ${plainText(h.description)}`),
+    ...facts.homework.map((h) => `- ${h.date} ${h.subject}: ${scrub(h.description)}`),
   ].join('\n');
 }
 
@@ -117,7 +149,7 @@ function eventLines(facts: ChildFacts): string {
     'EVENTS AND HOLIDAYS coming up:',
     ...facts.events.map(
       (e) =>
-        `- ${plainText(e.title, 80)}${e.holiday ? ' (holiday)' : ''}: ${e.startDate}${e.endDate === e.startDate ? '' : ` to ${e.endDate}`}`,
+        `- ${scrub(e.title, [], 80)}${e.holiday ? ' (holiday)' : ''}: ${e.startDate}${e.endDate === e.startDate ? '' : ` to ${e.endDate}`}`,
     ),
   ].join('\n');
 }
@@ -128,7 +160,7 @@ function starLines(facts: ChildFacts): string {
   if (stars.total === 0) return 'ACHIEVEMENTS: no star yet.';
   return [
     `ACHIEVEMENTS: ${stars.total} star(s): ${stars.platinum} Platinum, ${stars.gold} Gold, ${stars.silver} Silver. Recent:`,
-    ...stars.recent.map((s) => `- ${TIERS[s.tier] ?? 'Star'}: ${plainText(s.description)}`),
+    ...stars.recent.map((s) => `- ${TIERS[s.tier] ?? 'Star'} star on ${s.date}`),
   ].join('\n');
 }
 

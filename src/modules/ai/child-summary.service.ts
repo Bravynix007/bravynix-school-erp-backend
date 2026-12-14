@@ -10,6 +10,7 @@ import { FeeReadService } from '../fees/index.js';
 import { StudentCalendarService } from '../attendance/index.js';
 import { AchievementService } from '../people/index.js';
 import { TimetableEntryService } from '../timetable/index.js';
+import { scrub } from './child-summary.rules.js';
 import type {
   AttendanceFacts,
   ChildFacts,
@@ -54,16 +55,18 @@ export class ChildSummaryService {
 
   async factsOf(principal: Principal, studentId: string): Promise<ChildFacts> {
     await this.children.of(principal, studentId);
+    const { firstName, lastName } = await this.children.namesOf(principal, studentId);
+    const names = [firstName, ...(lastName === null ? [] : [lastName])];
     const today = this.clock.todayIst();
     const [attendance, results, upcomingExams, homework, fees, timetable, events, stars] =
       await Promise.all([
         this.read('attendance', () => this.attendance(principal, studentId, today)),
         this.read('results', () => this.publishedResults(principal, studentId)),
         this.read('exams', () => this.upcoming(principal, studentId, today)),
-        this.read('homework', () => this.homeworkOf(principal, studentId, today)),
+        this.read('homework', () => this.homeworkOf(principal, studentId, today, names)),
         this.read('fees', () => this.feesOf(principal, studentId)),
         this.read('timetable', () => this.week(principal, studentId)),
-        this.read('events', () => this.comingEvents(principal, studentId, today)),
+        this.read('events', () => this.comingEvents(principal, studentId, today, names)),
         this.read('stars', () => this.starsOf(principal, studentId)),
       ]);
     return {
@@ -144,6 +147,7 @@ export class ChildSummaryService {
     principal: Principal,
     studentId: string,
     today: string,
+    names: readonly string[],
   ): Promise<HomeworkFacts[]> {
     const days = Array.from({ length: DIARY_DAYS }, (_, back) => addDays(today, -back));
     const perDay = await Promise.all(
@@ -153,7 +157,7 @@ export class ChildSummaryService {
       list.data.map((entry) => ({
         date: entry.diaryDate,
         subject: entry.subject.name,
-        description: entry.description,
+        description: scrub(entry.description, names),
       })),
     );
   }
@@ -206,6 +210,7 @@ export class ChildSummaryService {
     principal: Principal,
     studentId: string,
     today: string,
+    names: readonly string[],
   ): Promise<EventFacts[]> {
     const { data } = await this.events.list(principal, {
       studentId,
@@ -213,7 +218,7 @@ export class ChildSummaryService {
       to: addDays(today, EVENT_DAYS),
     });
     return data.slice(0, EVENTS).map((event) => ({
-      title: event.title,
+      title: scrub(event.title, names, 80),
       startDate: event.startDate,
       endDate: event.endDate,
       holiday: event.isHoliday,
@@ -226,7 +231,7 @@ export class ChildSummaryService {
       ...stars,
       recent: achievements
         .slice(0, STARS)
-        .map((star) => ({ tier: star.tier, description: star.description })),
+        .map((star) => ({ tier: star.tier, date: star.createdAt.slice(0, 10) })),
     };
   }
 }

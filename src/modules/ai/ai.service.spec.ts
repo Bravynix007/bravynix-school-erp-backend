@@ -27,35 +27,40 @@ function build(rows: AiChatMessageRow[] = []) {
     (_tenant, work) => work({}),
   );
   const messagesOn = vi.fn<Reader>().mockResolvedValue(rows);
+  const questionsOn = vi.fn<Reader>().mockResolvedValue(0);
   const factsOf = vi.fn<Reader>();
   const service = new AiService(
     { transaction } as unknown as DatabaseService,
     { of } as unknown as ChildContexts,
-    { messagesOn } as unknown as AiChatRepository,
+    { messagesOn, questionsOn } as unknown as AiChatRepository,
     { factsOf } as unknown as ChildSummaryService,
     { env: { AI_DAILY_QUESTION_LIMIT: 20 } } as unknown as AppConfig,
     { todayIst: () => '2026-11-17' } as unknown as Clock,
   );
-  return { service, of, transaction, messagesOn, factsOf, tenant };
+  return { service, of, transaction, messagesOn, questionsOn, factsOf, tenant };
 }
 
 describe('AiService', () => {
   it('reads the caller’s chat of today in the tenant of the child, and counts the questions left', async () => {
-    const { service, transaction, messagesOn, tenant } = build([
+    const { service, transaction, messagesOn, questionsOn, tenant } = build([
       message('m1', 1, 'Question'),
       message('m2', 2, 'Answer'),
       message('m3', 1, 'Another'),
     ]);
+    // Two guardians asked 2 questions each: the limit is the child's, so 4 are counted.
+    questionsOn.mockResolvedValue(4);
     const chat = await service.today(parent, 'child-1');
+    expect(questionsOn).toHaveBeenCalledWith(expect.anything(), 'child-1', '2026-11-17');
     expect(transaction).toHaveBeenCalledWith(tenant, expect.any(Function));
     expect(messagesOn).toHaveBeenCalledWith(expect.anything(), 'child-1', 'parent-1', '2026-11-17');
-    expect(chat).toMatchObject({ date: '2026-11-17', dailyLimit: 20, remainingToday: 18 });
+    expect(chat).toMatchObject({ date: '2026-11-17', dailyLimit: 20, remainingToday: 16 });
     expect(chat.messages.map((m) => m.sender)).toEqual(['user', 'assistant', 'user']);
   });
 
   it('never reports fewer than none left', async () => {
-    const rows = Array.from({ length: 25 }, (_, i) => message(`m${i}`, 1, 'q'));
-    expect((await build(rows).service.today(parent, 'child-1')).remainingToday).toBe(0);
+    const { service, questionsOn } = build();
+    questionsOn.mockResolvedValue(25);
+    expect((await service.today(parent, 'child-1')).remainingToday).toBe(0);
   });
 
   it('suggests questions from the facts of the child', async () => {

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Selectable } from 'kysely';
+import { sql, type Selectable } from 'kysely';
 import type { Tx } from '../../platform/database/index.js';
 import type { AiChatMessagesTable } from './ai.tables.js';
 
@@ -24,5 +24,16 @@ export class AiChatRepository {
       .orderBy('created_at')
       .orderBy('id')
       .execute();
+  }
+
+  /**
+   * The questions answered about a child on an India day, by every guardian: the daily limit is the child's. A
+   * definer function reads the usage log for a child of the caller and answers the number alone.
+   */
+  async questionsOn(tx: Tx, studentId: string, chatDate: string): Promise<number> {
+    const { rows } = await sql<{
+      asked: number;
+    }>`select ai_questions_today(${studentId}, ${chatDate}::date) as asked`.execute(tx);
+    return rows[0]!.asked;
   }
 }

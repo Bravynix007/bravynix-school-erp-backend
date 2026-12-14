@@ -55,6 +55,21 @@ describe('ChildAccess', () => {
     });
   });
 
+  it('gives the names of a child the caller guards, with the refusals of `of`', async () => {
+    const { access: childAccess } = access([
+      child('stu-1', { firstName: 'Aarav', lastName: 'Sharma' }),
+      child('stu-2', { studentsBlocked: true }),
+      child('stu-3', { childBlocked: true }),
+    ]);
+    await expect(childAccess.namesOf(principal(), 'stu-1')).resolves.toEqual({
+      firstName: 'Aarav',
+      lastName: 'Sharma',
+    });
+    await expect(childAccess.namesOf(principal(), 'stu-9')).rejects.toMatchObject({ status: 404 });
+    await expect(childAccess.namesOf(principal(), 'stu-2')).rejects.toMatchObject({ status: 423 });
+    await expect(childAccess.namesOf(principal(), 'stu-3')).rejects.toMatchObject({ status: 403 });
+  });
+
   it('is 404 for a child the caller does not guard', async () => {
     const { access: childAccess } = access([child('stu-1')]);
     await expect(childAccess.of(principal(), 'stu-9')).rejects.toMatchObject({ status: 404 });

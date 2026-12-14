@@ -21,6 +21,7 @@ const STUDENT = 'child-1';
 /** Every reader answers with what its API does for this child on Tuesday 2026-11-17. */
 function build() {
   const of = vi.fn<Reader>().mockResolvedValue({});
+  const namesOf = vi.fn<Reader>().mockResolvedValue({ firstName: 'Aarav', lastName: 'Sharma' });
   const calendar = vi.fn<Reader>().mockResolvedValue({
     month: '2026-11',
     summary: { absentDays: 2, attendancePercentage: 88.5 },
@@ -125,10 +126,14 @@ function build() {
   );
   const stars = vi.fn<Reader>().mockResolvedValue({
     stars: { total: 4, silver: 2, gold: 1, platinum: 1 },
-    achievements: [1, 2, 3, 4].map((tier) => ({ tier: tier % 3, description: `Star ${tier}` })),
+    achievements: [1, 2, 3, 4].map((tier) => ({
+      tier: tier % 3,
+      description: `Aarav won ${tier}`,
+      createdAt: '2026-11-10T08:00:00.000Z',
+    })),
   });
   const service = new ChildSummaryService(
-    { of } as unknown as ChildContexts,
+    { of, namesOf } as unknown as ChildContexts,
     { month: calendar } as unknown as StudentCalendarService,
     { read: results } as unknown as StudentResultService,
     { list: exams } as unknown as ExamService,
@@ -139,7 +144,7 @@ function build() {
     { list: stars } as unknown as AchievementService,
     { todayIst: () => '2026-11-17' } as unknown as Clock,
   );
-  return { service, of, calendar, results, exams, diary, fees, timetable, events, stars };
+  return { service, of, namesOf, calendar, results, exams, diary, fees, timetable, events, stars };
 }
 
 describe('ChildSummaryService', () => {
@@ -192,6 +197,40 @@ describe('ChildSummaryService', () => {
     expect(homework).toEqual([{ date: '2026-11-17', subject: 'Maths', description: 'Page 4' }]);
   });
 
+  it('leaves the child’s name and contact details out of the homework and the event titles', async () => {
+    const { service, diary, events } = build();
+    diary.mockResolvedValue(
+      ApiResult.list(
+        [
+          {
+            diaryDate: '2026-11-17',
+            subject: { name: 'English' },
+            description: 'Aarav Sharma to read page 4; call 98450 12345 or ask Ravi sir',
+          },
+        ],
+        null,
+      ),
+    );
+    events.mockResolvedValue(
+      ApiResult.list(
+        [
+          {
+            title: 'Prize day for Aarav',
+            startDate: '2026-11-20',
+            endDate: '2026-11-20',
+            isHoliday: false,
+          },
+        ],
+        null,
+      ),
+    );
+    const facts = await service.factsOf(parent, STUDENT);
+    expect(facts.homework![0]!.description).toBe(
+      'the student to read page 4; call or ask a teacher',
+    );
+    expect(facts.events![0]!.title).toBe('Prize day for the student');
+  });
+
   it('gives the fees as billed, or as not billed when no structure applies', async () => {
     const { service, fees } = build();
     expect((await service.factsOf(parent, STUDENT)).fees).toEqual({
@@ -230,6 +269,8 @@ describe('ChildSummaryService', () => {
     });
     expect(facts.stars).toMatchObject({ total: 4, silver: 2, gold: 1, platinum: 1 });
     expect(facts.stars!.recent).toHaveLength(3);
+    expect(facts.stars!.recent[0]).toEqual({ tier: 1, date: '2026-11-10' });
+    expect(JSON.stringify(facts)).not.toContain('Aarav');
   });
 
   it('leaves a source it cannot read as null and still answers with the rest', async () => {

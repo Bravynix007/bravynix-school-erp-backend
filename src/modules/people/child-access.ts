@@ -34,6 +34,16 @@ export class ChildAccess {
     return this.contextOf(principal, studentId, false);
   }
 
+  /** The first and last name of a child the parent may read (the refusals of `of`). */
+  async namesOf(
+    principal: Principal,
+    studentId: string,
+  ): Promise<{ firstName: string; lastName: string | null }> {
+    await this.contextOf(principal, studentId, false);
+    const child = (await this.guarded(principal)).find((found) => found.studentId === studentId)!;
+    return { firstName: child.firstName, lastName: child.lastName };
+  }
+
   /**
    * As `of`, for the Fees tab and the receipts only: a child who has left and still owes fees is one the parent reads here
    * (and nowhere else), read-only. It is the one door the other children's fees open through as well.

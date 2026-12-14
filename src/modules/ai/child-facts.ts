@@ -78,5 +78,6 @@ export interface StarFacts {
   silver: number;
   gold: number;
   platinum: number;
-  recent: { tier: number; description: string }[];
+  /** The tier and the day only: the words of a star nearly always name the child. */
+  recent: { tier: number; date: string }[];
 }

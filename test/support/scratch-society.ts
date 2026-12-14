@@ -66,6 +66,8 @@ export async function removeScratchSocieties(
     await sql`alter table event_holiday_classes no force row level security`.execute(tx);
     await sql`alter table students no force row level security`.execute(tx);
     await sql`alter table ai_chat_messages no force row level security`.execute(tx);
+    await sql`alter table ai_usage_events no force row level security`.execute(tx);
+    await sql`alter table ai_usage_daily no force row level security`.execute(tx);
     await sql`alter table student_guardians no force row level security`.execute(tx);
     await sql`alter table student_identities no force row level security`.execute(tx);
     await sql`alter table student_enrolments no force row level security`.execute(tx);
@@ -124,6 +126,8 @@ export async function removeScratchSocieties(
     await sql`delete from student_identities where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from student_guardians where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from ai_chat_messages where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from ai_usage_events where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from ai_usage_daily where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from students where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from staff_identities where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from teaching_assignments where society_id in (${sql.join(ids)})`.execute(tx);
@@ -190,6 +194,8 @@ export async function removeScratchSocieties(
     await sql`alter table event_holiday_classes force row level security`.execute(tx);
     await sql`alter table students force row level security`.execute(tx);
     await sql`alter table ai_chat_messages force row level security`.execute(tx);
+    await sql`alter table ai_usage_events force row level security`.execute(tx);
+    await sql`alter table ai_usage_daily force row level security`.execute(tx);
     await sql`alter table student_guardians force row level security`.execute(tx);
     await sql`alter table student_identities force row level security`.execute(tx);
     await sql`alter table student_enrolments force row level security`.execute(tx);
