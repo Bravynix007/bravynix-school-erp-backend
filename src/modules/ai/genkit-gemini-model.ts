@@ -1,5 +1,5 @@
 import { googleAI } from '@genkit-ai/google-genai';
-import { genkit, type Genkit } from 'genkit';
+import { GenerationBlockedError, genkit, type Genkit } from 'genkit';
 import { AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
 import { BLOCKED_ANSWER } from './ai-prompt.js';
 
@@ -52,22 +52,33 @@ export class GenkitGeminiModel extends AiModel {
       },
       abortSignal: request.signal,
     });
-    for await (const chunk of stream) {
-      if (chunk.text) onText(chunk.text);
-    }
-    const done = await response;
-    if (done.finishReason === 'blocked' && done.text === '') {
-      onText(BLOCKED_ANSWER);
+    // When the stream throws first, the response rejects with it and nobody awaits it: that is not a second failure.
+    response.catch(() => undefined);
+    let shown = false;
+    try {
+      for await (const chunk of stream) {
+        if (chunk.text) {
+          shown = true;
+          onText(chunk.text);
+        }
+      }
+      const done = await response;
       return {
-        text: BLOCKED_ANSWER,
+        text: done.text,
         inputTokens: done.usage.inputTokens ?? 0,
         outputTokens: done.usage.outputTokens ?? 0,
       };
+    } catch (error) {
+      // The library throws when the provider blocks a question or an answer. Nothing shown yet: the person is told
+      // where to turn. Part of an answer shown: that is a failure, not a half answer followed by helplines.
+      if (!(error instanceof GenerationBlockedError) || shown) throw error;
+      onText(BLOCKED_ANSWER);
+      const usage = error.detail.response?.usage;
+      return {
+        text: BLOCKED_ANSWER,
+        inputTokens: usage?.inputTokens ?? 0,
+        outputTokens: usage?.outputTokens ?? 0,
+      };
     }
-    return {
-      text: done.text,
-      inputTokens: done.usage.inputTokens ?? 0,
-      outputTokens: done.usage.outputTokens ?? 0,
-    };
   }
 }

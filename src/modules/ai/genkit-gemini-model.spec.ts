@@ -1,4 +1,5 @@
 import { BLOCKED_ANSWER } from './ai-prompt.js';
+import { GenerationBlockedError } from 'genkit';
 import { GenkitGeminiModel } from './genkit-gemini-model.js';
 
 const mocks = vi.hoisted(() => ({
@@ -11,12 +12,37 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('@genkit-ai/google-genai', () => ({ googleAI: mocks.googleAI }));
-vi.mock('genkit', () => ({
+vi.mock('genkit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('genkit')>()),
   genkit: (options: Record<string, unknown>) => {
     mocks.genkit(options);
     return { generateStream: mocks.generateStream };
   },
 }));
+
+/** What the library throws, as it throws it, when the provider blocks for safety. */
+// eslint-disable-next-line @typescript-eslint/require-await
+async function rejected(error: Error): Promise<never> {
+  throw error;
+}
+const blocked = (usage: Record<string, number> = {}) =>
+  new GenerationBlockedError(
+    { usage } as unknown as ConstructorParameters<typeof GenerationBlockedError>[0],
+    'Generation blocked: SAFETY',
+    'FAILED_PRECONDITION',
+  );
+
+async function* blockedStream() {
+  await Promise.resolve();
+  yield* [];
+  throw blocked();
+}
+
+async function* partway() {
+  await Promise.resolve();
+  yield { text: 'Half an answer' };
+  throw blocked();
+}
 
 async function* chunks(...texts: string[]) {
   for (const text of texts) yield { text };
@@ -85,11 +111,7 @@ describe('GenkitGeminiModel', () => {
   it('answers with the safe text, and counts it, when the provider blocks the question or the answer', async () => {
     mocks.generateStream.mockReturnValue({
       stream: chunks(),
-      response: Promise.resolve({
-        text: '',
-        finishReason: 'blocked',
-        usage: { inputTokens: 90, outputTokens: 0 },
-      }),
+      response: rejected(blocked({ inputTokens: 90, outputTokens: 0 })),
     });
     const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
     const signal = new AbortController().signal;
@@ -102,19 +124,43 @@ describe('GenkitGeminiModel', () => {
     expect(BLOCKED_ANSWER).toContain('14416');
   });
 
-  it('keeps what was written when the provider stopped it part way', async () => {
+  it('does the same when the library throws from the stream itself', async () => {
     mocks.generateStream.mockReturnValue({
-      stream: chunks('Half an answer'),
-      response: Promise.resolve({
-        text: 'Half an answer',
-        finishReason: 'blocked',
-        usage: { inputTokens: 5, outputTokens: 3 },
-      }),
+      stream: blockedStream(),
+      response: rejected(blocked()),
     });
     const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
     const signal = new AbortController().signal;
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
-    ).resolves.toMatchObject({ text: 'Half an answer' });
+    ).resolves.toEqual({ text: BLOCKED_ANSWER, inputTokens: 0, outputTokens: 0 });
+  });
+
+  it('fails, and does not add the helplines, when the provider stops an answer part way', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: partway(),
+      response: rejected(blocked()),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const signal = new AbortController().signal;
+    const pieces: string[] = [];
+    await expect(
+      model.stream({ system: 's', history: [], question: 'q', signal }, (text) =>
+        pieces.push(text),
+      ),
+    ).rejects.toBeInstanceOf(GenerationBlockedError);
+    expect(pieces).toEqual(['Half an answer']);
+  });
+
+  it('does not take any other error for a block', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: chunks(),
+      response: rejected(new Error('network down')),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const signal = new AbortController().signal;
+    await expect(
+      model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
+    ).rejects.toThrow('network down');
   });
 });
