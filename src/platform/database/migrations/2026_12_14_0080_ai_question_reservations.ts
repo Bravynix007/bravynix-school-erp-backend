@@ -81,17 +81,18 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       perform pg_advisory_xact_lock(hashtextextended('ai:child:' || p_student_id::text, 0));
       delete from ai_question_reservations r
       where r.institution_id = child.institution_id and r.expires_at < now();
-      select count(*)::integer into answered
-      from ai_usage_events e
-      where e.student_id = p_student_id and e.call_outcome = 1
-        and e.created_at >= (p_chat_date::timestamp at time zone 'Asia/Kolkata')
-        and e.created_at < ((p_chat_date + 1)::timestamp at time zone 'Asia/Kolkata');
-      select count(*)::integer into held from ai_question_reservations r where r.student_id = p_student_id;
-      select coalesce(sum(d.question_count), 0) into month_answered
-      from ai_usage_daily d
-      where d.institution_id = child.institution_id and d.usage_date between p_month_start and p_chat_date;
-      select count(*)::integer into month_held
-      from ai_question_reservations r where r.institution_id = child.institution_id;
+      -- One statement, so one snapshot: a call recorded and released by another transaction meanwhile is seen
+      -- as an answer and not as a place, or as a place and not as an answer, never as neither.
+      select
+        (select count(*)::integer from ai_usage_events e
+          where e.student_id = p_student_id and e.call_outcome = 1
+            and e.created_at >= (p_chat_date::timestamp at time zone 'Asia/Kolkata')
+            and e.created_at < ((p_chat_date + 1)::timestamp at time zone 'Asia/Kolkata')),
+        (select count(*)::integer from ai_question_reservations r where r.student_id = p_student_id),
+        (select coalesce(sum(d.question_count), 0) from ai_usage_daily d
+          where d.institution_id = child.institution_id and d.usage_date between p_month_start and p_chat_date),
+        (select count(*)::integer from ai_question_reservations r where r.institution_id = child.institution_id)
+      into answered, held, month_answered, month_held;
       outcome := 'ok';
       asked_today := answered;
       if answered + held >= p_daily_limit then
