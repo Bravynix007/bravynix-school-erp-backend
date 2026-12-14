@@ -18,6 +18,10 @@ import { sql, type Kysely } from 'kysely';
  *   owner with a fixed search_path, hold no business rule, and the app role has no right on a partition by name.
  *   There is no default partition, so the sweep keeps days and months ahead.
  */
+/** The Society of a row is the child's, so a row cannot be filed under another Society than the child's. */
+const childsSociety = (table: string): string =>
+  `society_id = (select s.society_id from students s where s.id = ${table}.student_id)`;
+
 export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`
     create table ai_chat_messages (
@@ -54,7 +58,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     .raw(`create policy ai_chat_messages_select on ai_chat_messages for select using (${own})`)
     .execute(db);
   await sql
-    .raw(`create policy ai_chat_messages_insert on ai_chat_messages for insert with check (${own})`)
+    .raw(
+      `create policy ai_chat_messages_insert on ai_chat_messages for insert
+        with check (${own} and ${childsSociety('ai_chat_messages')})`,
+    )
     .execute(db);
 
   await sql`
@@ -112,7 +119,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   // or Admin reads their scope; Super Admin reads all and alone changes it (PRD decision 22).
   const reporter = `reporter_user_id = app_current_person_id() and student_id = any (app_current_child_ids())`;
   await sql
-    .raw(`create policy ai_reports_insert on ai_reports for insert with check (${reporter})`)
+    .raw(
+      `create policy ai_reports_insert on ai_reports for insert
+        with check (${reporter} and ${childsSociety('ai_reports')})`,
+    )
     .execute(db);
   await sql
     .raw(`create policy ai_reports_select_reporter on ai_reports for select using (${reporter})`)
@@ -257,9 +267,74 @@ export async function up(db: Kysely<unknown>): Promise<void> {
           from erp_app;
         grant select, insert on table ai_chat_messages to erp_app;
         grant select, insert, update on table ai_reports to erp_app;
-        grant select, insert, update on table ai_usage_daily to erp_app;
-        grant select, insert on table ai_usage_events to erp_app;
+        -- The usage is written only through ai_record_call, so nobody can lower it or file it under another school.
+        grant select on table ai_usage_daily, ai_usage_events to erp_app;
         grant select, insert, update on table ai_institution_settings to erp_app;
+      end if;
+    end;
+    $$
+  `.execute(db);
+
+  // The one way a call is written to the usage tables. It runs as the owner (the way `app_children` does), so the app
+  // role needs no right to write them; it takes the school from the child, and only for a child of the caller.
+  await sql`
+    create function ai_record_call(
+      p_student_id uuid, p_usage_date date, p_model varchar, p_prompt_version smallint,
+      p_input_tokens integer, p_output_tokens integer, p_cost_inr numeric, p_outcome smallint
+    ) returns void
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, public, pg_temp
+    as $$
+    declare
+      caller_role text := current_setting('app.role_code', true);
+      caller_society text := current_setting('app.society_id', true);
+      caller_institutions text := current_setting('app.institution_ids', true);
+      caller uuid := app_current_person_id();
+      child record;
+    begin
+      if app_current_role_code() is distinct from 5 or caller is null
+         or p_student_id is null or p_student_id <> all (app_current_child_ids()) then
+        raise exception 'the call is not about a child of the caller' using errcode = '42501';
+      end if;
+      select st.society_id, st.institution_id into child from students st where st.id = p_student_id;
+      if not found then
+        raise exception 'the call is not about a child of the caller' using errcode = '42501';
+      end if;
+      perform set_config('app.role_code', '1', true);
+      perform set_config('app.society_id', child.society_id::text, true);
+      perform set_config('app.institution_ids', child.institution_id::text, true);
+      insert into ai_usage_events
+        (society_id, institution_id, student_id, user_id, model, prompt_version, input_tokens, output_tokens,
+         estimated_cost_inr, call_outcome)
+      values (child.society_id, child.institution_id, p_student_id, caller, p_model, p_prompt_version,
+        p_input_tokens, p_output_tokens, p_cost_inr, p_outcome);
+      -- Only an answered question counts towards the day and the month.
+      insert into ai_usage_daily
+        (usage_date, institution_id, society_id, question_count, input_tokens, output_tokens, estimated_cost_inr)
+      values (p_usage_date, child.institution_id, child.society_id, case when p_outcome = 1 then 1 else 0 end,
+        p_input_tokens, p_output_tokens, p_cost_inr)
+      on conflict (usage_date, institution_id) do update set
+        question_count = ai_usage_daily.question_count + excluded.question_count,
+        input_tokens = ai_usage_daily.input_tokens + excluded.input_tokens,
+        output_tokens = ai_usage_daily.output_tokens + excluded.output_tokens,
+        estimated_cost_inr = ai_usage_daily.estimated_cost_inr + excluded.estimated_cost_inr;
+      perform set_config('app.role_code', coalesce(caller_role, ''), true);
+      perform set_config('app.society_id', coalesce(caller_society, ''), true);
+      perform set_config('app.institution_ids', coalesce(caller_institutions, ''), true);
+    end;
+    $$
+  `.execute(db);
+  await sql`
+    revoke all on function ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint)
+      from public
+  `.execute(db);
+  await sql`
+    do $$
+    begin
+      if exists (select 1 from pg_roles where rolname = 'erp_app') then
+        grant execute on function ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint)
+          to erp_app;
       end if;
     end;
     $$
@@ -311,6 +386,10 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       part_day date;
       dropped integer := 0;
     begin
+      -- Today's chat is never dropped, whatever the caller asks: the cutoff is at most today in India.
+      if p_day is null or p_day > (now() at time zone 'Asia/Kolkata')::date then
+        raise exception 'p_day must not be after today';
+      end if;
       for part in
         select c.relname::text as name
         from pg_inherits i
@@ -432,6 +511,9 @@ export async function down(db: Kysely<unknown>): Promise<void> {
       'Refusing to drop the AI tables in production: they hold reports and the usage log',
     );
   }
+  await sql`
+    drop function if exists ai_record_call(uuid, date, varchar, smallint, integer, integer, numeric, smallint)
+  `.execute(db);
   await sql`drop function if exists maintenance.drop_ai_usage_event_partitions(integer)`.execute(
     db,
   );

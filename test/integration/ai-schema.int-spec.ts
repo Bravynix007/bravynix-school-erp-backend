@@ -110,6 +110,19 @@ describe('AI schema (DDD 9.11)', () => {
       `.execute(tx),
     );
 
+  const insertAbout = (
+    tenant: TenantContext,
+    studentId: string,
+    societyId: string,
+    institutionId: string,
+  ) =>
+    rolledBack(tenant, (tx) =>
+      sql`
+        insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content)
+        values (${today}, ${societyId}, ${institutionId}, ${studentId}, ${tenant.personId!}, 1, 'hello')
+      `.execute(tx),
+    );
+
   const insertMessage = (sender: number, content: string) =>
     database.transaction(parentA, (tx) =>
       sql`
@@ -144,29 +157,23 @@ describe('AI schema (DDD 9.11)', () => {
       `.execute(tx),
     );
 
-  const add = (institutionId: string, societyId: string) =>
-    rolledBack(schoolOfA, async (tx) => {
+  /** One call written the only way the usage can be written, then what the school's day and the log hold. */
+  const record = (tenant: TenantContext, studentId: string, outcome: number) =>
+    rolledBack(tenant, async (tx) => {
       await sql`
-        insert into ai_usage_daily (usage_date, institution_id, society_id, question_count)
-        values (${today}, ${institutionId}, ${societyId}, 1)
-        on conflict (usage_date, institution_id)
-        do update set question_count = ai_usage_daily.question_count + 1
+        select ai_record_call(${studentId}, ${today}, 'gemini-2.5-flash', 1::smallint, 100, 20, 0.001, ${outcome}::smallint)
       `.execute(tx);
-      return (
-        await sql<{
-          question_count: number;
-        }>`select question_count from ai_usage_daily`.execute(tx)
-      ).rows;
+      const day = await sql<{ question_count: number; input_tokens: string }>`
+        select question_count, input_tokens::text from ai_usage_daily where institution_id = ${a1.id}
+      `.execute(tx);
+      // Super Admin reads the log, which no parent does.
+      await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+      const log = await sql<{ call_outcome: number; user_id: string }>`
+        select call_outcome, user_id from ai_usage_events where institution_id = ${a1.id}
+        order by created_at desc, id limit 1
+      `.execute(tx);
+      return { day: day.rows[0]!, last: log.rows[0]! };
     });
-
-  const insertEvent = (userId: string) =>
-    rolledBack(schoolOfA, (tx) =>
-      sql`
-        insert into ai_usage_events
-          (society_id, institution_id, student_id, user_id, model, prompt_version, call_outcome)
-        values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${userId}, 'gemini-2.5-flash', 1, 2)
-      `.execute(tx),
-    );
 
   const set = (tenant: TenantContext) =>
     rolledBack(tenant, (tx) =>
@@ -243,6 +250,17 @@ describe('AI schema (DDD 9.11)', () => {
       await expect(writeMessage(ownerA, parentA.personId!)).rejects.toThrow(/row-level security/);
     });
 
+    it('is not written about another family’s child, nor under another Society than the child’s', async () => {
+      const other = seededStudentId('C-B1-one');
+      await expect(insertAbout(parentA, other, socB.id, b1.id)).rejects.toThrow(
+        /row-level security/,
+      );
+      // The child's own Society only, whatever Institution of it the row names: the foreign key holds the pair.
+      await expect(insertAbout(parentA, parentA.childIds![0]!, socB.id, a1.id)).rejects.toThrow(
+        /row-level security/,
+      );
+    });
+
     it('is never changed or deleted by the app role', async () => {
       await expect(
         database.transaction(parentA, (tx) =>
@@ -292,6 +310,22 @@ describe('AI schema (DDD 9.11)', () => {
       await expect(report(adminA1, personaByKey('IA-A1').id)).rejects.toThrow(/row-level security/);
     });
 
+    it('is not written about another family’s child, nor under another Society than the child’s', async () => {
+      const file = (studentId: string, societyId: string, institutionId: string) =>
+        rolledBack(parentA, (tx) =>
+          sql`
+            insert into ai_reports (society_id, institution_id, student_id, reporter_user_id, reason)
+            values (${societyId}, ${institutionId}, ${studentId}, ${parentA.personId!}, 2)
+          `.execute(tx),
+        );
+      await expect(file(seededStudentId('C-B1-one'), socB.id, b1.id)).rejects.toThrow(
+        /row-level security/,
+      );
+      await expect(file(parentA.childIds![0]!, socB.id, a1.id)).rejects.toThrow(
+        /row-level security/,
+      );
+    });
+
     it('has its status changed by Super Admin alone, and a Resolved one needs a note', async () => {
       // An Owner and an Admin may read it and cannot change it: the policy leaves them no row to update.
       expect(await move(ownerA, 2, null)).toBe(0);
@@ -320,9 +354,59 @@ describe('AI schema (DDD 9.11)', () => {
   });
 
   describe('usage', () => {
-    it('is totalled for an Institution by a question of its own parents, and for no other Institution', async () => {
-      expect(await add(a1.id, socA.id)).toEqual([{ question_count: 4 }]);
-      await expect(add(b1.id, socB.id)).rejects.toThrow(/row-level security/);
+    it('is totalled for the child’s school by an answered question, with the call logged for the parent', async () => {
+      const done = await record(schoolOfA, seededStudentId('C-A1-one'), 1);
+      expect(done.day).toEqual({ question_count: 4, input_tokens: '1900' });
+      expect(done.last).toEqual({ call_outcome: 1, user_id: parentA.personId });
+    });
+
+    it('adds the tokens of a failed or cancelled call and not the question', async () => {
+      for (const outcome of [2, 3]) {
+        const done = await record(schoolOfA, seededStudentId('C-A1-one'), outcome);
+        expect(done.day).toEqual({ question_count: 3, input_tokens: '1900' });
+        expect(done.last.call_outcome).toBe(outcome);
+      }
+    });
+
+    it('is written for a child of the caller only, by a parent only', async () => {
+      const own = parentA.childIds![0]!;
+      const other = seededStudentId('C-B1-one');
+      await expect(record(schoolOfA, other, 1)).rejects.toThrow(/not about a child of the caller/);
+      await expect(record(schoolOfB, own, 1)).rejects.toThrow(/not about a child of the caller/);
+      for (const staff of [ownerA, adminA1, teacherA, superAdmin]) {
+        await expect(record({ ...staff, childIds: [own] }, own, 1)).rejects.toThrow(
+          /not about a child of the caller/,
+        );
+      }
+    });
+
+    it('cannot be written, lowered or deleted directly by the app role, whoever asks', async () => {
+      for (const tenant of [schoolOfA, parentA, ownerA, adminA1, superAdmin]) {
+        await expect(
+          rolledBack(tenant, (tx) =>
+            sql`update ai_usage_daily set question_count = 0, estimated_cost_inr = 0`.execute(tx),
+          ),
+        ).rejects.toThrow(/permission denied/);
+        await expect(
+          rolledBack(tenant, (tx) => sql`delete from ai_usage_daily`.execute(tx)),
+        ).rejects.toThrow(/permission denied/);
+        await expect(
+          rolledBack(tenant, (tx) =>
+            sql`
+              insert into ai_usage_daily (usage_date, institution_id, society_id, question_count)
+              values (${today}, ${a2.id}, ${socA.id}, 1)
+            `.execute(tx),
+          ),
+        ).rejects.toThrow(/permission denied/);
+        await expect(
+          rolledBack(tenant, (tx) =>
+            sql`
+              insert into ai_usage_events (society_id, institution_id, student_id, user_id, model, prompt_version, call_outcome)
+              values (${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${tenant.personId!}, 'x', 1, 1)
+            `.execute(tx),
+          ),
+        ).rejects.toThrow(/permission denied/);
+      }
     });
 
     it('is read across every school by Super Admin, and by an Owner or Admin only inside their scope', async () => {
@@ -344,11 +428,6 @@ describe('AI schema (DDD 9.11)', () => {
         select column_name from information_schema.columns where table_name = 'ai_usage_events'
       `.execute(ownerDb);
       expect(rows.map((row) => row.column_name)).not.toEqual(expect.arrayContaining(['content']));
-    });
-
-    it('adds a call of the parent as themselves only', async () => {
-      await expect(insertEvent(parentA.personId!)).resolves.toBeDefined();
-      await expect(insertEvent(personaByKey('P-cross').id)).rejects.toThrow(/row-level security/);
     });
   });
 
@@ -420,6 +499,23 @@ describe('AI schema (DDD 9.11)', () => {
       `.execute(ownerDb);
       expect(dropped.rows[0]!.dropped).toBe(1);
       expect(await exists(yesterday)).toBe(false);
+      expect(await exists(await dayName(0))).toBe(true);
+      expect(await read(parentA, 'ai_chat_messages')).not.toEqual([]);
+    });
+
+    it('never drops today’s chat or a later day, whoever asks and whatever cutoff is given', async () => {
+      for (const tenant of [parentA, schoolOfA, ownerA, superAdmin]) {
+        await expect(
+          rolledBack(tenant, (tx) =>
+            sql`select maintenance.drop_ai_chat_partitions_before(date '2999-01-01')`.execute(tx),
+          ),
+        ).rejects.toThrow(/must not be after today/);
+        await expect(
+          rolledBack(tenant, (tx) =>
+            sql`select maintenance.drop_ai_chat_partitions_before(null)`.execute(tx),
+          ),
+        ).rejects.toThrow(/must not be after today/);
+      }
       expect(await exists(await dayName(0))).toBe(true);
       expect(await read(parentA, 'ai_chat_messages')).not.toEqual([]);
     });
