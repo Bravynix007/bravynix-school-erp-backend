@@ -268,6 +268,7 @@ describe('PLT-02 to PLT-08 Societies', () => {
         blocked: false,
         institutionCount: 0,
         outstandingDuesAmount: '0.00',
+        logoUrl: null,
         createdBy: expect.objectContaining({ id: superAdmin.id }),
         createdAt: expect.any(String),
         updatedBy: expect.objectContaining({ id: superAdmin.id }),
