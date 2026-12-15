@@ -302,7 +302,7 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     const log = await usageLog();
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({ call_outcome: 1, model: 'fake-model' });
-    expect(log[0]!.prompt_version).toBe(2);
+    expect(log[0]!.prompt_version).toBe(3);
     expect(log[0]!.input_tokens).toBeGreaterThan(0);
   });
 
