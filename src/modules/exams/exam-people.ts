@@ -13,6 +13,8 @@ export interface ExamStudent {
   rollNumber: string;
   firstName: string;
   lastName: string | null;
+  /** The student's photo (Files purpose 3); `null` when there is none. */
+  photoFileId: string | null;
 }
 
 /**

@@ -26,6 +26,7 @@ const student = (id: string, roll: string): ExamStudent => ({
   rollNumber: roll,
   firstName: id,
   lastName: null,
+  photoFileId: null,
 });
 const line = (enrolment: string, marks: string | null) =>
   ({

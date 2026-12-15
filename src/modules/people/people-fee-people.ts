@@ -71,6 +71,7 @@ export class PeopleFeePeople extends FeePeople {
         sectionId: row.section_id,
         firstName: row.first_name,
         lastName: row.last_name,
+        photoFileId: row.photo_file_id,
         admissionNo: row.admission_no,
         rollNumber: row.roll_number,
       })),
