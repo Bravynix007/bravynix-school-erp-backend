@@ -1,15 +1,18 @@
 import { googleAI } from '@genkit-ai/google-genai';
 import { GenerationBlockedError, genkit, type Genkit } from 'genkit';
 import { AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
-import { BLOCKED_ANSWER } from './ai-prompt.js';
+import { blockedAnswerFor } from './ai-prompt.js';
 
-/** A short, steady answer: the rules ask for under 60 words about records and under 150 for learning. */
-const MAX_OUTPUT_TOKENS = 600;
+/**
+ * A short, steady answer: the rules ask for under 60 words about records and under 150 for learning. The Indian scripts
+ * take several tokens a word, so a 150-word answer in Hindi or Tamil must not be cut in the middle of a sentence.
+ */
+const MAX_OUTPUT_TOKENS = 1200;
 const TEMPERATURE = 0.3;
 /**
  * A children's app does not leave this to the provider's defaults. Sexual content is blocked at the lowest level; the
  * others at the middle one, so a history lesson about a war or a riot is still answered. A question or an answer the
- * provider blocks gets `BLOCKED_ANSWER`, because the person may be asking for help.
+ * provider blocks gets `BLOCKED_ANSWER` in the language of the question, because the person may be asking for help.
  */
 const SAFETY_SETTINGS = [
   { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
@@ -72,10 +75,11 @@ export class GenkitGeminiModel extends AiModel {
       // The library throws when the provider blocks a question or an answer. Nothing shown yet: the person is told
       // where to turn. Part of an answer shown: that is a failure, not a half answer followed by helplines.
       if (!(error instanceof GenerationBlockedError) || shown) throw error;
-      onText(BLOCKED_ANSWER);
+      const blocked = blockedAnswerFor(request.question);
+      onText(blocked);
       const usage = error.detail.response?.usage;
       return {
-        text: BLOCKED_ANSWER,
+        text: blocked,
         inputTokens: usage?.inputTokens ?? 0,
         outputTokens: usage?.outputTokens ?? 0,
       };
