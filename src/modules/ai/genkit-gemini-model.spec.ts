@@ -86,6 +86,7 @@ describe('GenkitGeminiModel', () => {
           { role: 'model', content: [{ text: 'Hello' }] },
         ],
         config: expect.objectContaining({
+          maxOutputTokens: 1200,
           thinkingConfig: { thinkingBudget: 0 },
           safetySettings: expect.arrayContaining([
             { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },

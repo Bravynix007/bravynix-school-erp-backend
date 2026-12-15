@@ -183,6 +183,23 @@ describe('what a blocked question is answered with', () => {
     );
   });
 
+  it('takes the script with most letters when a question mixes two of the five', () => {
+    expect(blockedAnswerFor(`${tamil} कखग`)).toContain('இதில் இங்கே');
+    expect(blockedAnswerFor(`${hindi} கட`)).toContain('यहाँ इसमें मदद');
+  });
+
+  it('gives English and Hindi together when another script has more letters than any of the five', () => {
+    const answer = blockedAnswerFor('আমার খুব ভয় করছে கட');
+    expect(answer).toContain(BLOCKED_ANSWER);
+    expect(answer).toContain('यहाँ इसमें मदद');
+    expect(answer).not.toContain('இதில் இங்கே');
+  });
+
+  it('gives a tie between English letters and a script of the five to the script', () => {
+    expect(blockedAnswerFor('abcd कखगघ')).toContain('यहाँ इसमें मदद');
+    expect(blockedAnswerFor('abcde कखगघ')).toBe(BLOCKED_ANSWER);
+  });
+
   it('gives English and Hindi together for another script, such as Bengali', () => {
     const answer = blockedAnswerFor('আমার খুব ভয় করছে');
     expect(answer).toContain(BLOCKED_ANSWER);
