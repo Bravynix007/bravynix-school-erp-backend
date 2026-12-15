@@ -7,7 +7,13 @@ import { Clock } from '../../common/time/clock.js';
 import { addDays } from '../../common/time/calendar-days.js';
 import { NotificationsService } from '../../platform/notifications/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
-import { ChildContexts, ScopeService } from '../../platform/tenancy/index.js';
+import { DatabaseService } from '../../platform/database/index.js';
+import {
+  ChildContexts,
+  LogoFiles,
+  ScopeService,
+  type InstitutionContext,
+} from '../../platform/tenancy/index.js';
 import { AdBannerService } from '../ads/index.js';
 import { EnquiryService } from '../admissions/index.js';
 import { AttendanceCards } from '../attendance/index.js';
@@ -49,8 +55,10 @@ export class HomeService {
   private readonly logger = new Logger(HomeService.name);
 
   constructor(
+    private readonly database: DatabaseService,
     private readonly scope: ScopeService,
     private readonly children: ChildContexts,
+    private readonly logos: LogoFiles,
     private readonly people: PersonDirectory,
     private readonly notifications: NotificationsService,
     private readonly banners: AdBannerService,
@@ -77,7 +85,7 @@ export class HomeService {
         : await this.scope.requireInstitution(principal, query.institutionId!);
     const upcoming = once(() => this.upcomingEvents(principal, query, today));
     const cards: Cards = {
-      [CardName.greeting]: () => this.greeting(principal, today),
+      [CardName.greeting]: () => this.greeting(principal, context, today),
       [CardName.unreadCount]: async () => (await this.notifications.unreadCount(principal)).count,
       [CardName.banners]: () => this.banners.carousel(principal, context),
       [CardName.upcomingEvents]: async () => (await upcoming()).slice(0, UPCOMING_EVENTS),
@@ -95,11 +103,19 @@ export class HomeService {
     });
   }
 
-  private async greeting(principal: Principal, today: string) {
+  /** The school's logo is the Institution's, or its Society's while the Institution has none. */
+  private async greeting(principal: Principal, context: InstitutionContext, today: string) {
+    const [firstName, logos] = await Promise.all([
+      this.people.firstNameOf(principal.personId),
+      this.database.transaction(context.tenant, (tx) =>
+        this.logos.logoUrls(tx, [context.institutionId, context.societyId]),
+      ),
+    ]);
     return {
-      firstName: await this.people.firstNameOf(principal.personId),
+      firstName,
       roleName: RoleName[principal.roleCode!],
       date: today,
+      logoUrl: logos.get(context.institutionId) ?? logos.get(context.societyId) ?? null,
     };
   }
 

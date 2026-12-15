@@ -5,6 +5,7 @@ import { FixedClock } from '../../common/time/clock.js';
 import type { AuditService } from '../audit/index.js';
 import { duplicateOn, type DatabaseService, type Tx } from '../database/index.js';
 import type { GrantDirectory, GrantedPerson, PersonDirectory } from '../identity/index.js';
+import type { LogoFiles } from './logo-files.js';
 import type { SocietyDues } from './society-dues.js';
 import type { ListSocietiesQueryDto, UpdateSocietyDto } from './society.dto.js';
 import type { SocietyOwnerService } from './society-owner.service.js';
@@ -40,6 +41,7 @@ const society = (overrides: Partial<SocietyRow> = {}): SocietyRow => ({
   address_line_1: null,
   address_line_2: null,
   pincode: null,
+  logo_file_id: null,
   owners_blocked: false,
   institution_count: 0,
   ...overrides,
@@ -70,6 +72,12 @@ function build(current: SocietyRow | null = society()) {
   const outstanding = vi
     .fn<SocietyDues['outstanding']>()
     .mockResolvedValue(new Map<string, string>());
+  const requireLogo = vi.fn<LogoFiles['requireLogo']>().mockResolvedValue();
+  const logoUrls = vi
+    .fn<LogoFiles['logoUrls']>()
+    .mockImplementation((_tx, ids) =>
+      Promise.resolve(new Map(ids.map((id) => [id, `https://cdn.test/${id}.png`]))),
+    );
   const service = new SocietyService(
     { transaction } as unknown as DatabaseService,
     { find, update, insert, page, institutions } as unknown as SocietyRepository,
@@ -79,6 +87,7 @@ function build(current: SocietyRow | null = society()) {
     { endAccessInSociety, societyOwners } as unknown as GrantDirectory,
     { addIn, welcome } as unknown as SocietyOwnerService,
     { outstanding } as unknown as SocietyDues,
+    { requireLogo, logoUrls } as unknown as LogoFiles,
     { record } as unknown as AuditService,
     new FixedClock('2026-10-26T10:00:00.000Z'),
   );
@@ -97,6 +106,8 @@ function build(current: SocietyRow | null = society()) {
     addIn,
     welcome,
     granted,
+    requireLogo,
+    logoUrls,
     tx,
   };
 }
@@ -466,6 +477,133 @@ describe('SocietyService', () => {
     it('answers 404 for an unknown Society', async () => {
       const t = build(null);
       expect((await refusal(t.service.get(principal, 'society-1'))).status).toBe(404);
+    });
+  });
+
+  describe('logo', () => {
+    it('shows the logo in PLT-04, and none for a Society without one, asking for nothing', async () => {
+      const t = build(society({ logo_file_id: 'logo-1' }));
+      expect(await t.service.get(principal, 'society-1')).toMatchObject({
+        logoFileId: 'logo-1',
+        logoUrl: 'https://cdn.test/society-1.png',
+      });
+      expect(t.logoUrls).toHaveBeenCalledWith(t.tx, ['society-1']);
+      const none = build(society());
+      expect((await none.service.get(principal, 'society-1')).logoUrl).toBeNull();
+      expect(none.logoUrls).not.toHaveBeenCalled();
+    });
+
+    it('shows a logo whose file is no longer Ready as none', async () => {
+      const t = build(society({ logo_file_id: 'logo-1' }));
+      t.logoUrls.mockResolvedValueOnce(new Map());
+      expect((await t.service.get(principal, 'society-1')).logoUrl).toBeNull();
+    });
+
+    it('keeps the logo in the answer to a profile edit', async () => {
+      const t = build(society({ logo_file_id: 'logo-1' }));
+      const result = await t.service.update(
+        principal,
+        'society-1',
+        patch({ version: 2, name: 'New' }),
+      );
+      expect(result.logoUrl).toBe('https://cdn.test/society-1.png');
+    });
+  });
+
+  describe('setLogo (PLT-48)', () => {
+    it('checks the file is this Society’s logo, sets it in the Society, and audits only the logo', async () => {
+      const t = build();
+      t.find
+        .mockResolvedValueOnce(society())
+        .mockResolvedValueOnce(society({ logo_file_id: 'logo-1', version: 3 }));
+      t.outstanding.mockResolvedValue(new Map([['society-1', '10.00']]));
+      const result = await t.service.setLogo(principal, 'society-1', { logoFileId: 'logo-1' });
+      expect(t.transaction).toHaveBeenCalledWith(
+        { personId: 'admin-1', roleCode: 1, societyId: 'society-1' },
+        expect.any(Function),
+      );
+      expect(t.find).toHaveBeenNthCalledWith(1, t.tx, 'society-1', true);
+      expect(t.requireLogo).toHaveBeenCalledWith(
+        t.tx,
+        'logo-1',
+        { societyId: 'society-1', institutionId: null },
+        'logoFileId',
+      );
+      expect(t.update).toHaveBeenCalledWith(t.tx, 'society-1', {
+        logo_file_id: 'logo-1',
+        updated_by: 'admin-1',
+      });
+      expect(t.record).toHaveBeenCalledWith(t.tx, {
+        action: 'society.update',
+        institutionId: null,
+        societyId: 'society-1',
+        entityType: 'society',
+        entityId: 'society-1',
+        before: { logo_file_id: null },
+        after: { logo_file_id: 'logo-1' },
+      });
+      expect(result).toMatchObject({
+        logoFileId: 'logo-1',
+        logoUrl: 'https://cdn.test/society-1.png',
+        outstandingDuesAmount: '10.00',
+        version: 3,
+      });
+    });
+
+    it('takes the logo off with null, without checking a file', async () => {
+      const t = build();
+      t.find
+        .mockResolvedValueOnce(society({ logo_file_id: 'logo-1' }))
+        .mockResolvedValueOnce(society());
+      const result = await t.service.setLogo(principal, 'society-1', { logoFileId: null });
+      expect(t.requireLogo).not.toHaveBeenCalled();
+      expect(t.update).toHaveBeenCalledWith(t.tx, 'society-1', {
+        logo_file_id: null,
+        updated_by: 'admin-1',
+      });
+      expect(result).toMatchObject({ logoFileId: null, logoUrl: null });
+    });
+
+    it('writes nothing for the logo it already has', async () => {
+      const t = build(society({ logo_file_id: 'logo-1' }));
+      const result = await t.service.setLogo(principal, 'society-1', { logoFileId: 'logo-1' });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.record).not.toHaveBeenCalled();
+      expect(result.logoUrl).toBe('https://cdn.test/society-1.png');
+    });
+
+    it('writes nothing when the file is refused', async () => {
+      const t = build();
+      t.requireLogo.mockRejectedValueOnce(AppException.notFound());
+      expect(
+        (await refusal(t.service.setLogo(principal, 'society-1', { logoFileId: 'x' }))).status,
+      ).toBe(404);
+      expect(t.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a deactivated Society, one that is gone, and a caller who is not Super Admin', async () => {
+      expect(
+        (
+          await refusal(
+            build(society({ status: 0 })).service.setLogo(principal, 'society-1', {
+              logoFileId: null,
+            }),
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (await refusal(build(null).service.setLogo(principal, 'society-1', { logoFileId: null })))
+          .status,
+      ).toBe(404);
+      const owner = build();
+      expect(
+        (
+          await refusal(
+            owner.service.setLogo({ ...principal, roleCode: 2 }, 'society-1', { logoFileId: null }),
+          )
+        ).status,
+      ).toBe(403);
+      expect(owner.transaction).not.toHaveBeenCalled();
     });
   });
 });

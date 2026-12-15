@@ -21,6 +21,8 @@ import {
   type Tx,
 } from '../database/index.js';
 import { GrantDirectory, PersonDirectory } from '../identity/index.js';
+import { LogoFiles } from './logo-files.js';
+import type { SetLogoDto } from './logo.dto.js';
 import { addressColumns, contactColumns } from './profile-columns.js';
 import { requireActive } from './record-rules.js';
 import {
@@ -83,6 +85,7 @@ function auditView(row: SocietyRow): AuditValues {
     address_line_1: row.address_line_1,
     address_line_2: row.address_line_2,
     pincode: row.pincode,
+    logo_file_id: row.logo_file_id,
     status: row.status,
   };
 }
@@ -101,6 +104,7 @@ export class SocietyService {
     private readonly grants: GrantDirectory,
     private readonly owners: SocietyOwnerService,
     private readonly dues: SocietyDues,
+    private readonly logos: LogoFiles,
     private readonly audit: AuditService,
     private readonly clock: Clock,
   ) {}
@@ -137,7 +141,7 @@ export class SocietyService {
   }
 
   async get(principal: Principal, id: string): Promise<SocietyDetail> {
-    const { row, institutions, owed } = await this.database.transaction(
+    const { row, institutions, owed, logo } = await this.database.transaction(
       platformTenant(principal),
       async (tx) => {
         const found = await this.societies.find(tx, id);
@@ -146,12 +150,13 @@ export class SocietyService {
           row: found,
           institutions: await this.societies.institutions(tx, id),
           owed: (await this.dues.outstanding(tx, [id])).get(id) ?? OWES_NOTHING,
+          logo: await this.logoOf(tx, found),
         };
       },
     );
     const owners = await this.grants.societyOwners(id);
     return {
-      ...(await this.resource(row, owed)),
+      ...(await this.resource(row, owed, logo)),
       institutions: institutionsOf(institutions),
       owners,
     };
@@ -185,14 +190,15 @@ export class SocietyService {
       });
     for (const owner of owners) this.owners.welcome(owner, row);
     return {
-      ...(await this.resource(row, OWES_NOTHING)),
+      // A new Society has no logo yet: PLT-48 sets it once the Society exists.
+      ...(await this.resource(row, OWES_NOTHING, null)),
       institutions: [],
       owners: await this.grants.societyOwners(id),
     };
   }
 
   async update(principal: Principal, id: string, body: UpdateSocietyDto): Promise<SocietyResource> {
-    const { row, owed } = await this.database.transaction(
+    const { row, owed, logo } = await this.database.transaction(
       platformTenant(principal, id),
       async (tx) => {
         const current = await this.lockedAt(tx, id, body.version);
@@ -204,17 +210,59 @@ export class SocietyService {
         // A request that changes nothing writes nothing: no new version, no audit entry.
         const changes = changedColumns(current, wanted) as SocietyChanges;
         const stillDue = (await this.dues.outstanding(tx, [id])).get(id) ?? OWES_NOTHING;
-        if (Object.keys(changes).length === 0) return { row: current, owed: stillDue };
+        const kept = await this.logoOf(tx, current);
+        if (Object.keys(changes).length === 0) return { row: current, owed: stillDue, logo: kept };
         await this.societies.update(tx, id, { ...changes, ...updateStamp(principal.personId) });
         const updated = await this.mustFind(tx, id);
         await this.record(tx, 'society.update', updated, {
           before: auditView(current),
           after: auditView(updated),
         });
-        return { row: updated, owed: stillDue };
+        return { row: updated, owed: stillDue, logo: kept };
       },
     );
-    return this.resource(row, owed);
+    return this.resource(row, owed, logo);
+  }
+
+  /**
+   * PLT-48: sets or takes off the Society's logo, a Ready file of purpose 1 of this Society (400 `INVALID_VALUE` on
+   * `logoFileId` otherwise). No `version`: the logo stands apart from the profile, as a staff member's photo does
+   * (STF-16), so a profile being edited at the same time is not refused for it; the version still moves on. 409
+   * `INVALID_STATE` for a deactivated Society. The same logo again writes nothing. Audited `society.update`. The
+   * logo it replaces is given up by the file sweep.
+   */
+  async setLogo(principal: Principal, id: string, body: SetLogoDto): Promise<SocietyResource> {
+    const { row, owed, logo } = await this.database.transaction(
+      platformTenant(principal, id),
+      async (tx) => {
+        const current = await this.societies.find(tx, id, true);
+        if (!current) throw AppException.notFound();
+        requireActive(current);
+        const stillDue = (await this.dues.outstanding(tx, [id])).get(id) ?? OWES_NOTHING;
+        if (current.logo_file_id === body.logoFileId) {
+          return { row: current, owed: stillDue, logo: await this.logoOf(tx, current) };
+        }
+        if (body.logoFileId !== null) {
+          await this.logos.requireLogo(
+            tx,
+            body.logoFileId,
+            { societyId: id, institutionId: null },
+            'logoFileId',
+          );
+        }
+        await this.societies.update(tx, id, {
+          logo_file_id: body.logoFileId,
+          ...updateStamp(principal.personId),
+        });
+        const updated = await this.mustFind(tx, id);
+        await this.record(tx, 'society.update', updated, {
+          before: { logo_file_id: current.logo_file_id },
+          after: { logo_file_id: updated.logo_file_id },
+        });
+        return { row: updated, owed: stillDue, logo: await this.logoOf(tx, updated) };
+      },
+    );
+    return this.resource(row, owed, logo);
   }
 
   /** Deactivates; the Society's people lose access at once (see `GrantDirectory.endAccessInSociety`). */
@@ -253,8 +301,18 @@ export class SocietyService {
     return row;
   }
 
-  private async resource(row: SocietyRow, owed: string): Promise<SocietyResource> {
-    return societyResource(row, await this.people.describe(authorIdsOf([row])), owed);
+  private async resource(
+    row: SocietyRow,
+    owed: string,
+    logo: string | null,
+  ): Promise<SocietyResource> {
+    return societyResource(row, await this.people.describe(authorIdsOf([row])), owed, logo);
+  }
+
+  /** The public address of the Society's logo, or `null`. */
+  private async logoOf(tx: Tx, row: SocietyRow): Promise<string | null> {
+    if (row.logo_file_id === null) return null;
+    return (await this.logos.logoUrls(tx, [row.id])).get(row.id) ?? null;
   }
 
   /** The audit entry carries the Society's ID, so its owners see it in AUD-01 (API design 20.3). */

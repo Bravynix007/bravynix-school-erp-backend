@@ -2,12 +2,13 @@ import { createHash } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
-import { ErrorCode } from '../../common/http/error-codes.js';
+import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
+import { fieldError } from '../../common/validation/field-error.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditService } from '../audit/index.js';
-import { DatabaseService } from '../database/index.js';
+import { DatabaseService, type TenantContext } from '../database/index.js';
 import { ScopeService } from '../tenancy/index.js';
 import { FileReaders } from './file-readers.js';
 import { matchesDeclaredType } from './file-signature.js';
@@ -31,6 +32,16 @@ import {
   type DownloadTicket,
   type UploadTicket,
 } from './object-storage.js';
+
+/** The part of a key that stands for the Institution, in a file of the whole Society (DDD 16.1). */
+const SOCIETY_KEY_PART = '_society';
+
+/** The Society, and the Institution unless the file is the Society's own, that an upload is for. */
+interface UploadTarget {
+  societyId: string;
+  institutionId: string | null;
+  tenant: TenantContext;
+}
 
 /** A file never confirmed is swept away after this long (DDD 16.3). */
 const PENDING_HOURS = 24;
@@ -73,13 +84,17 @@ export class FilesService {
     private readonly importLimit: ImportLimiter,
   ) {}
 
-  /** FIL-01: 413 over 5 MB, 415 for a type the purpose does not take, 403 for a role the purpose does not allow. */
+  /**
+   * FIL-01: 413 over 5 MB, 415 for a type the purpose does not take, 403 for a role the purpose does not allow. A file is
+   * for an Institution in scope; a Society's logo is for the Society that Super Admin names (404 for one that is not
+   * there or not active).
+   */
   async requestUpload(principal: Principal, body: RequestUploadDto): Promise<UploadGrant> {
     const rule = PURPOSES[body.purpose as FilePurpose];
     if (principal.roleCode === null || !rule.uploadRoles.includes(principal.roleCode)) {
       throw AppException.forbidden();
     }
-    const context = await this.scope.requireInstitution(principal, body.institutionId);
+    const context = await this.uploadTarget(principal, body);
     if (body.sizeBytes > MAX_FILE_BYTES) {
       throw new AppException(HttpStatus.PAYLOAD_TOO_LARGE, ErrorCode.FILE_TOO_LARGE);
     }
@@ -88,7 +103,8 @@ export class FilesService {
     }
     const now = this.clock.now();
     // A public file sits under `public/`, which is how the store tells it from the private ones.
-    const key = `${rule.isPublic ? PUBLIC_KEY_PREFIX : ''}${context.societyId}/${context.institutionId}/${body.purpose}/${newId()}`;
+    // A Society's own file has no Institution in its key (DDD 16.1: `{society}/{institution or _society}/...`).
+    const key = `${rule.isPublic ? PUBLIC_KEY_PREFIX : ''}${context.societyId}/${context.institutionId ?? SOCIETY_KEY_PART}/${body.purpose}/${newId()}`;
     const file = await this.database.transaction(context.tenant, (tx) =>
       this.files.insert(tx, {
         id: newId(),
@@ -254,6 +270,27 @@ export class FilesService {
       fileName: file.original_filename,
       expiresAt: new Date(this.clock.now().getTime() + TICKET_SECONDS * 1000),
     });
+  }
+
+  /** Where an upload belongs: the Society for its logo (purpose 1), otherwise an Institution in scope. */
+  private async uploadTarget(principal: Principal, body: RequestUploadDto): Promise<UploadTarget> {
+    const [wanted, unwanted] =
+      body.purpose === FilePurpose.SocietyLogo
+        ? (['societyId', 'institutionId'] as const)
+        : (['institutionId', 'societyId'] as const);
+    if (body[unwanted] !== undefined) {
+      throw AppException.validation([fieldError(unwanted, FieldErrorCode.FIELD_NOT_ALLOWED)]);
+    }
+    const id = body[wanted];
+    if (id === undefined) {
+      throw AppException.validation([fieldError(wanted, FieldErrorCode.REQUIRED)]);
+    }
+    if (wanted === 'societyId') {
+      // Only Super Admin uploads a Society's logo (the purpose's rule), and from the console, with no Society chosen.
+      const tenant = await this.scope.requirePlatformSociety(principal, id);
+      return { societyId: id, institutionId: null, tenant };
+    }
+    return this.scope.requireInstitution(principal, id);
   }
 
   private publicUrlOf(file: FileRow): string | undefined {

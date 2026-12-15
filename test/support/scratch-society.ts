@@ -163,6 +163,11 @@ export async function removeScratchSocieties(
     );
     await sql`delete from staff_educations where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from staff_members where society_id in (${sql.join(ids)})`.execute(tx);
+    // Societies and Institutions point at their logos, which go with the files.
+    await sql`update institutions set logo_file_id = null where society_id in (${sql.join(ids)})`.execute(
+      tx,
+    );
+    await sql`update societies set logo_file_id = null where id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from files where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from institution_class_categories where society_id in (${sql.join(ids)})`.execute(
       tx,

@@ -12,6 +12,8 @@ export interface GreetingCard {
   roleName: string;
   /** Today in IST, `YYYY-MM-DD`. */
   date: string;
+  /** The public address of the school's logo: the Institution's, else its Society's; `null` when neither has one. */
+  logoUrl: string | null;
 }
 
 /** The four tiles of an Owner or an Admin. */

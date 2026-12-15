@@ -30,7 +30,8 @@ export interface FileBrief {
 /**
  * What other modules need of a file when a record points at one (API design 15.1): the file exists and the caller
  * may see it (404, row-level security hides another Society's), and it is a Ready file of the purpose the field
- * takes, in the Institution of the record (400 `INVALID_VALUE` on the field). A record that already points at a
+ * takes, in the Institution of the record (400 `INVALID_VALUE` on the field); a Society's own file names no Institution,
+ * and a record that names its Society takes only a file of that Society. A record that already points at a
  * file keeps it; only a new link is checked. A file past its `delete_after` is as good as gone: the worker removes its
  * object at its next sweep, so it is not Ready for a new link or an operation (DDD 16.4).
  */
@@ -45,7 +46,7 @@ export class FileDirectory {
   async requireReady(
     tx: Tx,
     fileId: string,
-    expect: { purpose: FilePurpose; institutionId: string },
+    expect: { purpose: FilePurpose; institutionId: string | null; societyId?: string },
     field: string,
   ): Promise<void> {
     const file = await this.files.find(tx, fileId);
@@ -54,7 +55,8 @@ export class FileDirectory {
       file.file_status !== READY ||
       isDue(file, this.clock.now()) ||
       file.purpose !== expect.purpose ||
-      file.institution_id !== expect.institutionId
+      file.institution_id !== expect.institutionId ||
+      (expect.societyId !== undefined && file.society_id !== expect.societyId)
     ) {
       throw AppException.validation([fieldError(field, FieldErrorCode.INVALID_VALUE)]);
     }

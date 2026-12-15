@@ -20,6 +20,7 @@ const row = (overrides: Partial<SocietyRow> = {}): SocietyRow => ({
   address_line_1: null,
   address_line_2: null,
   pincode: null,
+  logo_file_id: null,
   institution_count: 2,
   owners_blocked: false,
   ...overrides,
@@ -32,7 +33,7 @@ const people = new Map([
 
 describe('Society resource (API design 10.4b)', () => {
   it('shows every empty field as null, and the address as three nulls', () => {
-    expect(societyResource(row(), people, '0.00')).toMatchObject({
+    expect(societyResource(row(), people, '0.00', null)).toMatchObject({
       description: null,
       email: null,
       phone: null,
@@ -42,8 +43,16 @@ describe('Society resource (API design 10.4b)', () => {
       blockedSections: [],
       institutionCount: 2,
       outstandingDuesAmount: '0.00',
+      logoFileId: null,
+      logoUrl: null,
       version: 3,
     });
+  });
+
+  it('names the logo file and gives its address', () => {
+    expect(
+      societyResource(row({ logo_file_id: 'f1' }), people, '0.00', 'https://cdn.test/logo.png'),
+    ).toMatchObject({ logoFileId: 'f1', logoUrl: 'https://cdn.test/logo.png' });
   });
 
   it('puts the phone parts together, and names the blocked section', () => {
@@ -51,6 +60,7 @@ describe('Society resource (API design 10.4b)', () => {
       row({ country_code: '91', phone_number: '9876543210', owners_blocked: true }),
       people,
       '0.00',
+      null,
     );
     expect(resource.phone).toEqual({ countryCode: '91', number: '9876543210' });
     expect(resource.blockedSections).toEqual(['owners']);

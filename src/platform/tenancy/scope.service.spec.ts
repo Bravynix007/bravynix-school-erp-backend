@@ -210,3 +210,34 @@ describe('ScopeService.requireSociety', () => {
     );
   });
 });
+
+function withSociety(active: boolean) {
+  const societyActive = vi.fn<TenancyRepository['societyActive']>().mockResolvedValue(active);
+  const service = new ScopeService(
+    { societyActive } as unknown as TenancyRepository,
+    {} as unknown as GrantDirectory,
+  );
+  return { service, societyActive };
+}
+
+describe('ScopeService.requirePlatformSociety', () => {
+  const superAdmin = principal({ roleCode: 1, societyId: null });
+
+  it('gives Super Admin the tenant of an active Society, asked for in that tenant', async () => {
+    const { service, societyActive } = withSociety(true);
+    const tenant = { personId: 'person-1', roleCode: 1, societyId: 'society-1' };
+    expect(await service.requirePlatformSociety(superAdmin, 'society-1')).toEqual(tenant);
+    expect(societyActive).toHaveBeenCalledWith(tenant, 'society-1');
+  });
+
+  it('answers 404 for a Society that is not there or not active', async () => {
+    const { service } = withSociety(false);
+    expect(await status(() => service.requirePlatformSociety(superAdmin, 'society-1'))).toBe(404);
+  });
+
+  it('refuses anyone but Super Admin, before reading', async () => {
+    const { service, societyActive } = withSociety(true);
+    expect(await status(() => service.requirePlatformSociety(principal(), 'society-1'))).toBe(403);
+    expect(societyActive).not.toHaveBeenCalled();
+  });
+});

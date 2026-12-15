@@ -6,9 +6,11 @@ import { AppException } from '../../common/http/app-exception.js';
 import { FixedClock } from '../../common/time/clock.js';
 import type { PersonDirectory } from '../../platform/identity/index.js';
 import type { NotificationsService } from '../../platform/notifications/index.js';
+import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type {
   ChildContexts,
   InstitutionContext,
+  LogoFiles,
   ScopeService,
 } from '../../platform/tenancy/index.js';
 import type { EnquiryService } from '../admissions/index.js';
@@ -36,7 +38,12 @@ const principal = (roleCode: Principal['roleCode']): Principal => ({
 });
 const event = (id: string, isHoliday = false) => ({ id, isHoliday });
 
-function build() {
+function build(logos: ReadonlyMap<string, string> = new Map()) {
+  const tx = {} as Tx;
+  const database = {
+    transaction: vi.fn<DatabaseService['transaction']>((_tenant, work) => work(tx)),
+  };
+  const logoFiles = { logoUrls: vi.fn<LogoFiles['logoUrls']>().mockResolvedValue(logos) };
   const scope = {
     requireInstitution: vi.fn<ScopeService['requireInstitution']>().mockResolvedValue(context),
   };
@@ -123,8 +130,10 @@ function build() {
   };
   const recent = { forTeacher: vi.fn<RecentResultsService['forTeacher']>().mockResolvedValue([]) };
   const service = new HomeService(
+    database as unknown as DatabaseService,
     scope as unknown as ScopeService,
     children as unknown as ChildContexts,
+    logoFiles as unknown as LogoFiles,
     people as unknown as PersonDirectory,
     notifications as unknown as NotificationsService,
     banners as unknown as AdBannerService,
@@ -138,7 +147,19 @@ function build() {
     recent as unknown as RecentResultsService,
     new FixedClock(new Date(`${TODAY}T05:00:00.000Z`)),
   );
-  return { service, scope, children, events, enquiries, results, timetable, counts };
+  return {
+    service,
+    scope,
+    children,
+    events,
+    enquiries,
+    results,
+    timetable,
+    counts,
+    database,
+    logoFiles,
+    tx,
+  };
 }
 
 const dataOf = (result: ApiResult<unknown>) => result.data as Record<string, unknown>;
@@ -156,7 +177,12 @@ describe('HomeService', () => {
     expect(scope.requireInstitution).toHaveBeenCalledWith(expect.anything(), INSTITUTION);
     expect(result.options.meta).toEqual({ failedCards: [] });
     const data = dataOf(result);
-    expect(data.greeting).toEqual({ firstName: 'Anna', roleName: 'Society Owner', date: TODAY });
+    expect(data.greeting).toEqual({
+      firstName: 'Anna',
+      roleName: 'Society Owner',
+      date: TODAY,
+      logoUrl: null,
+    });
     expect(data.unreadCount).toBe(3);
     expect((data.upcomingEvents as { id: string }[]).map((e) => e.id)).toEqual([
       '1',
@@ -243,5 +269,44 @@ describe('HomeService', () => {
       service.read(principal(RoleCode.StudentParent), { institutionId: INSTITUTION }),
     ).rejects.toBeInstanceOf(AppException);
     expect(scope.requireInstitution).not.toHaveBeenCalled();
+  });
+
+  describe('the school logo in the greeting', () => {
+    const own = 'https://cdn.test/institution.png';
+    const society = 'https://cdn.test/society.png';
+
+    it('is the Institution’s, read in the context of the screen', async () => {
+      const t = build(
+        new Map([
+          [INSTITUTION, own],
+          ['s', society],
+        ]),
+      );
+      const data = dataOf(
+        await t.service.read(principal(RoleCode.InstitutionAdmin), { institutionId: INSTITUTION }),
+      );
+      expect(t.database.transaction).toHaveBeenCalledWith(context.tenant, expect.any(Function));
+      expect(t.logoFiles.logoUrls).toHaveBeenCalledWith(t.tx, [INSTITUTION, 's']);
+      expect(data.greeting).toMatchObject({ logoUrl: own });
+    });
+
+    it('is the Society’s while the Institution has none, for a parent too', async () => {
+      const t = build(new Map([['s', society]]));
+      const data = dataOf(
+        await t.service.read(principal(RoleCode.StudentParent), { studentId: STUDENT }),
+      );
+      expect(t.children.of).toHaveBeenCalledWith(expect.anything(), STUDENT);
+      expect(data.greeting).toMatchObject({ logoUrl: society });
+    });
+
+    it('fails the greeting alone when the logo cannot be read, as any card does', async () => {
+      const t = build();
+      t.logoFiles.logoUrls.mockRejectedValueOnce(new Error('down'));
+      const result = await t.service.read(principal(RoleCode.SocietyOwner), {
+        institutionId: INSTITUTION,
+      });
+      expect(dataOf(result).greeting).toBeNull();
+      expect(result.options.meta).toEqual({ failedCards: ['greeting'] });
+    });
   });
 });

@@ -8,6 +8,7 @@ import type { GrantDirectory, PersonDirectory } from '../identity/index.js';
 import type { MasterReferences } from '../masters/index.js';
 import type { CreateInstitutionDto, UpdateInstitutionDto } from './institution.dto.js';
 import type { InstitutionRepository, InstitutionRow } from './institution.repository.js';
+import type { LogoFiles } from './logo-files.js';
 import { INSTITUTION_DEACTIVATED, InstitutionService } from './institution.service.js';
 import type { ScopeService } from './scope.service.js';
 import type { SocietyRepository, SocietyRow } from './society.repository.js';
@@ -52,6 +53,7 @@ const institution = (overrides: Partial<InstitutionRow> = {}): InstitutionRow =>
   city_id: null,
   latitude: null,
   longitude: null,
+  logo_file_id: null,
   ...overrides,
 });
 
@@ -83,6 +85,12 @@ function build(
     );
   const findSociety = vi.fn<SocietyRepository['find']>().mockResolvedValue(society as SocietyRow);
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
+  const requireLogo = vi.fn<LogoFiles['requireLogo']>().mockResolvedValue();
+  const logoUrls = vi
+    .fn<LogoFiles['logoUrls']>()
+    .mockImplementation((_tx, ids) =>
+      Promise.resolve(new Map(ids.map((id) => [id, `https://cdn.test/${id}.png`]))),
+    );
   const endAdminAccessInInstitution = vi
     .fn<GrantDirectory['endAdminAccessInInstitution']>()
     .mockResolvedValue(2);
@@ -122,6 +130,7 @@ function build(
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
     } as unknown as PersonDirectory,
     { endAdminAccessInInstitution } as unknown as GrantDirectory,
+    { requireLogo, logoUrls } as unknown as LogoFiles,
     { record } as unknown as AuditService,
     new FixedClock('2026-10-26T10:00:00.000Z'),
   );
@@ -143,6 +152,8 @@ function build(
     endAdminAccessInInstitution,
     requireInstitution,
     forPrincipal,
+    requireLogo,
+    logoUrls,
     tx,
     tenant,
   };
@@ -562,6 +573,157 @@ describe('InstitutionService', () => {
       );
       expect(result.data).toMatchObject([{ id: 'inst-1', blockedSections: ['staff'] }]);
       expect(result.options.meta).toEqual({ page: 1, limit: 20, totalItems: 1, totalPages: 1 });
+    });
+  });
+
+  describe('logos', () => {
+    it('shows the logo of each listed Institution that has one, and asks only for those (INS-01)', async () => {
+      const t = build();
+      t.activeAmong.mockResolvedValueOnce([
+        institution({ id: 'inst-1', logo_file_id: 'logo-1' }),
+        institution({ id: 'inst-2', logo_file_id: null }),
+      ]);
+      const result = await t.service.options(owner);
+      expect(t.logoUrls).toHaveBeenCalledWith(t.tx, ['inst-1']);
+      expect(result.data).toMatchObject([
+        { id: 'inst-1', logoUrl: 'https://cdn.test/inst-1.png' },
+        { id: 'inst-2', logoUrl: null },
+      ]);
+    });
+
+    it('asks for no logo when no Institution has one', async () => {
+      const t = build();
+      t.activeAmong.mockResolvedValueOnce([institution()]);
+      expect((await t.service.options(owner)).data).toMatchObject([{ logoUrl: null }]);
+      expect(t.logoUrls).not.toHaveBeenCalled();
+    });
+
+    it('shows a logo whose file is no longer Ready as none', async () => {
+      const t = build(institution({ logo_file_id: 'logo-1' }));
+      t.logoUrls.mockResolvedValueOnce(new Map());
+      expect(await t.service.get(owner, 'inst-1')).toMatchObject({
+        logoFileId: 'logo-1',
+        logoUrl: null,
+      });
+    });
+
+    it('shows the logo in INS-03, PLT-45 and PLT-19', async () => {
+      const t = build(institution({ logo_file_id: 'logo-1' }));
+      const url = 'https://cdn.test/inst-1.png';
+      expect(await t.service.get(owner, 'inst-1')).toMatchObject({
+        logoFileId: 'logo-1',
+        logoUrl: url,
+      });
+      expect(await t.service.platformGet(caller(1), 'inst-1')).toMatchObject({ logoUrl: url });
+      t.page.mockResolvedValueOnce({
+        rows: [
+          {
+            ...institution({ logo_file_id: 'logo-1' }),
+            staff_blocked: false,
+            students_blocked: false,
+          },
+        ],
+        total: 1,
+      });
+      const listed = await t.service.list(caller(1), {
+        page: 1,
+        limit: 20,
+      } as Parameters<InstitutionService['list']>[1]);
+      expect(listed.data).toMatchObject([{ logoUrl: url }]);
+    });
+
+    it('keeps the logo in the answer to a profile edit', async () => {
+      const t = build(institution({ logo_file_id: 'logo-1' }));
+      const result = await t.service.update(owner, 'inst-1', {
+        version: 2,
+        name: 'Green Valley School',
+      } as UpdateInstitutionDto);
+      expect(result.logoUrl).toBe('https://cdn.test/inst-1.png');
+    });
+  });
+
+  describe('setLogo (INS-11)', () => {
+    it('checks the file is a logo of this Institution, sets it, stamps the author and audits only the logo', async () => {
+      const t = build();
+      t.find
+        .mockResolvedValueOnce(institution())
+        .mockResolvedValueOnce(institution({ logo_file_id: 'logo-1', version: 3 }));
+      const result = await t.service.setLogo(owner, 'inst-1', { logoFileId: 'logo-1' });
+      expect(t.requireInstitution).toHaveBeenCalledWith(owner, 'inst-1');
+      expect(t.transaction).toHaveBeenCalledWith(t.tenant, expect.any(Function));
+      expect(t.find).toHaveBeenNthCalledWith(1, t.tx, 'inst-1', true);
+      expect(t.requireLogo).toHaveBeenCalledWith(
+        t.tx,
+        'logo-1',
+        { societyId: 'society-1', institutionId: 'inst-1' },
+        'logoFileId',
+      );
+      expect(t.update).toHaveBeenCalledWith(t.tx, 'inst-1', {
+        logo_file_id: 'logo-1',
+        updated_by: 'person-1',
+      });
+      expect(t.record).toHaveBeenCalledWith(t.tx, {
+        action: 'institution.update',
+        institutionId: 'inst-1',
+        societyId: 'society-1',
+        entityType: 'institution',
+        entityId: 'inst-1',
+        before: { logo_file_id: null },
+        after: { logo_file_id: 'logo-1' },
+      });
+      expect(result).toMatchObject({
+        logoFileId: 'logo-1',
+        logoUrl: 'https://cdn.test/inst-1.png',
+        version: 3,
+      });
+    });
+
+    it('takes the logo off with null, without checking a file', async () => {
+      const t = build();
+      t.find
+        .mockResolvedValueOnce(institution({ logo_file_id: 'logo-1' }))
+        .mockResolvedValueOnce(institution());
+      const result = await t.service.setLogo(owner, 'inst-1', { logoFileId: null });
+      expect(t.requireLogo).not.toHaveBeenCalled();
+      expect(t.update).toHaveBeenCalledWith(t.tx, 'inst-1', {
+        logo_file_id: null,
+        updated_by: 'person-1',
+      });
+      expect(result).toMatchObject({ logoFileId: null, logoUrl: null });
+    });
+
+    it('writes nothing for the logo it already has', async () => {
+      const t = build(institution({ logo_file_id: 'logo-1' }));
+      const result = await t.service.setLogo(owner, 'inst-1', { logoFileId: 'logo-1' });
+      expect(t.requireLogo).not.toHaveBeenCalled();
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.record).not.toHaveBeenCalled();
+      expect(result.logoUrl).toBe('https://cdn.test/inst-1.png');
+    });
+
+    it('writes nothing when the file is refused', async () => {
+      const t = build();
+      t.requireLogo.mockRejectedValueOnce(AppException.notFound());
+      expect((await refusal(t.service.setLogo(owner, 'inst-1', { logoFileId: 'x' }))).status).toBe(
+        404,
+      );
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.record).not.toHaveBeenCalled();
+    });
+
+    it('refuses a deactivated Institution, and one that is gone', async () => {
+      expect(
+        (
+          await refusal(
+            build(institution({ status: 0 })).service.setLogo(owner, 'inst-1', {
+              logoFileId: null,
+            }),
+          )
+        ).status,
+      ).toBe(409);
+      expect(
+        (await refusal(build(null).service.setLogo(owner, 'inst-1', { logoFileId: null }))).status,
+      ).toBe(404);
     });
   });
 });

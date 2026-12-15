@@ -324,7 +324,8 @@ describe('FIL-01 to FIL-03 files (API design 15)', () => {
       await send(given, JPEG, 'image/jpeg');
       expect((await confirm(given.fileId, institutionAdmin.token)).status).toBe(404);
       expect((await confirm(given.fileId, otherOwner.token)).status).toBe(404);
-      expect((await confirm(given.fileId, admin)).status).toBe(403);
+      // Super Admin confirms the Society logos they upload, and sees no other file.
+      expect((await confirm(given.fileId, admin)).status).toBe(404);
       expect((await confirm(missing)).status).toBe(404);
       expect((await confirm(given.fileId)).status).toBe(200);
     });

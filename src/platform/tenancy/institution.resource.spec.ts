@@ -35,6 +35,7 @@ const row = (overrides: Partial<InstitutionRow> = {}): InstitutionRow => ({
   city_id: null,
   latitude: null,
   longitude: null,
+  logo_file_id: null,
   ...overrides,
 });
 
@@ -52,7 +53,7 @@ const people = new Map([
 
 describe('Institution resource (API design 10.4c)', () => {
   it('shows every empty field as null; the first address line is always there', () => {
-    expect(institutionResource(row(), people)).toMatchObject({
+    expect(institutionResource(row(), people, null)).toMatchObject({
       place: null,
       boardCode: null,
       affiliationNumber: null,
@@ -76,47 +77,55 @@ describe('Institution resource (API design 10.4c)', () => {
         longitude: '-77.500000',
       }),
       people,
+      null,
     );
     expect(resource.phone).toEqual({ countryCode: '91', number: '9876543210' });
     expect(resource.location).toEqual({ latitude: 12.971599, longitude: -77.5 });
   });
 
   it('shows a half-set location or phone as null', () => {
-    const resource = institutionResource(row({ latitude: '1.000000', country_code: '91' }), people);
+    const resource = institutionResource(
+      row({ latitude: '1.000000', country_code: '91' }),
+      people,
+      null,
+    );
     expect(resource.location).toBeNull();
     expect(resource.phone).toBeNull();
   });
 
   it('gives the switcher an option and the platform list a summary, both with stamps', () => {
-    expect(institutionOption(row(), people)).toEqual({
+    expect(institutionOption(row(), people, null)).toEqual({
       id: 'i1',
       code: 'GVS',
       name: 'Green Valley',
       place: null,
       boardCode: null,
+      logoUrl: null,
       createdBy: people.get('p1'),
       createdAt: '2026-10-01T00:00:00.000Z',
       updatedBy: people.get('p2'),
       updatedAt: '2026-10-02T00:00:00.000Z',
     });
-    expect(institutionSummary(listRow(), people)).toMatchObject({
+    expect(institutionSummary(listRow(), people, null)).toMatchObject({
       societyId: 's1',
       societyName: 'Sunrise',
       status: 1,
       blockedSections: [],
     });
     expect(
-      institutionSummary(listRow({ staff_blocked: true, students_blocked: true }), people)
+      institutionSummary(listRow({ staff_blocked: true, students_blocked: true }), people, null)
         .blockedSections,
     ).toEqual(['staff', 'students']);
-    expect(institutionSummary(listRow({ students_blocked: true }), people).blockedSections).toEqual(
-      ['students'],
-    );
+    expect(
+      institutionSummary(listRow({ students_blocked: true }), people, null).blockedSections,
+    ).toEqual(['students']);
   });
 
   it('gives Super Admin the whole resource with the Society’s name and the blocked sections', () => {
     const offered = [{ id: 'c1', code: 'LOWER_PRIMARY', name: 'Lower Primary' }];
-    expect(platformInstitution(listRow({ staff_blocked: true }), people, offered)).toMatchObject({
+    expect(
+      platformInstitution(listRow({ staff_blocked: true }), people, offered, null),
+    ).toMatchObject({
       id: 'i1',
       societyId: 's1',
       societyName: 'Sunrise',
@@ -125,6 +134,24 @@ describe('Institution resource (API design 10.4c)', () => {
       version: 4,
       classesOffered: offered,
       blockedSections: ['staff'],
+    });
+  });
+
+  it('names the logo file and gives its address, or null for both while there is none', () => {
+    const url = 'https://cdn.test/logo.png';
+    expect(institutionResource(row({ logo_file_id: 'f1' }), people, url)).toMatchObject({
+      logoFileId: 'f1',
+      logoUrl: url,
+    });
+    expect(institutionResource(row(), people, null)).toMatchObject({
+      logoFileId: null,
+      logoUrl: null,
+    });
+    expect(institutionOption(row({ logo_file_id: 'f1' }), people, url).logoUrl).toBe(url);
+    expect(institutionSummary(listRow(), people, url).logoUrl).toBe(url);
+    expect(platformInstitution(listRow({ logo_file_id: 'f1' }), people, [], url)).toMatchObject({
+      logoFileId: 'f1',
+      logoUrl: url,
     });
   });
 });

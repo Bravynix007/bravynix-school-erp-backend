@@ -25,6 +25,8 @@ export interface SocietiesTable extends Stamps {
   address_line_1: string | null;
   address_line_2: string | null;
   pincode: string | null;
+  /** A Ready public file of purpose 1 (Society logo), set by PLT-48. */
+  logo_file_id: string | null;
 }
 
 export interface InstitutionsTable extends Stamps {
@@ -49,6 +51,8 @@ export interface InstitutionsTable extends Stamps {
   /** numeric(9,6), kept as an exact decimal string. */
   latitude: string | null;
   longitude: string | null;
+  /** A Ready public file of purpose 2 (Institution logo), set by INS-11. */
+  logo_file_id: string | null;
 }
 
 /**

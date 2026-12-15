@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
@@ -7,10 +7,11 @@ import { RoleCode } from '../../common/auth/roles.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
 import { CreateInstitutionDto, UpdateInstitutionDto } from './institution.dto.js';
+import { SetLogoDto } from './logo.dto.js';
 import type { InstitutionOption, InstitutionResource } from './institution.resource.js';
 import { InstitutionService } from './institution.service.js';
 
-/** INS-01 to INS-05 (API design 10.4c): the Institutions of the caller's Society. */
+/** INS-01 to INS-05 and INS-11 (API design 10.4c): the Institutions of the caller's Society. */
 @ApiTags('Institutions')
 @Controller('institutions')
 export class InstitutionController {
@@ -68,6 +69,21 @@ export class InstitutionController {
     @Body() body: UpdateInstitutionDto,
   ): Promise<InstitutionResource> {
     return this.institutions.update(principal, institutionId, body);
+  }
+
+  @Policy({
+    roles: [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin],
+    scope: 'institution',
+    operationId: 'INS-11',
+    rule: 'Sets or takes off the Institution’s logo: a Ready file of purpose 2 of this Institution, uploaded with FIL-01 and FIL-02',
+  })
+  @Put(':institutionId/logo')
+  setLogo(
+    @CurrentPrincipal() principal: Principal,
+    @Param('institutionId', UuidParamPipe) institutionId: string,
+    @Body() body: SetLogoDto,
+  ): Promise<InstitutionResource> {
+    return this.institutions.setLogo(principal, institutionId, body);
   }
 
   @Policy({
