@@ -88,6 +88,9 @@ describe('the assistant’s prompt: languages', () => {
       'exactly as 14416, 1098 and 112, with the digits 0 to 9 even in Hindi, Marathi, Bengali',
     );
     expect(prompt).toContain('The names Tele-MANAS and Childline stay as they are written here');
+    // Every quotation of rule 2 is closed: the quoted helpline text is the only one, and nothing quoted follows it.
+    const rule2 = prompt.split('\n').find((line) => line.startsWith('2. '));
+    expect(rule2?.match(/"/g)).toHaveLength(2);
     expect(prompt).toContain(`in the language of the question: "${REFUSAL}"`);
     // The records and the rules about the summary do not change with the language.
     expect(prompt).toContain(
