@@ -36,6 +36,7 @@ interface Result {
     studentEnrolmentId: string;
     rollNumber: string;
     firstName: string;
+    photoFileId: string | null;
     totalObtained: number;
     totalMax: number;
     percentage: number | null;
@@ -110,6 +111,7 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
   let benToken: string;
   let parentToken: string;
   let first: string;
+  let ashaPhoto: string;
   let examId: string;
   let sectionA: string;
   let sectionB: string;
@@ -427,7 +429,9 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
         },
       );
     await pupil(sectionA, '10', 'Meera');
+    ashaPhoto = await kit.readyFile(owner.token, first, { purpose: 3 }, true);
     const asha = await pupil(sectionA, '1', 'Asha', {
+      photoFileId: ashaPhoto,
       guardians: [
         {
           firstName: 'Ravi',
@@ -496,6 +500,7 @@ describe('Results: EXM-19 to EXM-23 (API design 10.16)', () => {
         ['Science', 50, 20, null],
       ]);
       expect(found.students.map((s) => s.rollNumber)).toEqual(['1', '2', '10']);
+      expect(found.students.map((s) => s.photoFileId)).toEqual([ashaPhoto, null, null]);
       expect(found.students[0]).toMatchObject({
         firstName: 'Asha',
         totalObtained: 0,

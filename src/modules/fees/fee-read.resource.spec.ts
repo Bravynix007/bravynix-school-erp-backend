@@ -119,6 +119,7 @@ describe('feeSummaryStudent', () => {
     studentEnrolmentId: 'e1',
     firstName: 'Diya',
     lastName: null,
+    photoFileId: 'file-1',
     admissionNo: 'GVS-1',
     rollNumber: '4',
     sectionId: 'sec-1',
@@ -139,6 +140,7 @@ describe('feeSummaryStudent', () => {
     expect(shown).toMatchObject({
       studentId: 's1',
       firstName: 'Diya',
+      photoFileId: 'file-1',
       sectionName: '9 A',
       account: {
         id: 'acc-1',

@@ -53,6 +53,7 @@ const roster = [
     rollNumber: '1',
     firstName: 'Meera',
     lastName: null,
+    photoFileId: 'file-1',
   },
 ];
 

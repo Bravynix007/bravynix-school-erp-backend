@@ -111,7 +111,7 @@ describe('PeopleExamPeople notices', () => {
     expect(guardianUsersByEnrolment).toHaveBeenCalledWith(tx, ['enrolment-1', 'enrolment-2']);
   });
 
-  it('lists the students on the roll of the section that day, without their photographs', async () => {
+  it('lists the students on the roll of the section that day, with their photographs', async () => {
     const placedOn = vi.fn<StudentRepository['placedOn']>().mockResolvedValue([
       {
         ...placed,
@@ -132,6 +132,7 @@ describe('PeopleExamPeople notices', () => {
         rollNumber: '1',
         firstName: 'Asha',
         lastName: 'Rao',
+        photoFileId: 'file-1',
       },
     ]);
     expect(placedOn).toHaveBeenCalledWith(tx, 'section-1', '2026-08-10');

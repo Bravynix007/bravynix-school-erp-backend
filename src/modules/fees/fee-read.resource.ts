@@ -17,6 +17,7 @@ export interface FeeSummaryStudent {
   studentEnrolmentId: string;
   firstName: string;
   lastName: string | null;
+  photoFileId: string | null;
   admissionNo: string | null;
   rollNumber: string;
   sectionId: string | null;
@@ -50,6 +51,7 @@ export function feeSummaryStudent(
     studentEnrolmentId: student.studentEnrolmentId,
     firstName: student.firstName,
     lastName: student.lastName,
+    photoFileId: student.photoFileId,
     admissionNo: student.admissionNo,
     rollNumber: student.rollNumber,
     sectionId: student.sectionId,

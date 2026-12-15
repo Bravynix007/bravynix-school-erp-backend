@@ -62,6 +62,7 @@ interface Sheet {
     rollNumber: string;
     firstName: string;
     lastName: string | null;
+    photoFileId: string | null;
   }[];
   lines: Line[];
 }
@@ -106,6 +107,7 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
   let benToken: string;
   let parentToken: string;
   let devToken: string;
+  let ashaPhoto: string;
   let paperId: string;
   let paper2Id: string;
   let examId: string;
@@ -372,7 +374,11 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
         },
       );
     const meera = await pupil(sectionA, '10', 'Meera');
-    const asha = await pupil(sectionA, '1', 'Asha', { guardians: [guardian(parentEmail)] });
+    ashaPhoto = await kit.readyFile(owner.token, first, { purpose: 3 }, true);
+    const asha = await pupil(sectionA, '1', 'Asha', {
+      photoFileId: ashaPhoto,
+      guardians: [guardian(parentEmail)],
+    });
     const bala = await pupil(sectionA, '2', 'Bala');
     const outsider = await pupil(sectionB, '1', 'Chitra');
     parentToken = (await signInMobile(t, parentEmail)).accessToken;
@@ -485,6 +491,7 @@ describe('Marks sheets: EXM-11 to EXM-13 and EXM-15 to EXM-18 (API design 10.14 
         ['2', 'Bala'],
         ['10', 'Meera'],
       ]);
+      expect(unmarked.roster.map((s) => s.photoFileId)).toEqual([ashaPhoto, null, null]);
     });
 
     it('shows the same to the paper’s teacher and to an Admin of the Institution', async () => {

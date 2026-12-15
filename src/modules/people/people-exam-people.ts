@@ -41,12 +41,20 @@ export class PeopleExamPeople extends ExamPeople {
   async placedOn(tx: Tx, sectionId: string, date: string): Promise<ExamStudent[]> {
     const placed = await this.students.placedOn(tx, sectionId, date);
     return placed.map(
-      ({ studentEnrolmentId, studentId, rollNumber, firstName, lastName }): ExamStudent => ({
+      ({
         studentEnrolmentId,
         studentId,
         rollNumber,
         firstName,
         lastName,
+        photoFileId,
+      }): ExamStudent => ({
+        studentEnrolmentId,
+        studentId,
+        rollNumber,
+        firstName,
+        lastName,
+        photoFileId,
       }),
     );
   }

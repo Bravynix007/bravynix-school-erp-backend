@@ -44,6 +44,7 @@ const student: SectionStudent = {
   rollNumber: '1',
   firstName: 'Asha',
   lastName: null,
+  photoFileId: null,
   marks: [{ examPaperId: 'paper-1', isAbsent: false, obtainedMarks: 70 }],
   totalObtained: 70,
   totalMax: 100,

@@ -26,6 +26,7 @@ export interface ResultStudentResource {
   rollNumber: string;
   firstName: string;
   lastName: string | null;
+  photoFileId: string | null;
   totalObtained: number;
   totalMax: number;
   percentage: number | null;
@@ -88,6 +89,7 @@ export function sectionResultResource(
       rollNumber: student.rollNumber,
       firstName: student.firstName,
       lastName: student.lastName,
+      photoFileId: student.photoFileId,
       totalObtained: student.totalObtained,
       totalMax: student.totalMax,
       percentage: student.percentage,

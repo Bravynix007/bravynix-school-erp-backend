@@ -15,6 +15,8 @@ export interface FeeStudent {
 export interface FeeListedStudent extends FeeStudent {
   firstName: string;
   lastName: string | null;
+  /** The student's photo (Files purpose 3); `null` when there is none. */
+  photoFileId: string | null;
   admissionNo: string | null;
   rollNumber: string;
 }

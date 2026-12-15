@@ -51,6 +51,7 @@ interface Summary {
   students: {
     studentId: string;
     firstName: string;
+    photoFileId: string | null;
     rollNumber: string;
     sectionName: string | null;
     account: {
@@ -78,6 +79,7 @@ describe('fee reads', () => {
   let teacherToken: string;
   let teacherId: string;
   let parentToken: string;
+  let diyaPhoto: string;
   let societyId: string;
   let first: string;
   let second: string;
@@ -222,8 +224,10 @@ describe('fee reads', () => {
     const sectionB = await kit.section(owner.token, classId, sectionOf('B'));
     nineA = { academicYearId: year, classId, sectionId: sectionA };
     nineB = { academicYearId: year, classId, sectionId: sectionB };
+    diyaPhoto = await kit.readyFile(owner.token, first, { purpose: 3 }, true);
     diya = await admit(nineA, {
       firstName: 'Diya',
+      photoFileId: diyaPhoto,
       guardians: [guardian],
       enrolment: { ...nineA, rollNumber: '1' },
     });
@@ -263,6 +267,7 @@ describe('fee reads', () => {
         },
       });
       expect(data.students[1]!.account).toMatchObject({ paidAmount: '0.00', paymentStatus: 1 });
+      expect(data.students.map((row) => row.photoFileId)).toEqual([diyaPhoto, null, null]);
       expect(res.body.meta).toMatchObject({ page: 1, limit: 20, totalItems: 3, totalPages: 1 });
       expect(data.students.every((row) => row.sectionName !== null)).toBe(true);
     });

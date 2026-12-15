@@ -88,6 +88,7 @@ const student = (id: string): ExamStudent => ({
   rollNumber: '1',
   firstName: 'Meera',
   lastName: null,
+  photoFileId: null,
 });
 
 const refusal = async (work: Promise<unknown>) => {
