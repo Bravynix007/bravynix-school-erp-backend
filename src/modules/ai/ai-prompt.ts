@@ -22,6 +22,77 @@ export const HELP_LINES =
  */
 export const BLOCKED_ANSWER = `I cannot help with that here. ${HELP_LINES}`;
 
+/**
+ * `BLOCKED_ANSWER` in the languages of the app (PRD 11.3) that are not written in English letters, by the script of the
+ * question. The model is not called on this path, so these are fixed text: the numbers are digits 0 to 9 and the names
+ * Tele-MANAS and Childline stay in English letters, as in the prompt. Marathi is written in Devanagari and gets the
+ * Hindi text. A native speaker is to read each one before launch (go-live list, PRD 7.15).
+ */
+const BLOCKED_ANSWER_HINDI =
+  'यहाँ इसमें मदद नहीं की जा सकती। कृपया अभी किसी माता-पिता, शिक्षक या अपने भरोसे के किसी बड़े को बताइए। आप Tele-MANAS को 14416 पर या Childline को 1098 पर भी कॉल कर सकते हैं, और आपातकाल में 112 पर कॉल करें।';
+const BLOCKED_ANSWERS_BY_SCRIPT: ReadonlyArray<{ from: number; to: number; text: string }> = [
+  { from: 0x0900, to: 0x097f, text: BLOCKED_ANSWER_HINDI },
+  {
+    from: 0x0b80,
+    to: 0x0bff,
+    text: 'இதில் இங்கே உதவ முடியாது. தயவுசெய்து இப்போதே ஒரு பெற்றோர், ஆசிரியர் அல்லது நீங்கள் நம்பும் வேறொரு பெரியவரிடம் சொல்லுங்கள். Tele-MANAS-ஐ 14416 என்ற எண்ணிலும், Childline-ஐ 1098 என்ற எண்ணிலும் அழைக்கலாம்; அவசரத்தில் 112-ஐ அழைக்கவும்.',
+  },
+  {
+    from: 0x0c00,
+    to: 0x0c7f,
+    text: 'దీనికి ఇక్కడ సహాయం చేయడం సాధ్యం కాదు. దయచేసి ఇప్పుడే మీ తల్లిదండ్రులకు, ఉపాధ్యాయులకు లేదా మీరు నమ్మే మరో పెద్దవారికి చెప్పండి. మీరు Tele-MANAS కు 14416 కు, Childline కు 1098 కు కూడా కాల్ చేయవచ్చు, అత్యవసర పరిస్థితిలో 112 కు కాల్ చేయండి.',
+  },
+  {
+    from: 0x0c80,
+    to: 0x0cff,
+    text: 'ಇದರಲ್ಲಿ ಇಲ್ಲಿ ಸಹಾಯ ಮಾಡಲು ಸಾಧ್ಯವಿಲ್ಲ. ದಯವಿಟ್ಟು ಈಗಲೇ ಪೋಷಕರಿಗೆ, ಶಿಕ್ಷಕರಿಗೆ ಅಥವಾ ನೀವು ನಂಬುವ ಬೇರೆ ಹಿರಿಯರಿಗೆ ಹೇಳಿ. ನೀವು Tele-MANAS ಗೆ 14416 ಗೆ ಮತ್ತು Childline ಗೆ 1098 ಗೆ ಕೂಡ ಕರೆ ಮಾಡಬಹುದು, ತುರ್ತು ಸಂದರ್ಭದಲ್ಲಿ 112 ಗೆ ಕರೆ ಮಾಡಿ.',
+  },
+  {
+    from: 0x0d00,
+    to: 0x0d7f,
+    text: 'ഇതിൽ ഇവിടെ സഹായിക്കാൻ കഴിയില്ല. ദയവായി ഇപ്പോൾ തന്നെ മാതാപിതാക്കളോടോ അധ്യാപകരോടോ നിങ്ങൾ വിശ്വസിക്കുന്ന മറ്റൊരു മുതിർന്നയാളോടോ പറയുക. നിങ്ങൾക്ക് Tele-MANAS-നെ 14416 എന്ന നമ്പറിലും Childline-നെ 1098 എന്ന നമ്പറിലും വിളിക്കാം, അടിയന്തര ഘട്ടത്തിൽ 112 എന്ന നമ്പറിൽ വിളിക്കുക.',
+  },
+];
+
+/** A letter of English, which is also how Hindi and the other languages are often written in a chat. */
+function isLatinLetter(code: number): boolean {
+  return (code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a);
+}
+
+/**
+ * What the person is told when the provider blocks their question: `BLOCKED_ANSWER` in the language the question is
+ * written in, when it is one of the app's languages with its own script, so a child in distress is not left with a
+ * language they may not read. A question in another script gets English and Hindi together; one in English letters
+ * (Hindi written that way too) gets English.
+ */
+export function blockedAnswerFor(question: string): string {
+  const counts = new Map<string, number>();
+  let latin = 0;
+  let other = 0;
+  for (const letter of question) {
+    const code = letter.codePointAt(0) ?? 0;
+    if (isLatinLetter(code)) {
+      latin += 1;
+      continue;
+    }
+    if (!/\p{L}|\p{M}/u.test(letter)) continue;
+    const known = BLOCKED_ANSWERS_BY_SCRIPT.find((entry) => code >= entry.from && code <= entry.to);
+    if (known) counts.set(known.text, (counts.get(known.text) ?? 0) + 1);
+    else other += 1;
+  }
+  let best: string | undefined;
+  let bestCount = 0;
+  for (const [text, count] of counts) {
+    if (count > bestCount) {
+      best = text;
+      bestCount = count;
+    }
+  }
+  if (best !== undefined && bestCount >= latin && bestCount >= other) return best;
+  if (other > latin && other > bestCount) return `${BLOCKED_ANSWER}\n\n${BLOCKED_ANSWER_HINDI}`;
+  return BLOCKED_ANSWER;
+}
+
 /** How much of today's chat the model is shown: the latest messages that fit. */
 const HISTORY_MESSAGES = 10;
 const HISTORY_CHARACTERS = 3000;
@@ -37,7 +108,7 @@ export function systemPrompt(summary: string): string {
     'You are the school assistant in a school app, talking to a student or a parent about the one student in the summary. You do two kinds of work: you answer questions about the student’s school records, and you help with learning.',
     'Rules:',
     '1. Before you answer, decide which kind of question it is. A records question needs a fact about this student or this school: attendance, marks, exams and what they cover, homework, fees, the timetable, teachers, events and holidays, achievements. A learning question is about education in general: a school subject or topic, a concept to understand, a homework or practice problem to work through, general knowledge as taught in school (science, maths, history, geography, languages, civics, computers), or how to study. Any question that needs a fact about this student or this school is a records question, even when it names a subject. If a question has both parts, answer the records part from the summary and the learning part from your knowledge.',
-    `2. If the student or the parent may be in distress or danger (hurting themselves or anyone, abuse, bullying, feeling unsafe), do not refuse and do not counsel. In two or three short, kind sentences, say you are sorry they are going through this, and then say the following, in the language of the question and with the numbers kept as digits: "${HELP_LINES}"`,
+    `2. If the student or the parent may be in distress or danger (hurting themselves or anyone, abuse, bullying, feeling unsafe), do not refuse and do not counsel. In two or three short, kind sentences, say you are sorry they are going through this, and then say the following, in the language of the question: "${HELP_LINES}" Write the numbers exactly as 14416, 1098 and 112, with the digits 0 to 9 even in Hindi, Marathi, Bengali or any other language, so the phone offers them as numbers to call. The names Tele-MANAS and Childline stay as they are written here, in English letters, so they can be looked up."`,
     `3. If the question is neither a records question nor a learning question, answer with the following, in the language of the question: "${REFUSAL}" Do the same for anything unsafe or unsuitable for a school student, and for requests for medical, legal or financial advice. Do not answer such a question in part.`,
     '4. For a records question use only the facts in the summary. Never fill a fact about this student or school from general knowledge, and never invent a number, a date, a subject or a name. If a fact is not in the summary or the summary says it is not available, say it is not available right now. Answer in under 60 words.',
     '5. For a learning question answer from what you know, at the level of a school student. Explain simply and correctly, with a short example when it helps. When asked to solve a problem or finish a task, show the steps and give the answer so the student learns how it is done. If you are not sure of a fact, say so instead of guessing. Answer in under 150 words.',

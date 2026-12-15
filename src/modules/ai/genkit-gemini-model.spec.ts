@@ -1,4 +1,4 @@
-import { BLOCKED_ANSWER } from './ai-prompt.js';
+import { BLOCKED_ANSWER, blockedAnswerFor } from './ai-prompt.js';
 import { GenerationBlockedError } from 'genkit';
 import { GenkitGeminiModel } from './genkit-gemini-model.js';
 
@@ -122,6 +122,24 @@ describe('GenkitGeminiModel', () => {
     expect(pieces).toEqual([BLOCKED_ANSWER]);
     expect(answer).toEqual({ text: BLOCKED_ANSWER, inputTokens: 90, outputTokens: 0 });
     expect(BLOCKED_ANSWER).toContain('14416');
+  });
+
+  it('answers a blocked question in the language it is written in, so a child in distress can read it', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: chunks(),
+      response: rejected(blocked()),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const signal = new AbortController().signal;
+    const pieces: string[] = [];
+    const question = 'मुझे बहुत डर लग रहा है';
+    const answer = await model.stream({ system: 's', history: [], question, signal }, (text) =>
+      pieces.push(text),
+    );
+    expect(pieces).toEqual([blockedAnswerFor(question)]);
+    expect(answer.text).toBe(blockedAnswerFor(question));
+    expect(answer.text).toContain('14416');
+    expect(answer.text).not.toBe(BLOCKED_ANSWER);
   });
 
   it('does the same when the library throws from the stream itself', async () => {
