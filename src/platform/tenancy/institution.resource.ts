@@ -26,6 +26,10 @@ export interface InstitutionResource extends AuthorStamps {
     cityId: string | null;
   };
   location: { latitude: number; longitude: number } | null;
+  /** The logo set by INS-11 (purpose 2), or `null`. */
+  logoFileId: string | null;
+  /** Where anyone can load the logo (a public address, not a link that expires), or `null` while there is none. */
+  logoUrl: string | null;
   status: number;
   version: number;
 }
@@ -45,6 +49,8 @@ export interface InstitutionOption extends AuthorStamps {
   name: string;
   place: string | null;
   boardCode: number | null;
+  /** The public address of the Institution's logo, or `null`. */
+  logoUrl: string | null;
 }
 
 /** One row of the PLT-19 list: the sections of the Institution that are blocked. */
@@ -65,7 +71,11 @@ export interface PlatformInstitution extends InstitutionDetail {
   blockedSections: ('staff' | 'students')[];
 }
 
-export function institutionResource(row: InstitutionRow, people: People): InstitutionResource {
+export function institutionResource(
+  row: InstitutionRow,
+  people: People,
+  logoUrl: string | null,
+): InstitutionResource {
   return {
     id: row.id,
     societyId: row.society_id,
@@ -93,6 +103,8 @@ export function institutionResource(row: InstitutionRow, people: People): Instit
       row.latitude !== null && row.longitude !== null
         ? { latitude: Number(row.latitude), longitude: Number(row.longitude) }
         : null,
+    logoFileId: row.logo_file_id,
+    logoUrl,
     status: row.status,
     version: row.version,
     ...authorStamps(row, people),
@@ -103,17 +115,23 @@ export function institutionDetail(
   row: InstitutionRow,
   people: People,
   classesOffered: ClassCategoryRef[],
+  logoUrl: string | null,
 ): InstitutionDetail {
-  return { ...institutionResource(row, people), classesOffered };
+  return { ...institutionResource(row, people, logoUrl), classesOffered };
 }
 
-export function institutionOption(row: InstitutionRow, people: People): InstitutionOption {
+export function institutionOption(
+  row: InstitutionRow,
+  people: People,
+  logoUrl: string | null,
+): InstitutionOption {
   return {
     id: row.id,
     code: row.code,
     name: row.name,
     place: row.place,
     boardCode: row.board_code,
+    logoUrl,
     ...authorStamps(row, people),
   };
 }
@@ -125,9 +143,13 @@ function blockedSectionsOf(row: InstitutionListRow): ('staff' | 'students')[] {
   ];
 }
 
-export function institutionSummary(row: InstitutionListRow, people: People): InstitutionSummary {
+export function institutionSummary(
+  row: InstitutionListRow,
+  people: People,
+  logoUrl: string | null,
+): InstitutionSummary {
   return {
-    ...institutionOption(row, people),
+    ...institutionOption(row, people, logoUrl),
     societyId: row.society_id,
     societyName: row.society_name,
     societyStatus: row.society_status,
@@ -140,9 +162,10 @@ export function platformInstitution(
   row: InstitutionListRow,
   people: People,
   classesOffered: ClassCategoryRef[],
+  logoUrl: string | null,
 ): PlatformInstitution {
   return {
-    ...institutionDetail(row, people, classesOffered),
+    ...institutionDetail(row, people, classesOffered, logoUrl),
     societyName: row.society_name,
     societyStatus: row.society_status,
     blockedSections: blockedSectionsOf(row),

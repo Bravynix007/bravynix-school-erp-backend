@@ -8,3 +8,4 @@ export {
 } from './institution-directory.js';
 export { ChildContexts } from './child-contexts.js';
 export { SocietyDues } from './society-dues.js';
+export { LogoFiles, type LogoOwner } from './logo-files.js';

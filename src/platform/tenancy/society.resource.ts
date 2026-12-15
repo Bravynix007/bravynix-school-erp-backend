@@ -23,6 +23,10 @@ export interface SocietyResource extends AuthorStamps {
   institutionCount: number;
   /** What the Society still owes BravyNix: the total of its dues that are still Due (PLT-03, PLT-04, PLT-05). */
   outstandingDuesAmount: string;
+  /** The logo set by PLT-48 (purpose 1), or `null`. */
+  logoFileId: string | null;
+  /** Where anyone can load the logo (a public address, not a link that expires), or `null` while there is none. */
+  logoUrl: string | null;
   version: number;
 }
 
@@ -56,6 +60,7 @@ export function societyResource(
   row: SocietyRow,
   people: People,
   outstandingDuesAmount: string,
+  logoUrl: string | null,
 ): SocietyResource {
   return {
     id: row.id,
@@ -74,6 +79,8 @@ export function societyResource(
     blockedSections: row.owners_blocked ? ['owners'] : [],
     institutionCount: row.institution_count,
     outstandingDuesAmount,
+    logoFileId: row.logo_file_id,
+    logoUrl,
     version: row.version,
     ...authorStamps(row, people),
   };

@@ -132,6 +132,8 @@ describe('PLT-02 to PLT-08 Societies', () => {
         blockedSections: [],
         institutionCount: 0,
         outstandingDuesAmount: '0.00',
+        logoFileId: null,
+        logoUrl: null,
         institutions: [],
         owners: [],
         version: 1,

@@ -1,21 +1,31 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsIn, IsInt, IsString, IsUUID, Length, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min } from 'class-validator';
 import { NotBlank } from '../../common/validation/not-blank.js';
 import { UPLOAD_PURPOSE_CODES } from './file-purposes.js';
 
-/** FIL-01 body (API design 15.1). The size is checked against the 5 MB limit by the service, so it is a 413. */
+/**
+ * FIL-01 body (API design 15.1). The size is checked against the 5 MB limit by the service, so it is a 413. A file is
+ * for an Institution (`institutionId`), except a Society's logo (purpose 1), which is for the Society (`societyId`): the
+ * service answers 400 `REQUIRED` or `FIELD_NOT_ALLOWED` when the wrong one is sent.
+ */
 export class RequestUploadDto {
   @ApiProperty({
     enum: UPLOAD_PURPOSE_CODES,
-    description: 'DDD 16.2: 3 Student photo ... 12 Import CSV',
+    description: 'DDD 16.2: 1 Society logo, 2 Institution logo, 3 Student photo ... 12 Import CSV',
   })
   @IsInt()
   @IsIn(UPLOAD_PURPOSE_CODES)
   purpose!: number;
 
-  @ApiProperty({ format: 'uuid' })
+  @ApiProperty({ format: 'uuid', required: false, description: 'Every purpose but 1' })
+  @IsOptional()
   @IsUUID()
-  institutionId!: string;
+  institutionId?: string;
+
+  @ApiProperty({ format: 'uuid', required: false, description: 'Purpose 1 (Society logo) only' })
+  @IsOptional()
+  @IsUUID()
+  societyId?: string;
 
   @ApiProperty({ example: 'image/jpeg' })
   @IsString()

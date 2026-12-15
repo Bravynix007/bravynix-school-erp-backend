@@ -6,8 +6,10 @@ export const MAX_FILE_BYTES = 5_242_880;
 export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 const DOCUMENT_TYPES = [...IMAGE_TYPES, 'application/pdf'] as const;
 
-/** The purposes the People module uses (DDD 16.2). The others join when the module that owns them is built. */
+/** The purposes that are built (DDD 16.2). The others join when the module that owns them is built. */
 export const FilePurpose = {
+  SocietyLogo: 1,
+  InstitutionLogo: 2,
   StudentPhoto: 3,
   StaffPhoto: 4,
   StudentDocument: 5,
@@ -39,6 +41,24 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
 /** Who may upload what, which types are allowed and which links are audited (API design 15.2). */
 export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
+  // Set by PLT-48 from the console. A Society Owner has no screen that sets it, so only Super Admin uploads one.
+  [FilePurpose.SocietyLogo]: {
+    contentTypes: IMAGE_TYPES,
+    uploadRoles: [RoleCode.SuperAdmin],
+    auditedDownload: false,
+    keepsName: false,
+    isPublic: true,
+    keepDays: null,
+  },
+  // Set by INS-11, which the Owner and the Institution's Admins may call.
+  [FilePurpose.InstitutionLogo]: {
+    contentTypes: IMAGE_TYPES,
+    uploadRoles: ADMINS,
+    auditedDownload: false,
+    keepsName: false,
+    isPublic: true,
+    keepDays: null,
+  },
   [FilePurpose.StudentPhoto]: {
     contentTypes: IMAGE_TYPES,
     uploadRoles: ADMINS,

@@ -1,10 +1,11 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
 import { superAdminPolicy } from '../../common/auth/platform-policy.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
+import { SetLogoDto } from './logo.dto.js';
 import { CreateSocietyDto, ListSocietiesQueryDto, UpdateSocietyDto } from './society.dto.js';
 import type { SocietyDetail, SocietyResource, SocietySummary } from './society.resource.js';
 import { SocietyService } from './society.service.js';
@@ -49,6 +50,19 @@ export class SocietyController {
     @Body() body: UpdateSocietyDto,
   ): Promise<SocietyResource> {
     return this.societies.update(principal, societyId, body);
+  }
+
+  @superAdminPolicy(
+    'PLT-48',
+    'Sets or takes off the Society’s logo: a Ready file of purpose 1 of this Society, uploaded with FIL-01 and FIL-02',
+  )
+  @Put(':societyId/logo')
+  setLogo(
+    @CurrentPrincipal() principal: Principal,
+    @Param('societyId', UuidParamPipe) societyId: string,
+    @Body() body: SetLogoDto,
+  ): Promise<SocietyResource> {
+    return this.societies.setLogo(principal, societyId, body);
   }
 
   @superAdminPolicy(

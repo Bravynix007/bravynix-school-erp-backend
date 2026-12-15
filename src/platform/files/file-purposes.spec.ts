@@ -13,7 +13,7 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
-    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 8, 10, 11, 12]);
+    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]);
   });
 
   it.each([
@@ -72,16 +72,38 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       keepDays: null,
     });
     expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.FeeReceiptPdf);
-    expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([3, 4, 5, 6, 7, 10, 11, 12]);
+    expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 10, 11, 12,
+    ]);
   });
 
   it('a download link lasts five minutes', () => {
     expect(TICKET_SECONDS).toBe(300);
   });
 
-  it('keeps only the event image and the banner public of the purposes registered (DDD 16.1)', () => {
+  it('keeps only the logos, the event image and the banner public (DDD 16.1)', () => {
     const publicPurposes = PURPOSE_CODES.filter((code) => PURPOSES[code].isPublic);
-    expect(publicPurposes).toEqual([FilePurpose.EventImage, FilePurpose.AdBanner]);
+    expect(publicPurposes).toEqual([
+      FilePurpose.SocietyLogo,
+      FilePurpose.InstitutionLogo,
+      FilePurpose.EventImage,
+      FilePurpose.AdBanner,
+    ]);
+  });
+
+  it('lets only Super Admin upload a Society logo, and the admins an Institution logo, as images', () => {
+    expect(PURPOSES[FilePurpose.SocietyLogo]).toMatchObject({
+      contentTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      uploadRoles: [RoleCode.SuperAdmin],
+      auditedDownload: false,
+      keepsName: false,
+    });
+    expect(PURPOSES[FilePurpose.InstitutionLogo]).toMatchObject({
+      contentTypes: ['image/jpeg', 'image/png', 'image/webp'],
+      uploadRoles: [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin],
+      auditedDownload: false,
+      keepsName: false,
+    });
   });
 
   it('is limited to 5 MB', () => {

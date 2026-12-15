@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Insertable, Selectable, Updateable } from 'kysely';
+import { sql, type Insertable, type Selectable, type Updateable } from 'kysely';
 import type { Tx } from '../database/index.js';
 import type { FilesTable } from './files.tables.js';
 
@@ -30,6 +30,18 @@ export class FilesRepository {
   findMany(tx: Tx, ids: readonly string[]): Promise<FileRow[]> {
     if (ids.length === 0) return Promise.resolve([]);
     return tx.selectFrom('files').selectAll().where('id', 'in', ids).execute();
+  }
+
+  /**
+   * The object key of the logo of each Society or Institution among `ownerIds` that has one Ready and not due at `now`
+   * (`app_logo_keys`, migration 0083, which reads past row-level security: logos are public).
+   */
+  async logoKeys(tx: Tx, ownerIds: readonly string[], now: Date): Promise<Map<string, string>> {
+    if (ownerIds.length === 0) return new Map();
+    const { rows } = await sql<{ owner_id: string; object_key: string }>`
+      select owner_id, object_key from app_logo_keys(${[...ownerIds]}::uuid[], ${now})
+    `.execute(tx);
+    return new Map(rows.map((row) => [row.owner_id, row.object_key]));
   }
 
   insert(tx: Tx, values: NewFile): Promise<FileRow> {

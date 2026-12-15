@@ -67,6 +67,35 @@ describe('FileDirectory.requireReady', () => {
   });
 });
 
+const logo = (changes: Partial<FileRow> = {}) =>
+  ready({ purpose: 1, institution_id: null, society_id: 'society-1', ...changes });
+
+describe('FileDirectory.requireReady for a file of a named Society', () => {
+  const societyLogo = {
+    purpose: FilePurpose.SocietyLogo,
+    institutionId: null,
+    societyId: 'society-1',
+  };
+
+  it('takes a Ready file of the Society that names no Institution', async () => {
+    await expect(
+      directory(logo()).requireReady(tx, 'file-1', societyLogo, 'logoFileId'),
+    ).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ['of another Society', { society_id: 'society-2' }],
+    ['of an Institution', { institution_id: 'institution-1' }],
+  ])('refuses a file that is %s with 400 on the field', async (_name, changes) => {
+    expect(
+      await refusal(directory(logo(changes)).requireReady(tx, 'file-1', societyLogo, 'logoFileId')),
+    ).toMatchObject({
+      status: 400,
+      options: { errors: [expect.objectContaining({ field: 'logoFileId' })] },
+    });
+  });
+});
+
 describe('FileDirectory.requireReady and a file whose time has come', () => {
   it('refuses a Ready file past its delete_after, which the next sweep removes, with 400 INVALID_VALUE', async () => {
     const error = await refusal(

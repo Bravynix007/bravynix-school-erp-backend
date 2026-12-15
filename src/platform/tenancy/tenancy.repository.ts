@@ -64,4 +64,17 @@ export class TenancyRepository {
     });
     return rows.map((row) => row.id);
   }
+
+  /** Is the Society there and active, as the tenant sees it? */
+  async societyActive(tenant: TenantContext, societyId: string): Promise<boolean> {
+    const row = await this.database.transaction(tenant, (tx) =>
+      tx
+        .selectFrom('societies')
+        .select('id')
+        .where('id', '=', societyId)
+        .where('status', '=', 1)
+        .executeTakeFirst(),
+    );
+    return row !== undefined;
+  }
 }

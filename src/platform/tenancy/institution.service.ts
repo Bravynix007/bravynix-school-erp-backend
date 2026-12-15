@@ -46,6 +46,8 @@ import {
   type InstitutionSummary,
   type PlatformInstitution,
 } from './institution.resource.js';
+import { LogoFiles } from './logo-files.js';
+import type { SetLogoDto } from './logo.dto.js';
 import { addressColumns, contactColumns, placeColumns } from './profile-columns.js';
 import { requireActive } from './record-rules.js';
 import { ScopeService } from './scope.service.js';
@@ -135,6 +137,7 @@ function auditView(row: InstitutionRow, classesOffered: readonly ClassCategoryRe
     classes_offered: classesOffered.map((category) => category.id),
     latitude: row.latitude,
     longitude: row.longitude,
+    logo_file_id: row.logo_file_id,
     status: row.status,
   };
 }
@@ -155,6 +158,7 @@ export class InstitutionService {
     private readonly scope: ScopeService,
     private readonly people: PersonDirectory,
     private readonly grants: GrantDirectory,
+    private readonly logos: LogoFiles,
     private readonly audit: AuditService,
     private readonly clock: Clock,
   ) {}
@@ -162,15 +166,20 @@ export class InstitutionService {
   /** INS-01: the active Institutions the caller reaches, by name. */
   async options(principal: Principal): Promise<ApiResult<InstitutionOption[]>> {
     const scope = await this.scope.forPrincipal(principal);
-    const rows =
+    const { rows, logos } =
       scope.societyId === null
-        ? []
-        : await this.database.transaction(scope.tenant, (tx) =>
-            this.institutions.activeAmong(tx, scope.societyId!, scope.tenant.institutionIds ?? []),
-          );
+        ? { rows: [], logos: new Map<string, string>() }
+        : await this.database.transaction(scope.tenant, async (tx) => {
+            const found = await this.institutions.activeAmong(
+              tx,
+              scope.societyId!,
+              scope.tenant.institutionIds ?? [],
+            );
+            return { rows: found, logos: await this.logosOf(tx, found) };
+          });
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
-      rows.map((row) => institutionOption(row, people)),
+      rows.map((row) => institutionOption(row, people, logos.get(row.id) ?? null)),
       null,
     );
   }
@@ -183,18 +192,27 @@ export class InstitutionService {
     const sort = parseSort(query.sort, INSTITUTION_SORT_FIELDS, [
       { field: 'name', direction: 'asc' },
     ]);
-    const { rows, total } = await this.database.transaction(platformTenant(principal), (tx) =>
-      this.institutions.page(
-        tx,
-        { q: query.q, societyId: query.societyId, statuses: query.status, blocked: query.blocked },
-        sort,
-        query.limit,
-        pageOffset(query.page, query.limit),
-      ),
+    const { rows, total, logos } = await this.database.transaction(
+      platformTenant(principal),
+      async (tx) => {
+        const page = await this.institutions.page(
+          tx,
+          {
+            q: query.q,
+            societyId: query.societyId,
+            statuses: query.status,
+            blocked: query.blocked,
+          },
+          sort,
+          query.limit,
+          pageOffset(query.page, query.limit),
+        );
+        return { ...page, logos: await this.logosOf(tx, page.rows) };
+      },
     );
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
-      rows.map((row) => institutionSummary(row, people)),
+      rows.map((row) => institutionSummary(row, people, logos.get(row.id) ?? null)),
       pageMeta(query.page, query.limit, total),
     );
   }
@@ -207,21 +225,25 @@ export class InstitutionService {
       return found;
     });
     // The classes offered are kept per Institution, so they are read inside that Institution's scope.
-    const offered = await this.database.transaction(
+    const { offered, logo } = await this.database.transaction(
       platformTenant(principal, row.society_id, [id]),
-      (tx) => this.offered(tx, id),
+      async (tx) => ({ offered: await this.offered(tx, id), logo: await this.logoOf(tx, row) }),
     );
-    return platformInstitution(row, await this.people.describe(authorIdsOf([row])), offered);
+    return platformInstitution(row, await this.people.describe(authorIdsOf([row])), offered, logo);
   }
 
   /** INS-03: inside the caller's scope only; an Institution whose staff are blocked answers 423 to its staff. */
   async get(principal: Principal, id: string): Promise<InstitutionDetail> {
     const { tenant } = await this.scope.requireInstitution(principal, id);
-    const { row, offered } = await this.database.transaction(tenant, async (tx) => ({
-      row: await this.mustFind(tx, id),
-      offered: await this.offered(tx, id),
-    }));
-    return this.detail(row, offered);
+    const { row, offered, logo } = await this.database.transaction(tenant, async (tx) => {
+      const found = await this.mustFind(tx, id);
+      return {
+        row: found,
+        offered: await this.offered(tx, id),
+        logo: await this.logoOf(tx, found),
+      };
+    });
+    return this.detail(row, offered, logo);
   }
 
   async create(principal: Principal, body: CreateInstitutionDto): Promise<InstitutionDetail> {
@@ -267,7 +289,8 @@ export class InstitutionService {
       .catch((error: unknown) => {
         throw isDuplicateOn(error, 'uq_institutions_society_code') ? duplicateOn('code') : error;
       });
-    return this.detail(row, offered);
+    // A new Institution has no logo yet: INS-11 sets it once the Institution exists.
+    return this.detail(row, offered, null);
   }
 
   async update(
@@ -276,11 +299,13 @@ export class InstitutionService {
     body: UpdateInstitutionDto,
   ): Promise<InstitutionDetail> {
     const { tenant } = await this.scope.requireInstitution(principal, id);
-    const { row, offered } = await this.database
+    const { row, offered, logo } = await this.database
       .transaction(tenant, async (tx) => {
         const current = await this.lockedAt(tx, id, body.version);
         requireActive(current);
         const before = await this.offered(tx, id);
+        // The profile edit leaves the logo alone (INS-11 sets it).
+        const kept = await this.logoOf(tx, current);
         const wanted: InstitutionChanges = {
           ...(body.name === undefined ? {} : { name: body.name }),
           ...profileColumns(body),
@@ -301,7 +326,7 @@ export class InstitutionService {
         const { added, removed } = diffOffered(before, body.classesOffered);
         await this.requireCategories(tx, body.classesOffered ?? [], added);
         if (Object.keys(changes).length === 0 && added.length === 0 && removed.length === 0) {
-          return { row: current, offered: before };
+          return { row: current, offered: before, logo: kept };
         }
         // The classes offered belong to the resource, so changing only them is a new version too.
         await this.institutions.update(tx, id, { ...changes, ...updateStamp(principal.personId) });
@@ -318,12 +343,51 @@ export class InstitutionService {
           before: auditView(current, before),
           after: auditView(updated, after),
         });
-        return { row: updated, offered: after };
+        return { row: updated, offered: after, logo: kept };
       })
       .catch((error: unknown) => {
         throw translateOfferError(error);
       });
-    return this.detail(row, offered);
+    return this.detail(row, offered, logo);
+  }
+
+  /**
+   * INS-11: sets or takes off the Institution's logo, a Ready file of purpose 2 of this Institution (400
+   * `INVALID_VALUE` on `logoFileId` otherwise). The Owner and the Institution's Admins may, as both may upload one (API
+   * design 15.2). No `version`: the logo stands apart from the profile, as a staff member's photo does (STF-16), so an
+   * Owner editing the profile meanwhile is not refused for it; the version still moves on. The same logo again writes
+   * nothing. Audited `institution.update`. The logo it replaces is given up by the file sweep.
+   */
+  async setLogo(principal: Principal, id: string, body: SetLogoDto): Promise<InstitutionDetail> {
+    const { tenant } = await this.scope.requireInstitution(principal, id);
+    const { row, offered, logo } = await this.database.transaction(tenant, async (tx) => {
+      const current = await this.institutions.find(tx, id, true);
+      if (!current) throw AppException.notFound();
+      requireActive(current);
+      const categories = await this.offered(tx, id);
+      if (current.logo_file_id === body.logoFileId) {
+        return { row: current, offered: categories, logo: await this.logoOf(tx, current) };
+      }
+      if (body.logoFileId !== null) {
+        await this.logos.requireLogo(
+          tx,
+          body.logoFileId,
+          { societyId: current.society_id, institutionId: id },
+          'logoFileId',
+        );
+      }
+      await this.institutions.update(tx, id, {
+        logo_file_id: body.logoFileId,
+        ...updateStamp(principal.personId),
+      });
+      const updated = await this.mustFind(tx, id);
+      await this.record(tx, 'institution.update', updated, {
+        before: { logo_file_id: current.logo_file_id },
+        after: { logo_file_id: updated.logo_file_id },
+      });
+      return { row: updated, offered: categories, logo: await this.logoOf(tx, updated) };
+    });
+    return this.detail(row, offered, logo);
   }
 
   /** Deactivates; the Admin grants for it end, so an Admin with no other Institution loses the role. */
@@ -366,8 +430,20 @@ export class InstitutionService {
   private async detail(
     row: InstitutionRow,
     offered: ClassCategoryRef[],
+    logo: string | null,
   ): Promise<InstitutionDetail> {
-    return institutionDetail(row, await this.people.describe(authorIdsOf([row])), offered);
+    return institutionDetail(row, await this.people.describe(authorIdsOf([row])), offered, logo);
+  }
+
+  /** The public address of the Institution's logo, or `null`. */
+  private async logoOf(tx: Tx, row: InstitutionRow): Promise<string | null> {
+    return (await this.logosOf(tx, [row])).get(row.id) ?? null;
+  }
+
+  /** The public address of the logo of each Institution that has one, by ID. */
+  private logosOf(tx: Tx, rows: readonly InstitutionRow[]): Promise<ReadonlyMap<string, string>> {
+    const withLogo = rows.filter((row) => row.logo_file_id !== null).map((row) => row.id);
+    return withLogo.length === 0 ? Promise.resolve(new Map()) : this.logos.logoUrls(tx, withLogo);
   }
 
   /** The class categories the Institution offers, with their names, in the order of the master list. */

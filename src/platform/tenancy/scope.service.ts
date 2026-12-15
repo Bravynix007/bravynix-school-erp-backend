@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
-import type { TenantContext } from '../database/index.js';
+import { platformTenant, type TenantContext } from '../database/index.js';
 import { GrantDirectory } from '../identity/index.js';
 import { BlockSection } from '../../common/auth/block-section.js';
 import { isStaffRole, staffBlockedIds, type ActiveBlock } from './access-block.rules.js';
@@ -97,6 +97,16 @@ export class ScopeService {
       throw AppException.notFound();
     }
     return societyId;
+  }
+
+  /**
+   * Super Admin acting in one Society from the console (a Society's logo): the Society exists and is active, else 404.
+   * The tenant names that Society, so what is written is the Society's own.
+   */
+  async requirePlatformSociety(principal: Principal, societyId: string): Promise<TenantContext> {
+    const tenant = platformTenant(principal, societyId);
+    if (!(await this.repository.societyActive(tenant, societyId))) throw AppException.notFound();
+    return tenant;
   }
 
   async requireInstitution(

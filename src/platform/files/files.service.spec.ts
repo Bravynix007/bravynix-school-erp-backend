@@ -101,6 +101,10 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
     tenant,
   });
   const forPrincipal = vi.fn<ScopeService['forPrincipal']>().mockResolvedValue({ tenant } as never);
+  const platformTenant = { personId: 'sa-1', roleCode: 1, societyId: 'society-1' };
+  const requirePlatformSociety = vi
+    .fn<ScopeService['requirePlatformSociety']>()
+    .mockResolvedValue(platformTenant);
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const store = vi.fn<ObjectStorage['store']>().mockResolvedValue(undefined);
   const fetchImage = vi.fn<ImageFetcher['fetch']>();
@@ -111,7 +115,7 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
     { transaction } as unknown as DatabaseService,
     { find, insert, settlePending } as unknown as FilesRepository,
     { read, remove, store, createUpload, createDownload, publicUrl } as unknown as ObjectStorage,
-    { requireInstitution, forPrincipal } as unknown as ScopeService,
+    { requireInstitution, forPrincipal, requirePlatformSociety } as unknown as ScopeService,
     { record } as unknown as AuditService,
     clock,
     { mayOpen, parentTenant } as unknown as FileReaders,
@@ -131,6 +135,8 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
     store,
     fetchImage,
     requireInstitution,
+    requirePlatformSociety,
+    platformTenant,
     record,
     mayOpen,
     parentTenant,
@@ -148,6 +154,12 @@ const request = (overrides: Record<string, unknown> = {}) => ({
   fileName: 'photo.jpg',
   ...overrides,
 });
+
+const superAdmin = () => admin({ personId: 'sa-1', roleCode: 1, societyId: null });
+const societyLogo = (overrides: Record<string, unknown> = {}) => {
+  const { institutionId: _left, ...body } = request({ purpose: 1, ...overrides });
+  return { societyId: 'society-1', ...body };
+};
 
 describe('FilesService', () => {
   describe('requestUpload (FIL-01)', () => {
@@ -251,6 +263,100 @@ describe('FilesService', () => {
         status: 403,
       });
       expect(t.requireInstitution).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('requestUpload of a logo (FIL-01, purposes 1 and 2)', () => {
+    it('puts a Society logo of Super Admin under public/ and _society, in the Society named, with no Institution', async () => {
+      const t = build();
+      await t.service.requestUpload(superAdmin(), societyLogo() as never);
+      expect(t.requirePlatformSociety).toHaveBeenCalledWith(superAdmin(), 'society-1');
+      expect(t.requireInstitution).not.toHaveBeenCalled();
+      expect(t.transaction).toHaveBeenCalledWith(t.platformTenant, expect.any(Function));
+      const [, row] = t.insert.mock.calls[0]!;
+      expect(row).toMatchObject({
+        created_by: 'sa-1',
+        society_id: 'society-1',
+        institution_id: null,
+        storage_bucket: 2,
+        purpose: 1,
+      });
+      expect(row.object_key).toMatch(/^public\/society-1\/_society\/1\/[\w-]+$/);
+    });
+
+    it('answers 404 for a Society that is not there or not active, and records nothing', async () => {
+      const t = build();
+      t.requirePlatformSociety.mockRejectedValueOnce(AppException.notFound());
+      expect(
+        await fail(t.service.requestUpload(superAdmin(), societyLogo() as never)),
+      ).toMatchObject({
+        status: 404,
+      });
+      expect(t.insert).not.toHaveBeenCalled();
+    });
+
+    it('asks for the Society, not an Institution, for a Society logo, and the other way round', async () => {
+      const t = build();
+      expect(
+        await fail(t.service.requestUpload(superAdmin(), request({ purpose: 1 }) as never)),
+      ).toMatchObject({ status: 400 });
+      expect(
+        await fail(
+          t.service.requestUpload(superAdmin(), {
+            ...request({ purpose: 1 }),
+            institutionId: undefined,
+          } as never),
+        ),
+      ).toMatchObject({ status: 400 });
+      expect(
+        await fail(
+          t.service.requestUpload(admin(), {
+            ...request({ purpose: 2 }),
+            societyId: 'society-1',
+          } as never),
+        ),
+      ).toMatchObject({ status: 400 });
+      expect(
+        await fail(
+          t.service.requestUpload(admin(), {
+            ...request({ purpose: 2 }),
+            institutionId: undefined,
+          } as never),
+        ),
+      ).toMatchObject({ status: 400 });
+      expect(t.insert).not.toHaveBeenCalled();
+    });
+
+    it('lets only Super Admin upload a Society logo, and not an Institution logo', async () => {
+      const t = build();
+      for (const roleCode of [2, 3, 4] as const) {
+        expect(
+          await fail(t.service.requestUpload(admin({ roleCode }), societyLogo() as never)),
+        ).toMatchObject({ status: 403 });
+      }
+      expect(
+        await fail(t.service.requestUpload(superAdmin(), request({ purpose: 2 }) as never)),
+      ).toMatchObject({ status: 403 });
+      expect(t.requirePlatformSociety).not.toHaveBeenCalled();
+    });
+
+    it('puts an Institution logo of an Owner or Admin in the public bucket of that Institution', async () => {
+      const t = build();
+      await t.service.requestUpload(admin({ roleCode: 2 }), request({ purpose: 2 }) as never);
+      await t.service.requestUpload(admin(), request({ purpose: 2 }) as never);
+      for (const [, row] of t.insert.mock.calls) {
+        expect(row).toMatchObject({
+          storage_bucket: 2,
+          purpose: 2,
+          institution_id: 'institution-1',
+        });
+        expect(row.object_key).toMatch(/^public\/society-1\/institution-1\/2\/[\w-]+$/);
+      }
+      expect(
+        await fail(
+          t.service.requestUpload(admin({ roleCode: 4 }), request({ purpose: 2 }) as never),
+        ),
+      ).toMatchObject({ status: 403 });
     });
   });
 

@@ -159,14 +159,15 @@ export class SchoolKit {
    * A Ready file: asked for (FIL-01), sent to the store and confirmed (FIL-02) as `token`. `fields` replace the
    * defaults of the ticket (a purpose 5 PDF for `institutionId`).
    */
-  async readyFile(token: string, institutionId: string, fields: object = {}, jpeg = false) {
+  /** Uploads and confirms a file; `institutionId` null for a file of the whole Society (`fields` then names it). */
+  async readyFile(token: string, institutionId: string | null, fields: object = {}, jpeg = false) {
     const bytes = jpeg
       ? Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(60, 1)])
       : Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(60, 2)]);
     const contentType = jpeg ? 'image/jpeg' : 'application/pdf';
     const res = await this.api('post', '/v1/files/uploads', token, {
       purpose: 5,
-      institutionId,
+      ...(institutionId === null ? {} : { institutionId }),
       contentType,
       sizeBytes: bytes.length,
       fileName: 'file',
