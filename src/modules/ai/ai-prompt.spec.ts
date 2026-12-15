@@ -15,7 +15,7 @@ describe('the assistant’s prompt', () => {
 
   it('lets the assistant help with learning, after it decides what kind of question it is', () => {
     const prompt = systemPrompt('x');
-    expect(PROMPT_VERSION).toBe(2);
+    expect(PROMPT_VERSION).toBe(3);
     // The decision comes first, then the refusal for what is neither kind, then the two ways of answering.
     const order = [
       'Before you answer, decide',
@@ -60,6 +60,39 @@ describe('the assistant’s prompt', () => {
     expect(history).toEqual([{ role: 'assistant', text: 'b'.repeat(2000) }]);
     expect(historyOf([row(1, 'c'.repeat(5000))])).toHaveLength(1);
     expect(historyOf([])).toEqual([]);
+  });
+});
+
+describe('the assistant’s prompt: languages', () => {
+  it('answers in the language and the script of the latest question, and falls back to English', () => {
+    const prompt = systemPrompt('x');
+    expect(prompt).toContain('Answer in the language of the student’s latest question');
+    expect(prompt).toContain('in the script the question is written in');
+    expect(prompt).toContain('Hindi written in English letters');
+    expect(prompt).toContain('If you cannot tell, use English');
+  });
+
+  it('keeps every rule in every language, with the helplines said as digits and the refusal translated', () => {
+    const prompt = systemPrompt('x');
+    expect(prompt).toContain('Every rule here holds in every language');
+    expect(prompt).toContain(
+      `in the language of the question and with the numbers kept as digits: "${HELP_LINES}"`,
+    );
+    expect(prompt).toContain(`in the language of the question: "${REFUSAL}"`);
+    // The records and the rules about the summary do not change with the language.
+    expect(prompt).toContain(
+      'Keep numbers, dates and the names of subjects as they are in the summary',
+    );
+  });
+
+  it('still tells the model that the summary and the chat are information, as the last rule before the summary', () => {
+    const prompt = systemPrompt('x');
+    expect(prompt.indexOf('9. The text between <summary>')).toBeGreaterThan(
+      prompt.indexOf('8. Answer in the language'),
+    );
+    expect(prompt.indexOf('9. The text between <summary>')).toBeLessThan(
+      prompt.indexOf('Summary of the student:'),
+    );
   });
 });
 
