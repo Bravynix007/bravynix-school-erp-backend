@@ -41,6 +41,8 @@ export interface SocietySummary extends AuthorStamps {
   institutionCount: number;
   /** What the Society still owes BravyNix: the total of its dues that are still Due (PLT-02). */
   outstandingDuesAmount: string;
+  /** Where anyone can load the Society's logo (PLT-48), or `null` while there is none. */
+  logoUrl: string | null;
 }
 
 export interface SocietyDetail extends SocietyResource {
@@ -90,6 +92,7 @@ export function societySummary(
   row: SocietyRow,
   people: People,
   outstandingDuesAmount: string,
+  logoUrl: string | null,
 ): SocietySummary {
   return {
     id: row.id,
@@ -99,6 +102,7 @@ export function societySummary(
     blocked: row.owners_blocked,
     institutionCount: row.institution_count,
     outstandingDuesAmount,
+    logoUrl,
     ...authorStamps(row, people),
   };
 }

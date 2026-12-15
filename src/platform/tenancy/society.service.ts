@@ -114,7 +114,7 @@ export class SocietyService {
     query: ListSocietiesQueryDto,
   ): Promise<ApiResult<SocietySummary[]>> {
     const sort = parseSort(query.sort, SOCIETY_SORT_FIELDS, [{ field: 'name', direction: 'asc' }]);
-    const { rows, total, owed } = await this.database.transaction(
+    const { rows, total, owed, logos } = await this.database.transaction(
       platformTenant(principal),
       async (tx) => {
         const page = await this.societies.page(
@@ -130,12 +130,15 @@ export class SocietyService {
             tx,
             page.rows.map((row) => row.id),
           ),
+          logos: await this.logosOf(tx, page.rows),
         };
       },
     );
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
-      rows.map((row) => societySummary(row, people, owed.get(row.id) ?? OWES_NOTHING)),
+      rows.map((row) =>
+        societySummary(row, people, owed.get(row.id) ?? OWES_NOTHING, logos.get(row.id) ?? null),
+      ),
       pageMeta(query.page, query.limit, total),
     );
   }
@@ -311,8 +314,13 @@ export class SocietyService {
 
   /** The public address of the Society's logo, or `null`. */
   private async logoOf(tx: Tx, row: SocietyRow): Promise<string | null> {
-    if (row.logo_file_id === null) return null;
-    return (await this.logos.logoUrls(tx, [row.id])).get(row.id) ?? null;
+    return (await this.logosOf(tx, [row])).get(row.id) ?? null;
+  }
+
+  /** The public addresses of the logos of the Societies that have one, by Society; asks nothing when none has. */
+  private logosOf(tx: Tx, rows: readonly SocietyRow[]): Promise<ReadonlyMap<string, string>> {
+    const withLogo = rows.filter((row) => row.logo_file_id !== null).map((row) => row.id);
+    return withLogo.length === 0 ? Promise.resolve(new Map()) : this.logos.logoUrls(tx, withLogo);
   }
 
   /** The audit entry carries the Society's ID, so its owners see it in AUD-01 (API design 20.3). */

@@ -67,7 +67,9 @@ describe('Society resource (API design 10.4b)', () => {
   });
 
   it('summarises a row for the list, with its stamps', () => {
-    expect(societySummary(row({ owners_blocked: true }), people, '19500.00')).toEqual({
+    expect(
+      societySummary(row({ owners_blocked: true }), people, '19500.00', 'https://cdn.test/logo'),
+    ).toEqual({
       id: 's1',
       code: 'SUN',
       name: 'Sunrise',
@@ -75,6 +77,7 @@ describe('Society resource (API design 10.4b)', () => {
       blocked: true,
       institutionCount: 2,
       outstandingDuesAmount: '19500.00',
+      logoUrl: 'https://cdn.test/logo',
       createdBy: people.get('p1'),
       createdAt: '2026-10-01T00:00:00.000Z',
       updatedBy: people.get('p2'),

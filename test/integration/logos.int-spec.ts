@@ -130,12 +130,17 @@ describe('logos of Societies and Institutions', () => {
         logoUrl: expect.stringContaining('/public/'),
       });
       expect(url).toContain(`/${societyId}/_society/1/`);
-      expect(
-        (await api('get', `/v1/platform/societies/${societyId}`, admin)).body.data,
-      ).toMatchObject({
-        logoFileId: fileId,
-        logoUrl: url,
-      });
+      const detail = (await api('get', `/v1/platform/societies/${societyId}`, admin)).body.data;
+      expect(detail).toMatchObject({ logoFileId: fileId, logoUrl: url });
+      // PLT-02 rows carry the logo too.
+      const listed = (
+        await api(
+          'get',
+          `/v1/platform/societies?q=${encodeURIComponent(detail.code as string)}`,
+          admin,
+        )
+      ).body.data as unknown as { id: string; logoUrl: string | null }[];
+      expect(listed.find((line) => line.id === societyId)?.logoUrl).toBe(url);
       const image = await request(t.app.getHttpServer()).get(new URL(url).pathname);
       expect(image.status).toBe(200);
       expect(image.headers['content-type']).toBe('image/jpeg');

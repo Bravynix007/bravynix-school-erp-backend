@@ -434,6 +434,24 @@ describe('SocietyService', () => {
       expect(result.data.map((line) => line.outstandingDuesAmount)).toEqual(['0.00', '19500.00']);
     });
 
+    it('shows each Society’s logo, asking only for those that have one', async () => {
+      const t = build();
+      t.page.mockResolvedValue({
+        rows: [society({ id: 'society-1' }), society({ id: 'society-2', logo_file_id: 'logo-2' })],
+        total: 2,
+      });
+      t.logoUrls.mockResolvedValue(new Map([['society-2', 'https://cdn.test/logo-2']]));
+      const result = await t.service.list(principal, query());
+      expect(t.logoUrls).toHaveBeenCalledWith(t.tx, ['society-2']);
+      expect(result.data.map((line) => line.logoUrl)).toEqual([null, 'https://cdn.test/logo-2']);
+    });
+
+    it('asks for no logo when no Society on the page has one', async () => {
+      const t = build();
+      await t.service.list(principal, query());
+      expect(t.logoUrls).not.toHaveBeenCalled();
+    });
+
     it('refuses a sort field the list does not offer', async () => {
       const t = build();
       const error = await refusal(t.service.list(principal, query({ sort: 'email' })));
