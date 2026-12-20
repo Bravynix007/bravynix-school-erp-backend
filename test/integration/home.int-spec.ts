@@ -319,6 +319,29 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       ).rows.map((row) => row.id),
     );
 
+  /** A holiday of today for every class of the first Institution. */
+  const holiday = async (holidayForStudents: boolean) =>
+    succeeded(
+      await api('post', '/v1/events', owner.token, {
+        title: 'Founders Day',
+        startDate: TODAY,
+        endDate: TODAY,
+        durationLabel: '1 Day',
+        scope: 2,
+        institutionId: first,
+        isHoliday: true,
+        holidayType: 1,
+        holidayForStudents,
+        holidayForStaff: !holidayForStudents,
+      }),
+      201,
+      'holiday',
+    );
+
+  /** The diary entries due on Anna's home. */
+  const diaryDue = async () =>
+    (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
+
   const trendOf = async () => {
     const { data } = await home(`?institutionId=${first}`, owner.token);
     return {
@@ -637,9 +660,6 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
   });
 
   describe('a teacher', () => {
-    const due = async () =>
-      (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
-
     it('gets today’s lessons, the diary they wrote, and no attendance card when they lead no section', async () => {
       succeeded(
         await api('post', '/v1/diary-entries', annaToken, {
@@ -683,7 +703,7 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
 
     it('counts the lessons of today that have no diary entry, and stops when anyone writes it', async () => {
       // Anna has one lesson today, Mathematics in section A.
-      expect(await due()).toBe(1);
+      expect(await diaryDue()).toBe(1);
       // An entry of another day does not settle it.
       await database.transaction(asOwner(), (tx) =>
         sql`insert into diary_entries (society_id, institution_id, academic_year_id, section_id, subject_id,
@@ -692,7 +712,7 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
           tx,
         ),
       );
-      expect(await due()).toBe(1);
+      expect(await diaryDue()).toBe(1);
       // An entry of a colleague for the same section and subject does.
       await database.transaction(asOwner(), (tx) =>
         sql`insert into diary_entries (society_id, institution_id, academic_year_id, section_id, subject_id,
@@ -701,7 +721,7 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
           tx,
         ),
       );
-      expect(await due()).toBe(0);
+      expect(await diaryDue()).toBe(0);
       // A teacher with no lesson today has none due, and an Admin's home has no such card.
       expect((await home(`?institutionId=${first}`, benToken)).data.diaryDue).toBe(0);
       expect((await home(`?institutionId=${first}`, owner.token)).data).not.toHaveProperty(
@@ -710,28 +730,11 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
     });
 
     it('counts no diary entry due on a day the class has a holiday, and still counts one that is not for students', async () => {
-      const holiday = async (holidayForStudents: boolean) =>
-        succeeded(
-          await api('post', '/v1/events', owner.token, {
-            title: 'Founders Day',
-            startDate: TODAY,
-            endDate: TODAY,
-            durationLabel: '1 Day',
-            scope: 2,
-            institutionId: first,
-            isHoliday: true,
-            holidayType: 1,
-            holidayForStudents,
-            holidayForStaff: !holidayForStudents,
-          }),
-          201,
-          'holiday',
-        );
-      expect(await due()).toBe(1);
+      expect(await diaryDue()).toBe(1);
       await holiday(false);
-      expect(await due()).toBe(1);
+      expect(await diaryDue()).toBe(1);
       await holiday(true);
-      expect(await due()).toBe(0);
+      expect(await diaryDue()).toBe(0);
     });
 
     it('sees the class teacher’s section count before and after attendance is submitted, and the results published', async () => {
