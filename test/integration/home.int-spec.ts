@@ -1,6 +1,7 @@
 import request from 'supertest';
 import { sql, Kysely, PostgresDialect } from 'kysely';
 import { newId } from '../../src/common/ids/ids.js';
+import { addDays } from '../../src/common/time/calendar-days.js';
 import { EnquiryService } from '../../src/modules/admissions/index.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
@@ -675,6 +676,36 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       ]);
       expect(data.recentResults).toEqual([]);
       expect(data).not.toHaveProperty('tiles');
+    });
+
+    it('counts the lessons of today that have no diary entry, and stops when anyone writes it', async () => {
+      const due = async () =>
+        (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
+      // Anna has one lesson today, Mathematics in section A.
+      expect(await due()).toBe(1);
+      // An entry of another day does not settle it.
+      await database.transaction(asOwner(), (tx) =>
+        sql`insert into diary_entries (society_id, institution_id, academic_year_id, section_id, subject_id,
+              staff_member_id, diary_date, description)
+            values (${societyA}, ${first}, ${year}, ${sectionA}, ${maths}, ${anna.id}, ${addDays(TODAY, -1)}, 'Yesterday')`.execute(
+          tx,
+        ),
+      );
+      expect(await due()).toBe(1);
+      // An entry of a colleague for the same section and subject does.
+      await database.transaction(asOwner(), (tx) =>
+        sql`insert into diary_entries (society_id, institution_id, academic_year_id, section_id, subject_id,
+              staff_member_id, diary_date, description)
+            values (${societyA}, ${first}, ${year}, ${sectionA}, ${maths}, ${ben.id}, ${TODAY}, 'Ben’s entry')`.execute(
+          tx,
+        ),
+      );
+      expect(await due()).toBe(0);
+      // A teacher with no lesson today has none due, and an Admin's home has no such card.
+      expect((await home(`?institutionId=${first}`, benToken)).data.diaryDue).toBe(0);
+      expect((await home(`?institutionId=${first}`, owner.token)).data).not.toHaveProperty(
+        'diaryDue',
+      );
     });
 
     it('sees the class teacher’s section count before and after attendance is submitted, and the results published', async () => {

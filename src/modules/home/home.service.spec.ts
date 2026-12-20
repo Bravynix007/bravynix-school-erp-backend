@@ -137,6 +137,7 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
   };
   const diary = {
     recentOf: vi.fn<DiaryService['recentOf']>().mockResolvedValue([entry] as never),
+    dueOf: vi.fn<DiaryService['dueOf']>().mockResolvedValue(2),
     list: vi.fn<DiaryService['list']>().mockResolvedValue(ApiResult.list([entry] as never, null)),
   };
   const results = {
@@ -178,6 +179,7 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
     attendance,
     results,
     timetable,
+    diary,
     counts,
     database,
     logoFiles,
@@ -251,6 +253,7 @@ describe('HomeService', () => {
     expect(teacher.attendanceCard).toBeNull();
     expect(teacher.recentDiaryEntries).toEqual([expect.objectContaining({ id: 'd1' })]);
     expect(teacher.recentResults).toEqual([]);
+    expect(teacher.diaryDue).toBe(2);
     const parent = dataOf(
       await service.read(principal(RoleCode.StudentParent), { studentId: STUDENT }),
     );
@@ -273,6 +276,47 @@ describe('HomeService', () => {
       ]),
     );
     expect(parent.diaryNotes).toEqual([expect.objectContaining({ description: 'Do it' })]);
+  });
+
+  it('asks the diary how many of a teacher’s lessons of today have no entry, from the same week it read once', async () => {
+    const { service, timetable, diary } = build();
+    timetable.list.mockResolvedValue(
+      ApiResult.list(
+        [
+          { dayOfWeek: 2, sectionId: 'sec-a', isBreak: false, subject: { id: 'maths', name: 'M' } },
+          { dayOfWeek: 2, sectionId: 'sec-a', isBreak: true, subject: null },
+          { dayOfWeek: 3, sectionId: 'sec-b', isBreak: false, subject: { id: 'art', name: 'A' } },
+        ] as never,
+        null,
+      ),
+    );
+    await service.read(principal(RoleCode.TeacherStaff), { institutionId: INSTITUTION });
+    expect(timetable.list).toHaveBeenCalledTimes(1);
+    expect(diary.dueOf).toHaveBeenCalledWith(expect.anything(), INSTITUTION, TODAY, [
+      { sectionId: 'sec-a', subjectId: 'maths' },
+    ]);
+  });
+
+  it('names the diary card when it cannot be counted, and keeps the other cards', async () => {
+    const { service, diary } = build();
+    diary.dueOf.mockRejectedValue(new Error('down'));
+    const result = await service.read(principal(RoleCode.TeacherStaff), {
+      institutionId: INSTITUTION,
+    });
+    expect(result.options.meta).toEqual({ failedCards: ['diaryDue'] });
+    expect(dataOf(result).diaryDue).toBeNull();
+    expect(dataOf(result).todayTimetable).not.toBeNull();
+  });
+
+  it('leaves the diary count out of an Owner’s and a parent’s home', async () => {
+    const { service, diary } = build();
+    for (const read of [
+      service.read(principal(RoleCode.InstitutionAdmin), { institutionId: INSTITUTION }),
+      service.read(principal(RoleCode.StudentParent), { studentId: STUDENT }),
+    ]) {
+      expect(dataOf(await read)).not.toHaveProperty('diaryDue');
+    }
+    expect(diary.dueOf).not.toHaveBeenCalled();
   });
 
   it('leaves the charts of an Owner out of a teacher’s and a parent’s home, and reads them for the Institution asked', async () => {

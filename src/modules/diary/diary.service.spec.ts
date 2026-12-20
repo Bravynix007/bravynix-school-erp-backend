@@ -83,6 +83,7 @@ function build(current: DiaryEntryRow | undefined = entry()) {
   >((_tenant, work) => work(tx));
   const list = vi.fn<DiaryRepository['list']>().mockResolvedValue([entry()]);
   const find = vi.fn<DiaryRepository['find']>().mockResolvedValue(current);
+  const writtenOn = vi.fn<DiaryRepository['writtenOn']>().mockResolvedValue([]);
   const insert = vi
     .fn<DiaryRepository['insert']>()
     .mockImplementation((_tx, values) =>
@@ -144,7 +145,7 @@ function build(current: DiaryEntryRow | undefined = entry()) {
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const service = new DiaryService(
     { transaction } as unknown as DatabaseService,
-    { list, find, insert, update } as unknown as DiaryRepository,
+    { list, find, insert, update, writtenOn } as unknown as DiaryRepository,
     { forPrincipal, requireInstitution } as unknown as ScopeService,
     { requireCurrentId, openYear } as unknown as AcademicYearDirectory,
     {
@@ -175,6 +176,7 @@ function build(current: DiaryEntryRow | undefined = entry()) {
     find,
     insert,
     update,
+    writtenOn,
     requireInstitution,
     contextOf,
     requireSection,
@@ -393,6 +395,32 @@ describe('DiaryService.create', () => {
     t.requireSubject.mockResolvedValue();
     t.requireCurrentId.mockRejectedValue(AppException.notFound());
     expect((await refusal(t.service.create(admin, body()))).status).toBe(404);
+  });
+});
+
+describe('DiaryService.dueOf', () => {
+  const lessons = [
+    { sectionId: 'section-1', subjectId: 'maths' },
+    { sectionId: 'section-1', subjectId: 'maths' },
+    { sectionId: 'section-2', subjectId: 'science' },
+  ];
+
+  it('counts the lessons with no entry on the day, reading the sections once', async () => {
+    const t = build();
+    t.writtenOn.mockResolvedValue([{ section_id: 'section-1', subject_id: 'maths' }]);
+    await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', lessons)).resolves.toBe(1);
+    expect(t.requireInstitution).toHaveBeenCalledWith(teacher, 'institution-1');
+    expect(t.writtenOn).toHaveBeenCalledWith(expect.anything(), 'institution-1', '2026-11-17', [
+      'section-1',
+      'section-2',
+    ]);
+  });
+
+  it('is none for a day with no lesson, without reading the diary, but still checks the Institution', async () => {
+    const t = build();
+    await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', [])).resolves.toBe(0);
+    expect(t.requireInstitution).toHaveBeenCalled();
+    expect(t.writtenOn).not.toHaveBeenCalled();
   });
 });
 

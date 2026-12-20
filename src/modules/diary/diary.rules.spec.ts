@@ -1,5 +1,5 @@
 import { AppException } from '../../common/http/app-exception.js';
-import { MAX_BACKDATE_DAYS, requireDiaryDate } from './diary.rules.js';
+import { MAX_BACKDATE_DAYS, dueLessonCount, requireDiaryDate } from './diary.rules.js';
 
 const year = { startDate: '2026-06-01', endDate: '2027-03-31' };
 const TODAY = '2026-11-17';
@@ -47,5 +47,26 @@ describe('requireDiaryDate', () => {
       status: 422,
       code: 'DATE_OUTSIDE_CURRENT_YEAR',
     });
+  });
+});
+
+const lesson = (sectionId: string, subjectId: string) => ({ sectionId, subjectId });
+const written = (section_id: string, subject_id: string) => ({ section_id, subject_id });
+
+describe('dueLessonCount', () => {
+  it('counts each section and subject once, however many periods it has', () => {
+    const lessons = [lesson('a', 'maths'), lesson('a', 'maths'), lesson('b', 'maths')];
+    expect(dueLessonCount(lessons, [])).toBe(2);
+  });
+
+  it('leaves out what has an entry, whoever wrote it, and keeps what only matches in part', () => {
+    const lessons = [lesson('a', 'maths'), lesson('a', 'science'), lesson('b', 'maths')];
+    expect(dueLessonCount(lessons, [written('a', 'maths'), written('c', 'science')])).toBe(2);
+    expect(dueLessonCount(lessons, [written('a', 'maths'), written('b', 'maths')])).toBe(1);
+  });
+
+  it('is none for a day with no lesson, and when every lesson has its entry', () => {
+    expect(dueLessonCount([], [written('a', 'maths')])).toBe(0);
+    expect(dueLessonCount([lesson('a', 'maths')], [written('a', 'maths')])).toBe(0);
   });
 });

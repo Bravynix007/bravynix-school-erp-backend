@@ -43,7 +43,7 @@ import type {
 } from './diary.dto.js';
 import { DiaryRepository, type DiaryEntryChanges, type DiaryEntryRow } from './diary.repository.js';
 import { diaryEntryResource, type DiaryEntryResource, type DiaryNames } from './diary.resource.js';
-import { requireDiaryDate } from './diary.rules.js';
+import { dueLessonCount, requireDiaryDate, type DiaryLesson } from './diary.rules.js';
 
 /** The screen and category of the notice to a parent (DDD 9.8): 2 Diary. */
 const DIARY_TARGET = 2;
@@ -125,6 +125,25 @@ export class DiaryService {
       return { rows: found, names: await this.namesOf(tx, found, false) };
     });
     return this.resources(rows, names);
+  }
+
+  /**
+   * HOME-01 (API design 10.27): how many of the lessons given still have no diary entry on [date]; 404 for an
+   * Institution the caller does not reach.
+   */
+  async dueOf(
+    principal: Principal,
+    institutionId: string,
+    date: string,
+    lessons: readonly DiaryLesson[],
+  ): Promise<number> {
+    const context = await this.scope.requireInstitution(principal, institutionId);
+    if (lessons.length === 0) return 0;
+    const sectionIds = [...new Set(lessons.map((lesson) => lesson.sectionId))];
+    const written = await this.database.transaction(context.tenant, (tx) =>
+      this.entries.writtenOn(tx, institutionId, date, sectionIds),
+    );
+    return dueLessonCount(lessons, written);
   }
 
   /**

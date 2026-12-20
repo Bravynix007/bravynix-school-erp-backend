@@ -31,6 +31,7 @@ import {
   RECENT_MARKS,
   UPCOMING_EVENTS,
   diaryCard,
+  diaryLessons,
   homeQueryErrors,
   runCards,
   todaysLessons,
@@ -165,12 +166,14 @@ export class HomeService {
   }
 
   private teacherCards(principal: Principal, institutionId: string, today: string): Cards {
+    const week = once(
+      async () =>
+        (await this.timetable.list(principal, { staffMemberId: 'me', institutionId })).data,
+    );
     return {
-      [CardName.todayTimetable]: async () =>
-        todaysLessons(
-          (await this.timetable.list(principal, { staffMemberId: 'me', institutionId })).data,
-          today,
-        ),
+      [CardName.todayTimetable]: async () => todaysLessons(await week(), today),
+      [CardName.diaryDue]: async () =>
+        this.diary.dueOf(principal, institutionId, today, diaryLessons(await week(), today)),
       [CardName.attendanceCard]: () => this.attendance.ofClassTeacher(principal, institutionId),
       [CardName.recentDiaryEntries]: async () =>
         (await this.diary.recentOf(principal, institutionId)).map(diaryCard),
