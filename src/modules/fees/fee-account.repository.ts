@@ -322,6 +322,25 @@ export class FeeAccountRepository {
       .executeTakeFirstOrThrow();
   }
 
+  /** What every open account of the Institution in the year comes to, as two-decimal strings. */
+  async yearTotals(
+    tx: Tx,
+    institutionId: string,
+    academicYearId: string,
+  ): Promise<{ total: string; paid: string; pending: string }> {
+    return tx
+      .selectFrom('student_fee_accounts')
+      .select([
+        sumOf('total_payable_amount').as('total'),
+        sumOf('paid_amount').as('paid'),
+        sumOf('balance_amount').as('pending'),
+      ])
+      .where('institution_id', '=', institutionId)
+      .where('academic_year_id', '=', academicYearId)
+      .where('account_status', '=', 1)
+      .executeTakeFirstOrThrow();
+  }
+
   /** How many of the structure's accounts hold an active receipt: the students whose payments an edit would touch. */
   async paidCount(tx: Tx, feeStructureId: string): Promise<number> {
     const row = await tx

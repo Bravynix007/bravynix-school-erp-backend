@@ -18,6 +18,7 @@ import type { AdBannerService } from '../ads/index.js';
 import type { AttendanceCards } from '../attendance/index.js';
 import type { DiaryService } from '../diary/index.js';
 import type { EventService } from '../events/index.js';
+import type { FeeSnapshot } from '../fees/index.js';
 import type { RecentResultsService, StudentResultService } from '../exams/index.js';
 import type { HomeCounts } from '../people/index.js';
 import type { TimetableEntryService } from '../timetable/index.js';
@@ -75,6 +76,17 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
   };
   const counts = {
     of: vi.fn<HomeCounts['of']>().mockResolvedValue({ totalStudents: 30, teachersAndStaff: 4 }),
+    studentTrend: vi
+      .fn<HomeCounts['studentTrend']>()
+      .mockResolvedValue([{ date: TODAY, students: 30 }]),
+  };
+  const fees = {
+    ofInstitution: vi.fn<FeeSnapshot['ofInstitution']>().mockResolvedValue({
+      total: '100.00',
+      collected: '25.00',
+      pending: '75.00',
+      collectedPercent: 25,
+    }),
   };
   const enquiries = {
     overview: vi.fn<EnquiryService['overview']>().mockResolvedValue({
@@ -82,6 +94,9 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
       actionRequired: [{ id: 'e1' }] as never,
       recent: [{ id: 'e2' }] as never,
     }),
+    split: vi
+      .fn<EnquiryService['split']>()
+      .mockResolvedValue({ newEnquiries: 4, visited: 2, followUpsDue: 3 }),
   };
   const timetable = {
     list: vi.fn<TimetableEntryService['list']>().mockResolvedValue(
@@ -105,6 +120,11 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
   const attendance = {
     ofClassTeacher: vi.fn<AttendanceCards['ofClassTeacher']>().mockResolvedValue(null),
     ofStudent: vi.fn<AttendanceCards['ofStudent']>().mockResolvedValue(null),
+    ofInstitutionWeek: vi.fn<AttendanceCards['ofInstitutionWeek']>().mockResolvedValue({
+      days: [{ date: TODAY, percentage: 94 }],
+      weekPercentage: 94,
+      previousWeekPercentage: 92,
+    }),
   };
   const entry = {
     id: 'd1',
@@ -140,6 +160,7 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
     events as unknown as EventService,
     counts as unknown as HomeCounts,
     enquiries as unknown as EnquiryService,
+    fees as unknown as FeeSnapshot,
     timetable as unknown as TimetableEntryService,
     attendance as unknown as AttendanceCards,
     diary as unknown as DiaryService,
@@ -153,6 +174,8 @@ function build(logos: ReadonlyMap<string, string> = new Map()) {
     children,
     events,
     enquiries,
+    fees,
+    attendance,
     results,
     timetable,
     counts,
@@ -199,6 +222,14 @@ describe('HomeService', () => {
     });
     expect(data.actionRequired).toEqual([{ id: 'e1' }]);
     expect(data.recentAdmissions).toEqual([{ id: 'e2' }]);
+    expect(data.studentTrend).toEqual([{ date: TODAY, students: 30 }]);
+    expect(data.weekAttendance).toEqual({
+      days: [{ date: TODAY, percentage: 94 }],
+      weekPercentage: 94,
+      previousWeekPercentage: 92,
+    });
+    expect(data.admissionsSplit).toEqual({ newEnquiries: 4, visited: 2, followUpsDue: 3 });
+    expect(data.feesSnapshot).toEqual(expect.objectContaining({ collectedPercent: 25 }));
     expect(data).not.toHaveProperty('todayTimetable');
     expect(events.list).toHaveBeenCalledWith(expect.anything(), {
       from: TODAY,
@@ -242,6 +273,45 @@ describe('HomeService', () => {
       ]),
     );
     expect(parent.diaryNotes).toEqual([expect.objectContaining({ description: 'Do it' })]);
+  });
+
+  it('leaves the charts of an Owner out of a teacher’s and a parent’s home, and reads them for the Institution asked', async () => {
+    const { service, counts, enquiries, fees, attendance } = build();
+    const teacher = dataOf(
+      await service.read(principal(RoleCode.TeacherStaff), { institutionId: INSTITUTION }),
+    );
+    const parent = dataOf(
+      await service.read(principal(RoleCode.StudentParent), { studentId: STUDENT }),
+    );
+    for (const data of [teacher, parent]) {
+      for (const card of ['studentTrend', 'weekAttendance', 'admissionsSplit', 'feesSnapshot']) {
+        expect(data).not.toHaveProperty(card);
+      }
+    }
+    expect(counts.studentTrend).not.toHaveBeenCalled();
+    expect(enquiries.split).not.toHaveBeenCalled();
+    expect(fees.ofInstitution).not.toHaveBeenCalled();
+    expect(attendance.ofInstitutionWeek).not.toHaveBeenCalled();
+    await service.read(principal(RoleCode.InstitutionAdmin), { institutionId: INSTITUTION });
+    expect(counts.studentTrend).toHaveBeenCalledWith(expect.anything(), INSTITUTION);
+    expect(enquiries.split).toHaveBeenCalledWith(expect.anything(), INSTITUTION);
+    expect(fees.ofInstitution).toHaveBeenCalledWith(expect.anything(), INSTITUTION);
+    expect(attendance.ofInstitutionWeek).toHaveBeenCalledWith(expect.anything(), INSTITUTION);
+  });
+
+  it('names a chart that fails and still answers with the others', async () => {
+    const { service, fees, counts } = build();
+    fees.ofInstitution.mockRejectedValue(new Error('down'));
+    counts.studentTrend.mockRejectedValue(new Error('down'));
+    const result = await service.read(principal(RoleCode.SocietyOwner), {
+      institutionId: INSTITUTION,
+    });
+    expect((result.options.meta as { failedCards: string[] }).failedCards.toSorted()).toEqual([
+      'feesSnapshot',
+      'studentTrend',
+    ]);
+    expect(dataOf(result).feesSnapshot).toBeNull();
+    expect(dataOf(result).admissionsSplit).not.toBeNull();
   });
 
   it('names the cards that fail and still answers with the rest', async () => {

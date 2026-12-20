@@ -19,6 +19,7 @@ import { EnquiryService } from '../admissions/index.js';
 import { AttendanceCards } from '../attendance/index.js';
 import { DiaryService } from '../diary/index.js';
 import { EventService, type EventResource } from '../events/index.js';
+import { FeeSnapshot } from '../fees/index.js';
 import { RecentResultsService, StudentResultService } from '../exams/index.js';
 import { HomeCounts } from '../people/index.js';
 import { TimetableEntryService } from '../timetable/index.js';
@@ -65,6 +66,7 @@ export class HomeService {
     private readonly events: EventService,
     private readonly counts: HomeCounts,
     private readonly enquiries: EnquiryService,
+    private readonly feeSnapshot: FeeSnapshot,
     private readonly timetable: TimetableEntryService,
     private readonly attendance: AttendanceCards,
     private readonly diary: DiaryService,
@@ -135,7 +137,7 @@ export class HomeService {
     return found.data.filter((event) => !event.isHoliday);
   }
 
-  /** The Owner's and the Admin's cards: four tiles, what to follow up, and the latest admissions. */
+  /** The Owner's and the Admin's cards: four tiles, what to follow up, the latest admissions and the four charts. */
   private adminCards(
     principal: Principal,
     institutionId: string,
@@ -155,6 +157,10 @@ export class HomeService {
       },
       [CardName.actionRequired]: async () => (await overview()).actionRequired,
       [CardName.recentAdmissions]: async () => (await overview()).recent,
+      [CardName.studentTrend]: () => this.counts.studentTrend(principal, institutionId),
+      [CardName.weekAttendance]: () => this.attendance.ofInstitutionWeek(principal, institutionId),
+      [CardName.admissionsSplit]: () => this.enquiries.split(principal, institutionId),
+      [CardName.feesSnapshot]: () => this.feeSnapshot.ofInstitution(principal, institutionId),
     };
   }
 

@@ -860,4 +860,37 @@ export class StudentRepository {
       .executeTakeFirstOrThrow();
     return { rows, total: Number(total) };
   }
+
+  /**
+   * How many students the Institution had on each of the days (`YYYY-MM-DD`): those admitted on or before the day (the
+   * admission date, else the day the record was made) and not yet deactivated then. STU-02 takes an admission date in
+   * the future and such a student is active already, as the tile counts them, so an admission date after `today` counts
+   * as `today`. A record cancelled as Created by mistake (`inactive_reason` 2) was never a student, so it is on no day.
+   * Every day is an answer, in the order asked.
+   */
+  async countOnDays(
+    tx: Tx,
+    institutionId: string,
+    days: readonly string[],
+    today: string,
+  ): Promise<number[]> {
+    if (days.length === 0) return [];
+    const row = await tx
+      .selectFrom('students')
+      .select(
+        days.map((day, index) =>
+          sql<string>`count(*) filter (
+              where least(
+                    coalesce(admission_date, (created_at at time zone 'Asia/Kolkata')::date),
+                    ${today}::date
+                  ) <= ${day}::date
+                and (status = 1 or (inactive_at at time zone 'Asia/Kolkata')::date > ${day}::date)
+                and inactive_reason is distinct from 2
+            )`.as(`day${index}`),
+        ),
+      )
+      .where('institution_id', '=', institutionId)
+      .executeTakeFirstOrThrow();
+    return days.map((_, index) => Number((row as Record<string, string>)[`day${index}`]));
+  }
 }

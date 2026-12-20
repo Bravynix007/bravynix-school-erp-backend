@@ -21,6 +21,7 @@ import { FeeReminderRunner } from './fee-reminder.runner.js';
 import { FeeReminderSweep } from './fee-reminder.sweep.js';
 import { FeeReadController } from './fee-read.controller.js';
 import { FeeReadService } from './fee-read.service.js';
+import { FeeSnapshot } from './fee-snapshot.js';
 import { FeeReceiptRepository } from './fee-receipt.repository.js';
 import { FeeReceiptService } from './fee-receipt.service.js';
 import { FeeStructureController } from './fee-structure.controller.js';
@@ -52,6 +53,7 @@ import { ReceiptPdfProcessor } from './receipt-pdf.processor.js';
     FeeStructureService,
     FeeAccounts,
     FeeReadService,
+    FeeSnapshot,
     FeeAccountEditService,
     FeeAccountAccess,
     FeeAccountPaid,
@@ -64,6 +66,6 @@ import { ReceiptPdfProcessor } from './receipt-pdf.processor.js';
     FeeReminderSweep,
     FeeReminderRunner,
   ],
-  exports: [FeeAccounts, FeeReminderRunner, FeeReadService],
+  exports: [FeeAccounts, FeeReminderRunner, FeeReadService, FeeSnapshot],
 })
 export class FeesModule {}

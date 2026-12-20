@@ -110,6 +110,16 @@ export interface EnquiryOverview {
   recent: EnquiryCard[];
 }
 
+/** How the open enquiries stand, for the Owner's and the Admin's chart. */
+export interface AdmissionsSplit {
+  /** Enquiries not yet followed up (status 1 New). */
+  newEnquiries: number;
+  /** Enquiries whose family has visited (status 3 Visited). */
+  visited: number;
+  /** Open enquiries (status 1 to 4) whose follow-up date is today or earlier. */
+  followUpsDue: number;
+}
+
 export function enquiryCard(row: EnquiryView): EnquiryCard {
   return {
     id: row.id,

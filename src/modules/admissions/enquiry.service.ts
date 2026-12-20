@@ -36,6 +36,7 @@ import {
 import {
   enquiryCard,
   enquiryResource,
+  type AdmissionsSplit,
   type EnquiryOverview,
   type EnquiryResource,
 } from './enquiry.resource.js';
@@ -175,6 +176,28 @@ export class EnquiryService {
       pendingCount: pending.total,
       actionRequired: due.rows.map(enquiryCard),
       recent: recent.rows.map(enquiryCard),
+    };
+  }
+
+  /**
+   * HOME-01: how many enquiries are new, how many have visited and how many open follow-ups are due today or earlier
+   * (any year). 404 for an Institution the caller does not reach.
+   */
+  async split(principal: Principal, institutionId: string): Promise<AdmissionsSplit> {
+    const context = await this.scopes.requireInstitution(principal, institutionId);
+    const today = this.clock.todayIst();
+    const here = { institutionIds: [institutionId] };
+    const [newEnquiries, visited, due] = await this.database.transaction(context.tenant, (tx) =>
+      Promise.all([
+        this.enquiries.page(tx, { ...here, statuses: [EnquiryStatus.New] }, [], 1, 0),
+        this.enquiries.page(tx, { ...here, statuses: [EnquiryStatus.Visited] }, [], 1, 0),
+        this.enquiries.page(tx, { ...here, statuses: OPEN_STATUSES, followUpBy: today }, [], 1, 0),
+      ]),
+    );
+    return {
+      newEnquiries: newEnquiries.total,
+      visited: visited.total,
+      followUpsDue: due.total,
     };
   }
 

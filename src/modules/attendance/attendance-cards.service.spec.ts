@@ -6,6 +6,7 @@ import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { ScopeService } from '../../platform/tenancy/index.js';
 import type { StaffDirectory, TeachingStaff } from '../academic-setup/index.js';
 import { AttendanceCards } from './attendance-cards.service.js';
+import type { AttendanceRepository } from './attendance.repository.js';
 import type { AttendanceService } from './attendance.service.js';
 import type { StudentCalendarService } from './student-calendar.service.js';
 
@@ -47,6 +48,7 @@ function build(own: { staffMemberId: string; homeInstitutionId: string } | undef
     } as never),
   };
   const calendar = { month: vi.fn<StudentCalendarService['month']>() };
+  const registers = { dayTotals: vi.fn<AttendanceRepository['dayTotals']>().mockResolvedValue([]) };
   const cards = new AttendanceCards(
     database as unknown as DatabaseService,
     scope as unknown as ScopeService,
@@ -54,9 +56,10 @@ function build(own: { staffMemberId: string; homeInstitutionId: string } | undef
     staff as unknown as StaffDirectory,
     attendance as unknown as AttendanceService,
     calendar as unknown as StudentCalendarService,
+    registers as unknown as AttendanceRepository,
     new FixedClock(new Date('2026-11-17T05:00:00.000Z')),
   );
-  return { cards, attendance, calendar, teaching };
+  return { cards, attendance, calendar, teaching, registers, scope };
 }
 
 describe('AttendanceCards.ofClassTeacher', () => {
@@ -125,5 +128,31 @@ describe('AttendanceCards.ofStudent', () => {
     expect(await cards.ofStudent(principal, 's')).toBeNull();
     calendar.month.mockRejectedValueOnce(AppException.notFound());
     await expect(cards.ofStudent(principal, 's')).rejects.toBeInstanceOf(AppException);
+  });
+});
+
+describe('AttendanceCards.ofInstitutionWeek', () => {
+  it('reads the fortnight ending today for the Institution and tells the week', async () => {
+    const { cards, registers, scope } = build(undefined);
+    registers.dayTotals.mockResolvedValue([
+      { date: '2026-11-16', roster: 200, attended: 190 },
+      { date: '2026-11-17', roster: 200, attended: 180 },
+    ]);
+    const card = await cards.ofInstitutionWeek(principal, INSTITUTION);
+    expect(scope.requireInstitution).toHaveBeenCalledWith(principal, INSTITUTION);
+    expect(registers.dayTotals).toHaveBeenCalledWith({}, INSTITUTION, '2026-11-04', '2026-11-17');
+    expect(card.days).toHaveLength(7);
+    expect(card.days.at(-1)).toEqual({ date: '2026-11-17', percentage: 90 });
+    expect(card.weekPercentage).toBe(92.5);
+    expect(card.previousWeekPercentage).toBeNull();
+  });
+
+  it('is not drawn for an Institution the caller does not reach', async () => {
+    const { cards, scope, registers } = build(undefined);
+    scope.requireInstitution.mockRejectedValue(AppException.notFound());
+    await expect(cards.ofInstitutionWeek(principal, INSTITUTION)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(registers.dayTotals).not.toHaveBeenCalled();
   });
 });
