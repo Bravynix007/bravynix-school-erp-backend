@@ -65,16 +65,21 @@ describe('HomeCounts.studentTrend', () => {
     const { counts, students } = build();
     students.countOnDays.mockResolvedValue([30, 31, 33, 33, 35, 38, 40, 41]);
     const trend = await counts.studentTrend({} as Principal, 'i');
-    expect(students.countOnDays).toHaveBeenCalledWith(expect.anything(), 'i', [
-      '2026-09-29',
-      '2026-10-06',
-      '2026-10-13',
-      '2026-10-20',
-      '2026-10-27',
-      '2026-11-03',
-      '2026-11-10',
+    expect(students.countOnDays).toHaveBeenCalledWith(
+      expect.anything(),
+      'i',
+      [
+        '2026-09-29',
+        '2026-10-06',
+        '2026-10-13',
+        '2026-10-20',
+        '2026-10-27',
+        '2026-11-03',
+        '2026-11-10',
+        '2026-11-17',
+      ],
       '2026-11-17',
-    ]);
+    );
     expect(trend).toHaveLength(8);
     expect(trend[0]).toEqual({ date: '2026-09-29', students: 30 });
     expect(trend.at(-1)).toEqual({ date: '2026-11-17', students: 41 });

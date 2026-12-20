@@ -48,9 +48,10 @@ export class HomeCounts {
    */
   async studentTrend(principal: Principal, institutionId: string): Promise<TrendPoint[]> {
     const context = await this.scope.requireInstitution(principal, institutionId);
-    const days = trendDays(this.clock.todayIst());
+    const today = this.clock.todayIst();
+    const days = trendDays(today);
     const counts = await this.database.transaction(context.tenant, (tx) =>
-      this.students.countOnDays(tx, institutionId, days),
+      this.students.countOnDays(tx, institutionId, days, today),
     );
     return trendPoints(days, counts);
   }

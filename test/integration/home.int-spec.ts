@@ -308,6 +308,24 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
     await fixtures.cleanup();
   });
 
+  /** The three students of the first Institution, in a fixed order. */
+  const studentIds = () =>
+    database.transaction(asOwner(), async (tx) =>
+      (
+        await sql<{
+          id: string;
+        }>`select id from students where institution_id = ${first} order by id`.execute(tx)
+      ).rows.map((row) => row.id),
+    );
+
+  const trendOf = async () => {
+    const { data } = await home(`?institutionId=${first}`, owner.token);
+    return {
+      points: (data.studentTrend as { students: number }[]).map((p) => p.students),
+      tile: (data.tiles as { totalStudents: number }).totalStudents,
+    };
+  };
+
   describe('an Owner and an Admin', () => {
     it('get the four tiles, what to follow up and the latest admissions of the Institution', async () => {
       const due = await enquiry({ studentFirstName: 'Due', followUpDate: TODAY });
@@ -376,20 +394,13 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
     });
 
     it('draw the roll over eight weeks from the admission dates, and leave out who left', async () => {
-      const students = await database.transaction(asOwner(), async (tx) =>
-        (
-          await sql<{
-            id: string;
-          }>`select id from students where institution_id = ${first} order by id`.execute(tx)
-        ).rows.map((row) => row.id),
-      );
+      const students = await studentIds();
       // Admitted in September, October and November; the first left on 5 November.
       const admitted = ['2026-09-01', '2026-10-15', '2026-11-12'];
       await database.transaction(asOwner(), async (tx) => {
         for (const [index, id] of students.entries()) {
-          await sql`update students set admission_date = ${admitted[index]!}::date where id = ${id}`.execute(
-            tx,
-          );
+          await sql`update students set admission_date = ${admitted[index]!}::date
+              where id = ${id}`.execute(tx);
         }
         await sql`update students set status = 0, inactive_reason = 1,
             inactive_at = '2026-11-05T06:00:00Z' where id = ${students[0]!}`.execute(tx);
@@ -414,6 +425,44 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       expect((other.data.studentTrend as { students: number }[]).map((p) => p.students)).toEqual(
         Array(8).fill(0),
       );
+    });
+
+    it('count a student on the day admitted and not on the day deactivated, from the day the record was made when no admission date was given', async () => {
+      const [leaver, undated, early] = await studentIds();
+      await database.transaction(asOwner(), async (tx) => {
+        // Admitted on a point day, and gone on another (11:30 in India, so the same day there).
+        await sql`update students set admission_date = '2026-10-27',
+            status = 0, inactive_reason = 3, inactive_at = '2026-11-10T06:00:00Z' where id = ${leaver!}`.execute(
+          tx,
+        );
+        // No admission date: the day the record was made, which at 01:30 on 13 October in India is still 12 October UTC.
+        await sql`update students set admission_date = null, created_at = '2026-10-12T20:00:00Z'
+            where id = ${undated!}`.execute(tx);
+        // An admission date after today (STU-02 takes one): active already, so on today's point and no earlier.
+        await sql`update students set admission_date = '2026-11-20' where id = ${early!}`.execute(
+          tx,
+        );
+      });
+      const { points, tile } = await trendOf();
+      expect(points).toEqual([0, 0, 1, 1, 2, 2, 1, 2]);
+      expect(points.at(-1)).toBe(tile);
+    });
+
+    it('leave a record cancelled as created by mistake off every day', async () => {
+      const [mistake, middle, third] = await studentIds();
+      await database.transaction(asOwner(), async (tx) => {
+        await sql`update students set admission_date = '2026-09-01',
+            status = 0, inactive_reason = 2, inactive_at = '2026-11-05T06:00:00Z' where id = ${mistake!}`.execute(
+          tx,
+        );
+        await sql`update students set admission_date = '2026-10-15'
+            where id = ${middle!}`.execute(tx);
+        await sql`update students set admission_date = '2026-11-12'
+            where id = ${third!}`.execute(tx);
+      });
+      const { points, tile } = await trendOf();
+      expect(points).toEqual([0, 0, 0, 1, 1, 1, 1, 2]);
+      expect(points.at(-1)).toBe(tile);
     });
 
     it('tell the week and the one before from the registers taken, weighed by students', async () => {
@@ -447,6 +496,8 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         await register(sectionB, '2026-11-09', { roster: 4, absent: 1, late: 1, half: 2 }).execute(
           tx,
         );
+        // Six days ago is the first day of this week, not the last of the week before: nobody came.
+        await register(sectionA, '2026-11-11', { roster: 2, absent: 2 }).execute(tx);
         // Not counted: older than the fortnight, and a register that was voided.
         await register(sectionB, '2026-11-03', { roster: 10, absent: 10 }).execute(tx);
         await register(sectionA, '2026-11-12', { roster: 5, absent: 5 }, 0).execute(tx);
@@ -467,16 +518,9 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         '2026-11-16',
         '2026-11-17',
       ]);
-      expect(week.days.map((day) => day.percentage)).toEqual([
-        null,
-        null,
-        null,
-        null,
-        null,
-        100,
-        50,
-      ]);
-      expect(week.weekPercentage).toBe(75);
+      expect(week.days.map((day) => day.percentage)).toEqual([0, null, null, null, null, 100, 50]);
+      // (0 + 2 + 1) of 6.
+      expect(week.weekPercentage).toBe(50);
       // Late counts as attended and a half day as half: (0 + 1 + 1) of 4.
       expect(week.previousWeekPercentage).toBe(50);
       expect((await home(`?institutionId=${second}`, owner.token)).data.weekAttendance).toEqual(
@@ -525,6 +569,33 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       expect((await home(`?institutionId=${second}`, owner.token)).data.feesSnapshot).toEqual(
         expect.objectContaining({ total: '0.00', collectedPercent: null }),
       );
+      // A closed account is no longer billed: one of the two that took no payment.
+      await database.transaction(asOwner(), (tx) =>
+        sql`update student_fee_accounts set account_status = 0
+              where id = (select id from student_fee_accounts where id <> ${account} order by id limit 1)`.execute(
+          tx,
+        ),
+      );
+      expect((await home(`?institutionId=${first}`, owner.token)).data.feesSnapshot).toEqual({
+        total: '60000.00',
+        collected: '9000.00',
+        pending: '51000.00',
+        collectedPercent: 15,
+      });
+      // Once the next year is the current one, the accounts of this year are not on the snapshot.
+      await database.transaction(asOwner(), async (tx) => {
+        await sql`update academic_years set is_current = false where id = ${year}`.execute(tx);
+        await sql`insert into academic_years (society_id, institution_id, name, start_date, end_date, is_current)
+            values (${societyA}, ${first}, '2027-28', '2027-04-01', '2028-03-31', true)`.execute(
+          tx,
+        );
+      });
+      expect((await home(`?institutionId=${first}`, owner.token)).data.feesSnapshot).toEqual({
+        total: '0.00',
+        collected: '0.00',
+        pending: '0.00',
+        collectedPercent: null,
+      });
     });
 
     it('count only the Institution asked for, and are refused another they do not reach', async () => {
