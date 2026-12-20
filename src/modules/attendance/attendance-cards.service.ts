@@ -6,7 +6,13 @@ import { Clock } from '../../common/time/clock.js';
 import { DatabaseService } from '../../platform/database/index.js';
 import { ScopeService } from '../../platform/tenancy/index.js';
 import { StaffDirectory, TeachingStaff } from '../academic-setup/index.js';
+import { AttendanceRepository } from './attendance.repository.js';
 import { AttendanceService } from './attendance.service.js';
+import {
+  weekAttendanceCard,
+  weekCardStart,
+  type WeekAttendanceCard,
+} from './attendance-week.rules.js';
 import { AttendanceStatus } from './attendance.rules.js';
 import type { DayStatus } from './attendance-calendar.rules.js';
 import { StudentCalendarService } from './student-calendar.service.js';
@@ -48,6 +54,7 @@ export class AttendanceCards {
     private readonly staff: StaffDirectory,
     private readonly attendance: AttendanceService,
     private readonly calendar: StudentCalendarService,
+    private readonly registers: AttendanceRepository,
     private readonly clock: Clock,
   ) {}
 
@@ -91,6 +98,22 @@ export class AttendanceCards {
       isSubmitted: roster.existingSession !== null,
       canMark: roster.canMark,
     };
+  }
+
+  /**
+   * How the Institution attended over the last seven days, and against the seven before: the card of an Owner and an
+   * Admin. 404 for an Institution the caller does not reach.
+   */
+  async ofInstitutionWeek(
+    principal: Principal,
+    institutionId: string,
+  ): Promise<WeekAttendanceCard> {
+    const context = await this.scope.requireInstitution(principal, institutionId);
+    const today = this.clock.todayIst();
+    const totals = await this.database.transaction(context.tenant, (tx) =>
+      this.registers.dayTotals(tx, institutionId, weekCardStart(today), today),
+    );
+    return weekAttendanceCard(totals, today);
   }
 
   /** The child today and this month; `null` while the month is outside the academic year (a holiday between years). */

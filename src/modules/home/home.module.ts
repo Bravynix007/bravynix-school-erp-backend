@@ -5,6 +5,7 @@ import { AdsModule } from '../ads/index.js';
 import { AttendanceModule } from '../attendance/index.js';
 import { DiaryModule } from '../diary/index.js';
 import { EventsModule } from '../events/index.js';
+import { FeesModule } from '../fees/index.js';
 import { ExamsModule } from '../exams/index.js';
 import { TimetableModule } from '../timetable/index.js';
 import { HomeController } from './home.controller.js';
@@ -23,6 +24,7 @@ import { HomeService } from './home.service.js';
     DiaryModule,
     EventsModule,
     ExamsModule,
+    FeesModule,
     TimetableModule,
   ],
   controllers: [HomeController],

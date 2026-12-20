@@ -238,3 +238,34 @@ describe('EnquiryService.studentDraft', () => {
     });
   });
 });
+
+describe('EnquiryService.split', () => {
+  it('counts the new, the visited and the open follow-ups due today or earlier', async () => {
+    const { service, enquiries, scopes } = build();
+    enquiries.page
+      .mockResolvedValueOnce({ rows: [], total: 4 })
+      .mockResolvedValueOnce({ rows: [], total: 2 })
+      .mockResolvedValueOnce({ rows: [], total: 3 });
+    expect(await service.split(principal, INSTITUTION)).toEqual({
+      newEnquiries: 4,
+      visited: 2,
+      followUpsDue: 3,
+    });
+    expect(scopes.requireInstitution).toHaveBeenCalledWith(principal, INSTITUTION);
+    expect(enquiries.page.mock.calls.map((call) => call[1])).toEqual([
+      { institutionIds: [INSTITUTION], statuses: [1] },
+      { institutionIds: [INSTITUTION], statuses: [3] },
+      { institutionIds: [INSTITUTION], statuses: [1, 2, 3, 4], followUpBy: '2026-11-17' },
+    ]);
+    for (const call of enquiries.page.mock.calls) expect(call.slice(2)).toEqual([[], 1, 0]);
+  });
+
+  it('reads nothing for an Institution the caller does not reach', async () => {
+    const { service, enquiries, scopes } = build();
+    scopes.requireInstitution.mockRejectedValue(AppException.notFound());
+    await expect(service.split(principal, INSTITUTION)).rejects.toMatchObject({
+      code: ErrorCode.NOT_FOUND,
+    });
+    expect(enquiries.page).not.toHaveBeenCalled();
+  });
+});

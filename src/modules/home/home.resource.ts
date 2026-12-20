@@ -1,8 +1,14 @@
 import type { CarouselBanner } from '../ads/index.js';
-import type { EnquiryCard } from '../admissions/index.js';
-import type { ClassAttendanceCard, StudentAttendanceCard } from '../attendance/index.js';
+import type { AdmissionsSplit, EnquiryCard } from '../admissions/index.js';
+import type {
+  ClassAttendanceCard,
+  StudentAttendanceCard,
+  WeekAttendanceCard,
+} from '../attendance/index.js';
 import type { RecentResultCard } from '../exams/index.js';
 import type { EventResource } from '../events/index.js';
+import type { FeesSnapshot } from '../fees/index.js';
+import type { TrendPoint } from '../people/index.js';
 import type { DiaryCard, LessonCard } from './home.rules.js';
 
 /** The greeting header: the app adds "Good morning" and the like from the hour. */
@@ -50,6 +56,13 @@ export interface HomeResource {
   tiles?: TilesCard | null;
   actionRequired?: EnquiryCard[] | null;
   recentAdmissions?: EnquiryCard[] | null;
+  /** The students the Institution had at the end of each of the last eight weeks, the earliest first. */
+  studentTrend?: TrendPoint[] | null;
+  /** The last seven days of attendance, and the week before. */
+  weekAttendance?: WeekAttendanceCard | null;
+  admissionsSplit?: AdmissionsSplit | null;
+  /** The current year's fees; `null` while the Institution has no current year. */
+  feesSnapshot?: FeesSnapshot | null;
   /** Teacher and parent. */
   todayTimetable?: LessonCard[] | null;
   /** Teacher: the section they lead; parent: the child. */

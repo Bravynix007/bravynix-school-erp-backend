@@ -31,6 +31,37 @@ export class AttendanceRepository {
   }
 
   /**
+   * What the active sessions of the Institution add up to on each day from `from` to `to`: the roster, and those who
+   * attended (Present and Late, and half of Half day). A day with no session has no row.
+   */
+  async dayTotals(
+    tx: Tx,
+    institutionId: string,
+    from: string,
+    to: string,
+  ): Promise<{ date: string; roster: number; attended: number }[]> {
+    const rows = await tx
+      .selectFrom('attendance_sessions')
+      .select([
+        'attendance_date as date',
+        sql<string>`sum(roster_count)`.as('roster'),
+        sql<string>`sum(present_count + late_count + half_day_count / 2.0)`.as('attended'),
+      ])
+      .where('institution_id', '=', institutionId)
+      .where('status', '=', 1)
+      .where('attendance_date', '>=', from)
+      .where('attendance_date', '<=', to)
+      .groupBy('attendance_date')
+      .orderBy('attendance_date')
+      .execute();
+    return rows.map((row) => ({
+      date: row.date,
+      roster: Number(row.roster),
+      attended: Number(row.attended),
+    }));
+  }
+
+  /**
    * Holds the section's register until the transaction ends. A submit (ATT-02) and a move out of the section (STU-08)
    * both take it before they read, so the one that comes second sees what the first wrote: the submit then counts the
    * roster without the student, or the move sees the register taken (QA B6 D1, two requests at once).

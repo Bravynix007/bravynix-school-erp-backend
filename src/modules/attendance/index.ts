@@ -9,3 +9,4 @@ export {
   type ClassAttendanceCard,
   type StudentAttendanceCard,
 } from './attendance-cards.service.js';
+export type { WeekAttendanceCard, WeekDay } from './attendance-week.rules.js';
