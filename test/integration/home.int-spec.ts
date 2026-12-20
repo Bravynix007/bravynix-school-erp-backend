@@ -708,6 +708,33 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       );
     });
 
+    it('counts no diary entry due on a day the class has a holiday, and still counts one that is not for students', async () => {
+      const holiday = async (holidayForStudents: boolean) =>
+        succeeded(
+          await api('post', '/v1/events', owner.token, {
+            title: 'Founders Day',
+            startDate: TODAY,
+            endDate: TODAY,
+            durationLabel: '1 Day',
+            scope: 2,
+            institutionId: first,
+            isHoliday: true,
+            holidayType: 1,
+            holidayForStudents,
+            holidayForStaff: !holidayForStudents,
+          }),
+          201,
+          'holiday',
+        );
+      const due = async () =>
+        (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
+      expect(await due()).toBe(1);
+      await holiday(false);
+      expect(await due()).toBe(1);
+      await holiday(true);
+      expect(await due()).toBe(0);
+    });
+
     it('sees the class teacher’s section count before and after attendance is submitted, and the results published', async () => {
       const before = (await home(`?institutionId=${first}`, benToken)).data.attendanceCard;
       expect(before).toMatchObject({

@@ -1,5 +1,10 @@
 import { AppException } from '../../common/http/app-exception.js';
-import { MAX_BACKDATE_DAYS, dueLessonCount, requireDiaryDate } from './diary.rules.js';
+import {
+  MAX_BACKDATE_DAYS,
+  dueLessonCount,
+  lessonsOfSchoolDay,
+  requireDiaryDate,
+} from './diary.rules.js';
 
 const year = { startDate: '2026-06-01', endDate: '2027-03-31' };
 const TODAY = '2026-11-17';
@@ -68,5 +73,25 @@ describe('dueLessonCount', () => {
   it('is none for a day with no lesson, and when every lesson has its entry', () => {
     expect(dueLessonCount([], [written('a', 'maths')])).toBe(0);
     expect(dueLessonCount([lesson('a', 'maths')], [written('a', 'maths')])).toBe(0);
+  });
+});
+
+describe('lessonsOfSchoolDay', () => {
+  const classes = new Map([
+    ['a', 'class-8'],
+    ['b', 'class-9'],
+  ]);
+
+  it('drops the lessons of a class that is at home, and keeps the others', () => {
+    const lessons = [lesson('a', 'maths'), lesson('b', 'maths')];
+    expect(lessonsOfSchoolDay(lessons, classes, new Set(['class-8']))).toEqual([
+      lesson('b', 'maths'),
+    ]);
+    expect(lessonsOfSchoolDay(lessons, classes, new Set())).toEqual(lessons);
+  });
+
+  it('keeps the lesson of a section whose class is not known, rather than hide a due entry', () => {
+    const lessons = [lesson('z', 'maths')];
+    expect(lessonsOfSchoolDay(lessons, classes, new Set(['class-8']))).toEqual(lessons);
   });
 });

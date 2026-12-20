@@ -17,6 +17,7 @@ import type {
   SubjectDirectory,
   TeachingStaff,
 } from '../academic-setup/index.js';
+import type { HolidayCalendar } from '../events/index.js';
 import type { DiaryPeople } from './diary-people.js';
 import type { DiaryEntryRow, DiaryRepository } from './diary.repository.js';
 import { DiaryService } from './diary.service.js';
@@ -107,6 +108,7 @@ function build(current: DiaryEntryRow | undefined = entry()) {
   const openYear = vi.fn<AcademicYearDirectory['openYear']>().mockResolvedValue(year);
   const contextOf = vi.fn<SectionDirectory['contextOf']>().mockResolvedValue(context);
   const requireSection = vi.fn<SectionDirectory['requireActive']>().mockResolvedValue();
+  const holidayOf = vi.fn<HolidayCalendar['forClass']>().mockResolvedValue(undefined);
   const sectionNames = vi
     .fn<SectionDirectory['names']>()
     .mockResolvedValue(
@@ -168,6 +170,7 @@ function build(current: DiaryEntryRow | undefined = entry()) {
     } as unknown as PersonDirectory,
     { notify } as unknown as Notifications,
     { record } as unknown as AuditService,
+    { forClass: holidayOf } as unknown as HolidayCalendar,
     new FixedClock('2026-11-17T01:00:00.000Z'),
   );
   return {
@@ -191,6 +194,7 @@ function build(current: DiaryEntryRow | undefined = entry()) {
     teacherNames,
     parentNames,
     sectionNames,
+    holidayOf,
     currentSectionId,
     receiversOf,
     childContextOf,
@@ -404,9 +408,14 @@ describe('DiaryService.dueOf', () => {
     { sectionId: 'section-1', subjectId: 'maths' },
     { sectionId: 'section-2', subjectId: 'science' },
   ];
+  const twoClasses = new Map([
+    ['section-1', { displayName: 'A', classId: 'class-1', className: '5' }],
+    ['section-2', { displayName: 'A', classId: 'class-2', className: '6' }],
+  ]);
 
   it('counts the lessons with no entry on the day, reading the sections once', async () => {
     const t = build();
+    t.sectionNames.mockResolvedValue(twoClasses);
     t.writtenOn.mockResolvedValue([{ section_id: 'section-1', subject_id: 'maths' }]);
     await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', lessons)).resolves.toBe(1);
     expect(t.requireInstitution).toHaveBeenCalledWith(teacher, 'institution-1');
@@ -416,11 +425,39 @@ describe('DiaryService.dueOf', () => {
     ]);
   });
 
-  it('is none for a day with no lesson, without reading the diary, but still checks the Institution', async () => {
+  it('leaves out the lessons of a class with a holiday that day, asking once for each class', async () => {
+    const t = build();
+    t.sectionNames.mockResolvedValue(twoClasses);
+    t.holidayOf.mockImplementation((_tx, _institution, classId) =>
+      Promise.resolve(classId === 'class-2' ? { eventId: 'e', title: 'Diwali' } : undefined),
+    );
+    await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', lessons)).resolves.toBe(1);
+    expect(t.holidayOf).toHaveBeenCalledTimes(2);
+    expect(t.holidayOf).toHaveBeenCalledWith(
+      expect.anything(),
+      'institution-1',
+      'class-1',
+      '2026-11-17',
+    );
+    expect(t.writtenOn).toHaveBeenCalledWith(expect.anything(), 'institution-1', '2026-11-17', [
+      'section-1',
+    ]);
+  });
+
+  it('is none, without reading the diary, when every class is at home', async () => {
+    const t = build();
+    t.sectionNames.mockResolvedValue(twoClasses);
+    t.holidayOf.mockResolvedValue({ eventId: 'e', title: 'Diwali' });
+    await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', lessons)).resolves.toBe(0);
+    expect(t.writtenOn).not.toHaveBeenCalled();
+  });
+
+  it('is none for a day with no lesson, without reading anything, but still checks the Institution', async () => {
     const t = build();
     await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', [])).resolves.toBe(0);
     expect(t.requireInstitution).toHaveBeenCalled();
     expect(t.writtenOn).not.toHaveBeenCalled();
+    expect(t.holidayOf).not.toHaveBeenCalled();
   });
 });
 

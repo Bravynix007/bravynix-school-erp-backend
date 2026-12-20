@@ -45,3 +45,15 @@ export function dueLessonCount(
   const due = new Set(lessons.map((lesson) => lessonKey(lesson.sectionId, lesson.subjectId)));
   return [...due].filter((lesson) => !done.has(lesson)).length;
 }
+
+/** The lessons whose section is of a class with no holiday on the day: a class at home has no diary to write. */
+export function lessonsOfSchoolDay(
+  lessons: readonly DiaryLesson[],
+  classOfSection: ReadonlyMap<string, string>,
+  classesAtHome: ReadonlySet<string>,
+): DiaryLesson[] {
+  return lessons.filter((lesson) => {
+    const classId = classOfSection.get(lesson.sectionId);
+    return classId === undefined || !classesAtHome.has(classId);
+  });
+}
