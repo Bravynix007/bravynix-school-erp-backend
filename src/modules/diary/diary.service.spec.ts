@@ -427,11 +427,15 @@ describe('DiaryService.dueOf', () => {
 
   it('leaves out the lessons of a class with a holiday that day, asking once for each class', async () => {
     const t = build();
-    t.sectionNames.mockResolvedValue(twoClasses);
+    // The classes come back only for the sections asked about, so a lookup that skips a section loses its class.
+    t.sectionNames.mockImplementation((_tx, ids) =>
+      Promise.resolve(new Map([...twoClasses].filter(([id]) => ids.includes(id)))),
+    );
     t.holidayOf.mockImplementation((_tx, _institution, classId) =>
       Promise.resolve(classId === 'class-2' ? { eventId: 'e', title: 'Diwali' } : undefined),
     );
     await expect(t.service.dueOf(teacher, 'institution-1', '2026-11-17', lessons)).resolves.toBe(1);
+    expect(t.sectionNames).toHaveBeenCalledWith(expect.anything(), ['section-1', 'section-2']);
     expect(t.holidayOf).toHaveBeenCalledTimes(2);
     expect(t.holidayOf).toHaveBeenCalledWith(
       expect.anything(),
