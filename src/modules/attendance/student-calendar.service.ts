@@ -3,7 +3,7 @@ import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { Clock } from '../../common/time/clock.js';
-import { monthSpan } from '../../common/time/calendar-days.js';
+import { addDays, monthSpan } from '../../common/time/calendar-days.js';
 import { DatabaseService, type Tx } from '../../platform/database/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
 import { AcademicYearDirectory, SectionDirectory } from '../academic-setup/index.js';
@@ -14,7 +14,9 @@ import {
   sessionKey,
   tally,
   dayOf,
+  recentDays,
   type CalendarInputs,
+  type RecentDay,
 } from './attendance-calendar.rules.js';
 import { AttendanceRepository } from './attendance.repository.js';
 import type { CalendarQueryDto } from './student-calendar.dto.js';
@@ -30,6 +32,9 @@ interface Year {
   startDate: string;
   endDate: string;
 }
+
+/** How far back the strip of recent days looks for days with a mark: a school term's worth, not the whole year. */
+const RECENT_LOOKBACK_DAYS = 90;
 
 /**
  * ATT-07 and ATT-08 (API design 10.13): a student's attendance as a calendar and a day. Every day is told from where
@@ -75,6 +80,22 @@ export class StudentCalendarService {
         tally(days, today),
         tally(toDate, today).attendancePercentage,
       );
+    });
+  }
+
+  /**
+   * The last `count` days with a mark or a holiday up to today, oldest first, for the strip on the parent's home.
+   * 422 `OUTSIDE_ACADEMIC_YEAR` when today is outside the academic year.
+   */
+  async recentDays(principal: Principal, studentId: string, count: number): Promise<RecentDay[]> {
+    const context = await this.access.contextOf(principal, studentId);
+    const today = this.clock.todayIst();
+    return this.database.transaction(context.tenant, async (tx) => {
+      const year = await this.requireYear(tx, context.institutionId, today, today);
+      const from = addDays(today, -RECENT_LOOKBACK_DAYS);
+      const shown = { from: from < year.startDate ? year.startDate : from, to: today };
+      const inputs = await this.inputs(tx, context.institutionId, studentId, year, today, shown);
+      return recentDays(daysOf(shown.from, shown.to, inputs), count);
     });
   }
 

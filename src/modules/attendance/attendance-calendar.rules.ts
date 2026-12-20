@@ -155,3 +155,20 @@ export function tally(days: readonly DayView[], today: string): Tally {
 export function daysOf(from: string, to: string, inputs: CalendarInputs): DayView[] {
   return eachDay(from, to).map((date) => dayOf(date, inputs));
 }
+
+/** One day of the strip on the parent's home: the date and what it was. */
+export interface RecentDay {
+  date: string;
+  status: DayStatus;
+}
+
+/**
+ * The last `count` days the student has a mark or a holiday for, oldest first, from days in date order: a Sunday, a
+ * day still to be marked and a day before the placement leave no dot.
+ */
+export function recentDays(days: readonly DayView[], count: number): RecentDay[] {
+  return days
+    .filter((day) => day.dayStatus !== 'not_marked' && day.dayStatus !== 'not_enrolled')
+    .slice(-count)
+    .map((day) => ({ date: day.date, status: day.dayStatus }));
+}

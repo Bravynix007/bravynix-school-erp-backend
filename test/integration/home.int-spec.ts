@@ -808,6 +808,7 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         holidayTitle: null,
         month: '2026-11',
         monthPercentage: null,
+        recentDays: [],
       });
       expect(data.recentMarks).toEqual([
         {
@@ -827,6 +828,32 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         }),
       ]);
       expect(data).not.toHaveProperty('tiles');
+    });
+
+    it('sees the days of the strip from the registers taken and the holidays, oldest first', async () => {
+      succeeded(
+        (await request(t.app.getHttpServer())
+          .post('/v1/attendance/sessions')
+          .set('Authorization', `Bearer ${benToken}`)
+          .set('Idempotency-Key', newId())
+          .send({
+            sectionId: sectionB,
+            attendanceDate: TODAY,
+            rosterCount: 2,
+            exceptions: [{ studentEnrolmentId: await enrolmentOf(childB), attendanceStatus: 2 }],
+          })) as never,
+        201,
+        'attendance',
+      );
+      const { data } = await home(`?studentId=${childB}`, parentB);
+      expect(data.attendanceCard).toMatchObject({
+        todayStatus: 'absent',
+        recentDays: [{ date: TODAY, status: 'absent' }],
+      });
+      // A child whose class has not taken a register has no dot, not an "absent" one.
+      expect((await home(`?studentId=${childA}`, parentA)).data.attendanceCard).toMatchObject({
+        recentDays: [],
+      });
     });
 
     it('is told only about their own child', async () => {
