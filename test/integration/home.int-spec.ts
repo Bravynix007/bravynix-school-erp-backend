@@ -637,6 +637,9 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
   });
 
   describe('a teacher', () => {
+    const due = async () =>
+      (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
+
     it('gets today’s lessons, the diary they wrote, and no attendance card when they lead no section', async () => {
       succeeded(
         await api('post', '/v1/diary-entries', annaToken, {
@@ -679,8 +682,6 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
     });
 
     it('counts the lessons of today that have no diary entry, and stops when anyone writes it', async () => {
-      const due = async () =>
-        (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
       // Anna has one lesson today, Mathematics in section A.
       expect(await due()).toBe(1);
       // An entry of another day does not settle it.
@@ -726,8 +727,6 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
           201,
           'holiday',
         );
-      const due = async () =>
-        (await home(`?institutionId=${first}`, annaToken)).data.diaryDue as number;
       expect(await due()).toBe(1);
       await holiday(false);
       expect(await due()).toBe(1);
