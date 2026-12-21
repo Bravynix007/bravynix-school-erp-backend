@@ -47,7 +47,10 @@ function build(own: { staffMemberId: string; homeInstitutionId: string } | undef
       students: [{ attendanceStatus: 1 }, { attendanceStatus: 2 }, { attendanceStatus: 1 }],
     } as never),
   };
-  const calendar = { month: vi.fn<StudentCalendarService['month']>() };
+  const calendar = {
+    month: vi.fn<StudentCalendarService['month']>(),
+    recentDays: vi.fn<StudentCalendarService['recentDays']>().mockResolvedValue([]),
+  };
   const registers = { dayTotals: vi.fn<AttendanceRepository['dayTotals']>().mockResolvedValue([]) };
   const cards = new AttendanceCards(
     database as unknown as DatabaseService,
@@ -106,14 +109,38 @@ describe('AttendanceCards.ofStudent', () => {
         { date: '2026-11-17', dayStatus: 'present', holidayTitle: null },
       ],
     } as never);
+    calendar.recentDays.mockResolvedValue([
+      { date: '2026-11-16', status: 'absent' },
+      { date: '2026-11-17', status: 'present' },
+    ]);
     expect(await cards.ofStudent(principal, 'student-1')).toEqual({
       date: '2026-11-17',
       todayStatus: 'present',
       holidayTitle: null,
       month: '2026-11',
       monthPercentage: 92.5,
+      recentDays: [
+        { date: '2026-11-16', status: 'absent' },
+        { date: '2026-11-17', status: 'present' },
+      ],
     });
     expect(calendar.month).toHaveBeenCalledWith(principal, 'student-1', { month: '2026-11' });
+    expect(calendar.recentDays).toHaveBeenCalledWith(principal, 'student-1', 14);
+  });
+
+  it('draws the card without the strip when today is outside the year, and fails on any other refusal', async () => {
+    const { cards, calendar } = build(undefined);
+    calendar.month.mockResolvedValue({
+      month: '2026-11',
+      summary: { attendancePercentage: 90 },
+      days: [],
+    } as never);
+    calendar.recentDays.mockRejectedValueOnce(
+      new AppException(422, ErrorCode.OUTSIDE_ACADEMIC_YEAR),
+    );
+    expect(await cards.ofStudent(principal, 's')).toMatchObject({ recentDays: [] });
+    calendar.recentDays.mockRejectedValueOnce(AppException.notFound());
+    await expect(cards.ofStudent(principal, 's')).rejects.toBeInstanceOf(AppException);
   });
 
   it('shows not marked when the month has no such day, and no card outside the academic year', async () => {

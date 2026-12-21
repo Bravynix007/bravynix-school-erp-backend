@@ -3,6 +3,7 @@ import {
   dayOf,
   daysOf,
   markKey,
+  recentDays,
   sessionKey,
   tally,
   type CalendarInputs,
@@ -205,5 +206,27 @@ describe('attendancePercentage', () => {
         leaveDays: 0,
       }),
     ).toBeNull();
+  });
+});
+
+describe('recentDays', () => {
+  it('keeps the days with a mark or a holiday, oldest first, and drops the Sunday and the day not marked', () => {
+    // Monday to Thursday marked, a holiday on the Friday, a Saturday not marked and the Sunday.
+    expect(recentDays(week(), 14)).toEqual([
+      { date: '2026-11-16', status: 'present' },
+      { date: '2026-11-17', status: 'absent' },
+      { date: '2026-11-18', status: 'half_day' },
+      { date: '2026-11-19', status: 'late' },
+      { date: '2026-11-20', status: 'holiday' },
+    ]);
+  });
+
+  it('keeps the latest ones when there are more than asked for', () => {
+    expect(recentDays(week(), 2).map((day) => day.date)).toEqual(['2026-11-19', '2026-11-20']);
+  });
+
+  it('leaves out the days before the student was placed', () => {
+    const before = daysOf('2026-05-30', '2026-06-02', inputs({ sessions: marked('2026-06-02') }));
+    expect(recentDays(before, 14)).toEqual([{ date: '2026-06-02', status: 'present' }]);
   });
 });

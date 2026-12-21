@@ -195,6 +195,69 @@ describe('StudentCalendarService.month', () => {
   });
 });
 
+describe('StudentCalendarService.recentDays', () => {
+  it('lists the days with a mark or a holiday, oldest first, and leaves out the days with neither', async () => {
+    const t = build();
+    expect(await t.service.recentDays(principal, 'student-1', 14)).toEqual([
+      { date: '2026-11-03', status: 'absent' },
+      { date: '2026-11-04', status: 'present' },
+      { date: '2026-11-11', status: 'holiday' },
+    ]);
+    expect(t.overlapping).toHaveBeenCalledWith(
+      expect.anything(),
+      'inst-1',
+      '2026-11-17',
+      '2026-11-17',
+    );
+  });
+
+  it('keeps the latest days when there are more than asked for', async () => {
+    const t = build();
+    expect(await t.service.recentDays(principal, 'student-1', 2)).toEqual([
+      { date: '2026-11-04', status: 'present' },
+      { date: '2026-11-11', status: 'holiday' },
+    ]);
+  });
+
+  it('reads the holidays of a term, not of the whole year', async () => {
+    const t = build();
+    await t.service.recentDays(principal, 'student-1', 14);
+    expect(t.between).toHaveBeenCalledWith(
+      expect.anything(),
+      'inst-1',
+      'class-1',
+      '2026-08-19',
+      '2026-11-17',
+    );
+  });
+
+  it('starts at the year start when that is less than a term back', async () => {
+    const t = build();
+    t.overlapping.mockResolvedValue({ ...year, startDate: '2026-10-01' });
+    await t.service.recentDays(principal, 'student-1', 14);
+    expect(t.between).toHaveBeenCalledWith(
+      expect.anything(),
+      'inst-1',
+      'class-1',
+      '2026-10-01',
+      '2026-11-17',
+    );
+  });
+
+  it('is 422 OUTSIDE_ACADEMIC_YEAR when today is in no year, and 404 where People refuses', async () => {
+    const t = build();
+    t.overlapping.mockResolvedValue(undefined);
+    expect((await refusal(t.service.recentDays(principal, 'student-1', 14))).code).toBe(
+      'OUTSIDE_ACADEMIC_YEAR',
+    );
+    const refused = build();
+    refused.contextOf.mockRejectedValue(AppException.notFound());
+    expect((await refusal(refused.service.recentDays(principal, 'student-1', 14))).status).toBe(
+      404,
+    );
+  });
+});
+
 describe('StudentCalendarService.day', () => {
   it('tells one day, with the section and who marked it', async () => {
     const t = build();

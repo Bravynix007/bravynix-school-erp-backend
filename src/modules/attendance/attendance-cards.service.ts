@@ -14,7 +14,7 @@ import {
   type WeekAttendanceCard,
 } from './attendance-week.rules.js';
 import { AttendanceStatus } from './attendance.rules.js';
-import type { DayStatus } from './attendance-calendar.rules.js';
+import type { DayStatus, RecentDay } from './attendance-calendar.rules.js';
 import { StudentCalendarService } from './student-calendar.service.js';
 
 /** The attendance card of a class teacher: how the section they lead stands today (API design 10.27). */
@@ -39,7 +39,12 @@ export interface StudentAttendanceCard {
   month: string;
   /** Present and Late count as attended, Half day as half, over the days marked this month; `null` when none was. */
   monthPercentage: number | null;
+  /** The last 14 days with a mark or a holiday, oldest first; empty when today is outside the academic year. */
+  recentDays: RecentDay[];
 }
+
+/** How many days the parent's strip shows. */
+const STRIP_DAYS = 14;
 
 /**
  * HOME-01 (API design 10.27): the attendance cards of the home screen, told from what ATT-01 and ATT-07 already answer, so
@@ -129,11 +134,23 @@ export class AttendanceCards {
         holidayTitle: today?.holidayTitle ?? null,
         month,
         monthPercentage: calendar.summary.attendancePercentage,
+        recentDays: await this.recentOf(principal, studentId),
       };
     } catch (error) {
       if (error instanceof AppException && error.code === ErrorCode.OUTSIDE_ACADEMIC_YEAR) {
         return null;
       }
+      throw error;
+    }
+  }
+
+  /** The strip of recent days; none while today is outside the academic year (the month can still reach into it). */
+  private async recentOf(principal: Principal, studentId: string): Promise<RecentDay[]> {
+    try {
+      return await this.calendar.recentDays(principal, studentId, STRIP_DAYS);
+    } catch (error) {
+      if (error instanceof AppException && error.code === ErrorCode.OUTSIDE_ACADEMIC_YEAR)
+        return [];
       throw error;
     }
   }
