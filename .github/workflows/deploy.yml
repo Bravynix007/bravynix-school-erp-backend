@@ -51,6 +51,7 @@ jobs:
           EMAIL_FROM: ${{ vars.EMAIL_FROM }}
           R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
           R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PUBLIC_BUCKET: ${{ vars.R2_PUBLIC_BUCKET }}
           R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
         # JSON is valid YAML, so every value is quoted safely for --env-vars-file.
         run: |
@@ -69,7 +70,7 @@ jobs:
             R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
             AI_DRIVER: "gemini",
             OPENAPI_UI: "false"
-          }' > "$RUNNER_TEMP/app.env.yaml"
+          } + (if (env.R2_PUBLIC_BUCKET // "") != "" then {R2_PUBLIC_BUCKET: env.R2_PUBLIC_BUCKET} else {} end)' > "$RUNNER_TEMP/app.env.yaml"
 
       - name: Run the migrations
         run: |
