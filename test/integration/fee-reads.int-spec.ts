@@ -374,10 +374,18 @@ describe('fee reads', () => {
       }
     });
 
-    it.each(['0', '4', 'paid', ''])('refuses the payment status %j', async (value) => {
+    it.each([
+      ['0', 'INVALID_CODE'],
+      ['4', 'INVALID_CODE'],
+      ['', 'INVALID_CODE'],
+      ['paid', 'INVALID_TYPE'],
+    ])('refuses the payment status %j', async (value, code) => {
       await structure();
       const res = await summary(forClass(`&paymentStatus=${value}`));
-      expect(res.status).toBe(400);
+      expect([res.status, res.body.code]).toEqual([400, 'VALIDATION_FAILED']);
+      expect(res.body.errors).toContainEqual(
+        expect.objectContaining({ field: 'paymentStatus', code }),
+      );
     });
 
     it('lists a student no structure bills with no account, adding nothing to the tiles', async () => {
