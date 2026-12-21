@@ -86,17 +86,17 @@ export class HomeService {
       role === RoleCode.StudentParent
         ? await this.children.of(principal, query.studentId!)
         : await this.scope.requireInstitution(principal, query.institutionId!);
-    const upcoming = once(() => this.upcomingEvents(principal, query, today));
     const cards: Cards = {
       [CardName.greeting]: () => this.greeting(principal, context, today),
       [CardName.unreadCount]: async () => (await this.notifications.unreadCount(principal)).count,
       [CardName.banners]: () => this.banners.carousel(principal, context),
-      [CardName.upcomingEvents]: async () => (await upcoming()).slice(0, UPCOMING_EVENTS),
+      [CardName.upcomingEvents]: async () =>
+        (await this.upcomingEvents(principal, query, today)).slice(0, UPCOMING_EVENTS),
       ...(role === RoleCode.StudentParent
         ? this.parentCards(principal, query.studentId!, today)
         : role === RoleCode.TeacherStaff
           ? this.teacherCards(principal, query.institutionId!, today)
-          : this.adminCards(principal, query.institutionId!, upcoming)),
+          : this.adminCards(principal, query.institutionId!)),
     };
     const { values, failed } = await runCards(cards, (card, error) =>
       this.logger.error({ err: error, card }, 'A home card could not be computed'),
@@ -138,22 +138,17 @@ export class HomeService {
     return found.data.filter((event) => !event.isHoliday);
   }
 
-  /** The Owner's and the Admin's cards: four tiles, what to follow up, the latest admissions and the four charts. */
-  private adminCards(
-    principal: Principal,
-    institutionId: string,
-    upcoming: () => Promise<EventResource[]>,
-  ): Cards {
+  /** The Owner's and the Admin's cards: three tiles, what to follow up, the latest admissions and the four charts. */
+  private adminCards(principal: Principal, institutionId: string): Cards {
     const overview = once(() => this.enquiries.overview(principal, institutionId));
     const counts = once(() => this.counts.of(principal, institutionId));
     return {
       [CardName.tiles]: async () => {
-        const [people, admissions, events] = await Promise.all([counts(), overview(), upcoming()]);
+        const [people, admissions] = await Promise.all([counts(), overview()]);
         return {
           totalStudents: people.totalStudents,
           teachersAndStaff: people.teachersAndStaff,
           pendingAdmissions: admissions.pendingCount,
-          upcomingEvents: events.length,
         };
       },
       [CardName.actionRequired]: async () => (await overview()).actionRequired,

@@ -387,7 +387,6 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
           totalStudents: 3,
           teachersAndStaff: 2,
           pendingAdmissions: 2,
-          upcomingEvents: 1,
         });
         expect(
           (data.actionRequired as { id: string; studentName: string }[]).map((e) => e.id),
@@ -629,7 +628,6 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         totalStudents: 0,
         teachersAndStaff: 0,
         pendingAdmissions: 0,
-        upcomingEvents: 0,
       });
       expect(await refused(`?institutionId=${second}`, firstAdmin.token)).toEqual([
         404,

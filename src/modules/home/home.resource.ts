@@ -22,12 +22,11 @@ export interface GreetingCard {
   logoUrl: string | null;
 }
 
-/** The four tiles of an Owner or an Admin. */
+/** The three tiles of an Owner or an Admin. */
 export interface TilesCard {
   totalStudents: number;
   teachersAndStaff: number;
   pendingAdmissions: number;
-  upcomingEvents: number;
 }
 
 /** One result of the child as the parent's card shows it: the exam and how the child did, without the subjects. */

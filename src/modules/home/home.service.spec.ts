@@ -220,7 +220,6 @@ describe('HomeService', () => {
       totalStudents: 30,
       teachersAndStaff: 4,
       pendingAdmissions: 2,
-      upcomingEvents: 6,
     });
     expect(data.actionRequired).toEqual([{ id: 'e1' }]);
     expect(data.recentAdmissions).toEqual([{ id: 'e2' }]);
