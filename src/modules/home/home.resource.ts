@@ -67,6 +67,8 @@ export interface HomeResource {
   todayTimetable?: LessonCard[] | null;
   /** Teacher: the section they lead; parent: the child. */
   attendanceCard?: ClassAttendanceCard | StudentAttendanceCard | null;
+  /** Teacher: the lessons of today with no diary entry yet. */
+  diaryDue?: number | null;
   /** Teacher. */
   recentDiaryEntries?: DiaryCard[] | null;
   recentResults?: RecentResultCard[] | null;

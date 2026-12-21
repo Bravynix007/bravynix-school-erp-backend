@@ -43,6 +43,23 @@ export class DiaryRepository {
       .execute();
   }
 
+  /** The section and subject of every active entry on a date in the given sections, whoever wrote it. */
+  writtenOn(
+    tx: Tx,
+    institutionId: string,
+    date: string,
+    sectionIds: readonly string[],
+  ): Promise<Pick<DiaryEntryRow, 'section_id' | 'subject_id'>[]> {
+    return tx
+      .selectFrom('diary_entries')
+      .select(['section_id', 'subject_id'])
+      .where('institution_id', '=', institutionId)
+      .where('diary_date', '=', date)
+      .where('section_id', 'in', sectionIds)
+      .where('status', '=', 1)
+      .execute();
+  }
+
   find(tx: Tx, id: string, lock = false): Promise<DiaryEntryRow | undefined> {
     const query = tx.selectFrom('diary_entries').selectAll().where('id', '=', id);
     return (lock ? query.forUpdate() : query).executeTakeFirst();

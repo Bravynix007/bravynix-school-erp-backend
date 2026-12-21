@@ -1,6 +1,6 @@
 import { RoleCode } from '../../common/auth/roles.js';
 import type { TimetableEntryResource } from '../timetable/index.js';
-import { homeQueryErrors, runCards, todaysLessons, weekdayOf } from './home.rules.js';
+import { diaryLessons, homeQueryErrors, runCards, todaysLessons, weekdayOf } from './home.rules.js';
 
 const entry = (dayOfWeek: number, periodNo: number): TimetableEntryResource =>
   ({
@@ -89,5 +89,29 @@ describe('runCards', () => {
       () => undefined,
     );
     expect(outcome.failed).toEqual(['sync']);
+  });
+});
+
+const lesson = (dayOfWeek: number, sectionId: string, subjectId: string | null, isBreak = false) =>
+  ({
+    dayOfWeek,
+    sectionId,
+    isBreak,
+    subject: subjectId === null ? null : { id: subjectId, name: subjectId },
+  }) as unknown as TimetableEntryResource;
+
+describe('diaryLessons', () => {
+  it('keeps the periods of the day that have a subject, and drops the breaks and the other days', () => {
+    const week = [
+      lesson(2, 'a', 'maths'),
+      lesson(2, 'a', null, true),
+      lesson(2, 'b', null),
+      lesson(3, 'a', 'science'),
+    ];
+    expect(diaryLessons(week, '2026-11-17')).toEqual([{ sectionId: 'a', subjectId: 'maths' }]);
+  });
+
+  it('has none on Sunday', () => {
+    expect(diaryLessons([lesson(1, 'a', 'maths')], '2026-11-22')).toEqual([]);
   });
 });

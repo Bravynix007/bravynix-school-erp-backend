@@ -14,6 +14,17 @@ describe('DiaryRepository', () => {
     expect(parameters).toEqual(['section-1', '2026-11-17', 1]);
   });
 
+  it('reads the section and subject of the active entries of a date in the given sections', async () => {
+    const { tx, queries } = sqlRecorder();
+    await repository.writtenOn(tx, 'inst-1', '2026-11-17', ['sec-1', 'sec-2']);
+    const { sql, parameters } = queries[0]!;
+    expect(sql).toContain('select "section_id", "subject_id" from "diary_entries"');
+    expect(sql).toContain(
+      '"institution_id" = $1 and "diary_date" = $2 and "section_id" in ($3, $4) and "status" = $5',
+    );
+    expect(parameters).toEqual(['inst-1', '2026-11-17', 'sec-1', 'sec-2', 1]);
+  });
+
   it('finds one entry, locked when it is about to change', async () => {
     const plain = sqlRecorder();
     await repository.find(plain.tx, 'entry-1');

@@ -24,3 +24,36 @@ export function requireDiaryDate(date: string, today: string, year: YearSpan): v
   if (date < addDays(today, -MAX_BACKDATE_DAYS)) refuse(ErrorCode.DATE_TOO_OLD);
   if (date < year.startDate || date > year.endDate) refuse(ErrorCode.DATE_OUTSIDE_CURRENT_YEAR);
 }
+
+/** A lesson as the diary sees it: the section taught and the subject taught in it. */
+export interface DiaryLesson {
+  sectionId: string;
+  subjectId: string;
+}
+
+const lessonKey = (sectionId: string, subjectId: string) => `${sectionId}/${subjectId}`;
+
+/**
+ * How many of a teacher's lessons of a day still have no diary entry: each section and subject counts once, however
+ * many periods it has, and an entry by anyone settles it (the diary is one entry a section, subject and day).
+ */
+export function dueLessonCount(
+  lessons: readonly DiaryLesson[],
+  written: readonly { section_id: string; subject_id: string }[],
+): number {
+  const done = new Set(written.map((entry) => lessonKey(entry.section_id, entry.subject_id)));
+  const due = new Set(lessons.map((lesson) => lessonKey(lesson.sectionId, lesson.subjectId)));
+  return [...due].filter((lesson) => !done.has(lesson)).length;
+}
+
+/** The lessons whose section is of a class with no holiday on the day: a class at home has no diary to write. */
+export function lessonsOfSchoolDay(
+  lessons: readonly DiaryLesson[],
+  classOfSection: ReadonlyMap<string, string>,
+  classesAtHome: ReadonlySet<string>,
+): DiaryLesson[] {
+  return lessons.filter((lesson) => {
+    const classId = classOfSection.get(lesson.sectionId);
+    return classId === undefined || !classesAtHome.has(classId);
+  });
+}

@@ -2,7 +2,7 @@ import { RoleCode } from '../../common/auth/roles.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { FieldErrorCode } from '../../common/http/error-codes.js';
 import type { TimetableEntryResource } from '../timetable/index.js';
-import type { DiaryEntryResource } from '../diary/index.js';
+import type { DiaryEntryResource, DiaryLesson } from '../diary/index.js';
 
 /** How many events the home screen lists (API design 10.27). */
 export const UPCOMING_EVENTS = 5;
@@ -28,6 +28,7 @@ export const CardName = {
   todayTimetable: 'todayTimetable',
   attendanceCard: 'attendanceCard',
   recentDiaryEntries: 'recentDiaryEntries',
+  diaryDue: 'diaryDue',
   recentResults: 'recentResults',
   recentMarks: 'recentMarks',
   diaryNotes: 'diaryNotes',
@@ -95,6 +96,17 @@ export function todaysLessons(week: readonly TimetableEntryResource[], date: str
       sectionName: entry.sectionName,
       className: entry.className,
     }));
+}
+
+/**
+ * The lessons of a day a diary entry could be written for: the periods with a subject, not the breaks. A section and a
+ * subject with several periods are one lesson to the diary, which counts them once.
+ */
+export function diaryLessons(week: readonly TimetableEntryResource[], date: string): DiaryLesson[] {
+  const weekday = weekdayOf(date);
+  return week
+    .filter((entry) => entry.dayOfWeek === weekday && !entry.isBreak && entry.subject !== null)
+    .map((entry) => ({ sectionId: entry.sectionId, subjectId: entry.subject!.id }));
 }
 
 /** A diary entry as a card of the home screen. */
