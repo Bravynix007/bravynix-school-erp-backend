@@ -1,7 +1,8 @@
-# One image, two processes (SDD 8.1): `api` runs dist/main.js; the worker
-# entry point arrives with the Jobs module. Built for linux/arm64 (Graviton).
-# Node runs as PID 1 and handles SIGTERM itself (Nest shutdown hooks); enable
-# the ECS init process for zombie reaping.
+# One image, three uses on Cloud Run (docs/DEPLOY_GCP.md): the `api` service runs
+# dist/main.js, the `worker` pool runs dist/worker.js and the `migrate` job runs
+# dist/cli/migrate.js. Cloud Run runs linux/amd64. Node runs as PID 1 and
+# handles SIGTERM itself (Nest shutdown hooks). Cloud Run ignores HEALTHCHECK;
+# the deploy sets its own probes on the same paths.
 
 FROM node:24-alpine AS deps
 WORKDIR /app

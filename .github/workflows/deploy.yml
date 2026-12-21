@@ -1,0 +1,127 @@
+# Deploys the backend to Google Cloud Run in Mumbai (docs/DEPLOY_GCP.md): builds the image, runs the migrations as a
+# Cloud Run job, then rolls out the `api` service and the `worker` pool. Started by hand from the Actions tab on a
+# commit that has passed CI. The one-time Google Cloud setup and the `production` environment's variables are in
+# docs/DEPLOY_GCP.md; no key or password is stored in GitHub.
+name: Deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: Build, migrate and deploy to Cloud Run
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    env:
+      REGION: ${{ vars.GCP_REGION }}
+      IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/backend/api:${{ github.sha }}
+      CLOUDSQL_INSTANCE: ${{ vars.CLOUDSQL_INSTANCE }}
+      # Secret Manager secret names; Cloud Run reads them at start, so they never pass through GitHub.
+      APP_SECRETS: >-
+        DATABASE_URL=database-url:latest,OTP_HMAC_SECRET=otp-hmac-secret:latest,JWT_SIGNING_KEY=jwt-signing-key:latest,MFA_ENCRYPTION_KEY=mfa-encryption-key:latest,IDENTITY_ENCRYPTION_KEY=identity-encryption-key:latest,IDENTITY_HMAC_KEY=identity-hmac-key:latest,SMTP_URL=smtp-url:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest,FIREBASE_SERVICE_ACCOUNT_JSON=firebase-service-account:latest,GEMINI_API_KEY=gemini-api-key:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: google-github-actions/auth@v2
+        with:
+          project_id: ${{ vars.GCP_PROJECT_ID }}
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SA }}
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push the image
+        run: |
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet
+          docker build --platform linux/amd64 -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Write the settings that are not secret
+        env:
+          CORS_ORIGINS: ${{ vars.CORS_ORIGINS }}
+          EMAIL_FROM: ${{ vars.EMAIL_FROM }}
+          R2_ENDPOINT: ${{ vars.R2_ENDPOINT }}
+          R2_BUCKET: ${{ vars.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ vars.R2_PUBLIC_BASE_URL }}
+        # JSON is valid YAML, so every value is quoted safely for --env-vars-file.
+        run: |
+          jq -n '{
+            NODE_ENV: "production",
+            LOG_LEVEL: "info",
+            TRUST_PROXY: "1",
+            DATABASE_POOL_MAX: "10",
+            CORS_ORIGINS: env.CORS_ORIGINS,
+            EMAIL_DRIVER: "smtp",
+            EMAIL_FROM: env.EMAIL_FROM,
+            PUSH_DRIVER: "firebase",
+            STORAGE_DRIVER: "r2",
+            R2_ENDPOINT: env.R2_ENDPOINT,
+            R2_BUCKET: env.R2_BUCKET,
+            R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
+            AI_DRIVER: "gemini",
+            OPENAPI_UI: "false"
+          }' > "$RUNNER_TEMP/app.env.yaml"
+
+      - name: Run the migrations
+        run: |
+          gcloud run jobs deploy migrate \
+            --region="$REGION" \
+            --image="$IMAGE" \
+            --command=node \
+            --args=dist/cli/migrate.js,latest \
+            --service-account="${{ vars.GCP_MIGRATE_SA }}" \
+            --set-cloudsql-instances="$CLOUDSQL_INSTANCE" \
+            --set-env-vars=NODE_ENV=production \
+            --set-secrets=DATABASE_MIGRATION_URL=database-migration-url:latest \
+            --max-retries=0 \
+            --task-timeout=10m \
+            --execute-now \
+            --wait
+
+      # Each instance holds up to DATABASE_POOL_MAX (10) connections: keep max instances x 10, plus the worker's 10,
+      # under the database's max_connections (docs/DEPLOY_GCP.md, "Scaling").
+      - name: Deploy the API
+        run: |
+          gcloud run deploy api \
+            --region="$REGION" \
+            --image="$IMAGE" \
+            --service-account="${{ vars.GCP_API_SA }}" \
+            --set-cloudsql-instances="$CLOUDSQL_INSTANCE" \
+            --env-vars-file="$RUNNER_TEMP/app.env.yaml" \
+            --set-secrets="$APP_SECRETS" \
+            --port=3000 \
+            --cpu=1 \
+            --memory=1Gi \
+            --cpu-boost \
+            --concurrency=40 \
+            --min-instances=1 \
+            --max-instances="${{ vars.API_MAX_INSTANCES }}" \
+            --timeout=300 \
+            --startup-probe=httpGet.path=/health/ready,periodSeconds=5,timeoutSeconds=3,failureThreshold=24 \
+            --liveness-probe=httpGet.path=/health/live,periodSeconds=15,timeoutSeconds=3,failureThreshold=3 \
+            --allow-unauthenticated
+
+      # Exactly one instance: the daily sweep and reminder runners remember "done today" in memory.
+      - name: Deploy the worker
+        run: |
+          gcloud run worker-pools deploy worker \
+            --region="$REGION" \
+            --image="$IMAGE" \
+            --command=node \
+            --args=dist/worker.js \
+            --service-account="${{ vars.GCP_WORKER_SA }}" \
+            --set-cloudsql-instances="$CLOUDSQL_INSTANCE" \
+            --env-vars-file="$RUNNER_TEMP/app.env.yaml" \
+            --set-secrets="$APP_SECRETS" \
+            --cpu=1 \
+            --memory=512Mi \
+            --instances=1

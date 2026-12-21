@@ -49,7 +49,7 @@ export const envSchema = z
     LOG_LEVEL: z
       .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
       .default('info'),
-    /** Express "trust proxy" hops; 1 behind the AWS load balancer. */
+    /** Express "trust proxy" hops; 1 behind the Cloud Run front end. */
     TRUST_PROXY: z.coerce.number().int().min(0).default(0),
 
     /** Connection for the app's own user (DML only, subject to row-level security). */
@@ -70,7 +70,7 @@ export const envSchema = z
 
     /**
      * log | firebase. `log` sends nothing (development, tests, demo); `firebase` sends through FCM (SDD 18) and
-     * needs the project's service-account key, as JSON text (Secrets Manager) or as a file (a laptop). Staging and
+     * needs the project's service-account key, as JSON text (Secret Manager) or as a file (a laptop). Staging and
      * production require `firebase`.
      */
     PUSH_DRIVER: z.enum(['log', 'firebase']).default('log'),
@@ -86,14 +86,14 @@ export const envSchema = z
     /**
      * The ES256 private key (PKCS#8 PEM, `\n` accepted for line breaks) that
      * signs access tokens (SDD 13.2). Required in staging and production,
-     * where it comes from Secrets Manager; elsewhere a key is made at start, so
+     * where it comes from Secret Manager; elsewhere a key is made at start, so
      * tokens do not survive a restart.
      */
     JWT_SIGNING_KEY: z.string().min(1).optional(),
     /**
      * 32 random bytes, base64: encrypts Super Admin authenticator secrets at
      * rest (AES-256-GCM, DDD 15.6). Required in staging and production, from
-     * Secrets Manager; elsewhere a key is made at start, so enrolled
+     * Secret Manager; elsewhere a key is made at start, so enrolled
      * authenticators do not survive a restart.
      */
     MFA_ENCRYPTION_KEY: base64Key32.optional(),
@@ -130,7 +130,7 @@ export const envSchema = z
      * R2 (STORAGE_DRIVER=r2): the account's S3 address, an access key made for the bucket, and the bucket. Public
      * images go to R2_PUBLIC_BUCKET (the same bucket unless one is named, under keys that begin `public/`) and are read
      * at R2_PUBLIC_BASE_URL: the r2.dev address in development, a custom domain that serves only `/public/` in
-     * production. The access key comes from Secrets Manager and is never committed.
+     * production. The access key comes from Secret Manager and is never committed.
      */
     R2_ENDPOINT: z.url().optional(),
     R2_ACCESS_KEY_ID: z.string().min(1).optional(),
