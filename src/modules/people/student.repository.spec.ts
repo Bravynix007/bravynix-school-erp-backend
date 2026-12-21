@@ -25,6 +25,7 @@ describe('StudentRepository.page', () => {
     expect(await page({ statuses: [] })).toEqual([]);
     expect(await page({ inSectionIds: [] })).toEqual([]);
     expect(await page({ inYearIds: [] })).toEqual([]);
+    expect(await page({ inEnrolmentIds: [] })).toEqual([]);
     const { tx } = recorder();
     expect(await repository.page(tx, filter({ institutionIds: [] }), [], 10, 0)).toEqual({
       rows: [],
@@ -48,6 +49,14 @@ describe('StudentRepository.page', () => {
     for (const query of [list!, count!]) {
       expect(query.sql).toContain('"pl"."section_id" in (');
       expect(query.parameters).toEqual(expect.arrayContaining(['section-1', 'section-2']));
+    }
+  });
+
+  it('keeps to the enrolments given, in the list and in the count', async () => {
+    const [list, count] = await page({ inEnrolmentIds: ['enrolment-1', 'enrolment-2'] });
+    for (const query of [list!, count!]) {
+      expect(query.sql).toContain('"pl"."enrolment_id" in (');
+      expect(query.parameters).toEqual(expect.arrayContaining(['enrolment-1', 'enrolment-2']));
     }
   });
 

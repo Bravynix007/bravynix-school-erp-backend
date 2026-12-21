@@ -76,6 +76,15 @@ export class FeeReadService {
         tx,
         owing.map((student) => student.studentEnrolmentId),
       );
+      // A status narrows the list to the students whose account has it: Fees knows the accounts, People the students.
+      const inEnrolmentIds =
+        query.paymentStatus === undefined
+          ? undefined
+          : await this.accounts.enrolmentsWithStatus(
+              tx,
+              active.map((student) => student.studentEnrolmentId),
+              query.paymentStatus,
+            );
       const { rows, total } = await this.students.page(
         tx,
         {
@@ -84,6 +93,7 @@ export class FeeReadService {
           classId: query.classId,
           sectionId: query.sectionId,
           q: query.q,
+          inEnrolmentIds,
         },
         sort,
         query.limit,
@@ -109,6 +119,7 @@ export class FeeReadService {
           totalFeesAmount: found.totals.total,
           paidAmount: found.totals.paid,
           pendingAmount: found.totals.pending,
+          owingStudentCount: found.totals.owing,
         },
         students: found.rows.map((row) =>
           feeSummaryStudent(

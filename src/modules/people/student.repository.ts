@@ -63,6 +63,8 @@ export interface StudentFilter {
   inSectionIds?: readonly string[];
   /** Only placements of these years (a teacher's current years); none listed is no student. */
   inYearIds?: readonly string[];
+  /** Only the placements of these enrolments (Fees: those with a payment status); none listed is no student. */
+  inEnrolmentIds?: readonly string[];
   /** Search the name and roll number only, never the Admission ID (the classroom view hides it). */
   searchNameAndRollOnly?: boolean;
 }
@@ -801,6 +803,8 @@ export class StudentRepository {
       if (filter.classId) conditions.push(eb('pl.class_id', '=', filter.classId));
       if (filter.sectionId) conditions.push(eb('pl.section_id', '=', filter.sectionId));
       if (filter.inSectionIds) conditions.push(eb('pl.section_id', 'in', filter.inSectionIds));
+      if (filter.inEnrolmentIds)
+        conditions.push(eb('pl.enrolment_id', 'in', filter.inEnrolmentIds));
       if (filter.q) {
         const pattern = containsPattern(filter.q.toLowerCase());
         conditions.push(
@@ -832,7 +836,8 @@ export class StudentRepository {
       filter.institutionIds.length === 0 ||
       filter.statuses.length === 0 ||
       filter.inSectionIds?.length === 0 ||
-      filter.inYearIds?.length === 0
+      filter.inYearIds?.length === 0 ||
+      filter.inEnrolmentIds?.length === 0
     ) {
       return { rows: [], total: 0 };
     }

@@ -134,3 +134,22 @@ describe('PeopleFeePeople.guardiansOf', () => {
     expect(feeGuardians).toHaveBeenCalledWith(tx, ['e1'], true);
   });
 });
+
+describe('PeopleFeePeople.page', () => {
+  it('lists the students of the enrolments Fees names, and nobody when it names none', async () => {
+    const page = vi.fn<StudentRepository['page']>().mockResolvedValue({ rows: [], total: 0 });
+    const people = new PeopleFeePeople(
+      { page } as unknown as StudentRepository,
+      {} as StudentReadAccess,
+      {} as ChildAccess,
+    );
+    await people.page(
+      tx,
+      { institutionId: 'i', academicYearId: 'y', classId: 'c', inEnrolmentIds: ['e1'] },
+      [],
+      20,
+      0,
+    );
+    expect(page.mock.calls[0]![1]).toMatchObject({ statuses: [1], inEnrolmentIds: ['e1'] });
+  });
+});

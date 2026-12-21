@@ -45,6 +45,7 @@ export class PeopleFeePeople extends FeePeople {
       classId: string;
       sectionId?: string;
       q?: string;
+      inEnrolmentIds?: readonly string[];
     },
     sort: readonly SortKey<FeeStudentSortField>[],
     limit: number,
@@ -59,6 +60,7 @@ export class PeopleFeePeople extends FeePeople {
         academicYearId: filter.academicYearId,
         classId: filter.classId,
         sectionId: filter.sectionId,
+        inEnrolmentIds: filter.inEnrolmentIds,
       },
       sort,
       limit,

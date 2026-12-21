@@ -71,6 +71,8 @@ export abstract class FeePeople {
       classId: string;
       sectionId?: string;
       q?: string;
+      /** Only these enrolments (those with the payment status asked for); none listed is no student. */
+      inEnrolmentIds?: readonly string[];
     },
     sort: readonly SortKey<FeeStudentSortField>[],
     limit: number,
