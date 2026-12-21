@@ -62,6 +62,13 @@ project's `docs/DEMO_RUNBOOK.md`.
 | `openapi`                                        | Writes `openapi.json`                                                                        |
 | `policies`                                       | Writes `policies.json`: every endpoint with its role policy, for QA's authorization matrix   |
 
+## Deploying
+
+Production runs on Google Cloud Run in Mumbai with Cloud SQL for PostgreSQL: the `api` service, the `worker` pool
+and a `migrate` job, all from the one image. The Deploy workflow (Actions, Deploy, Run workflow) builds, migrates and
+rolls out. The one-time Google Cloud setup, the GitHub variables and the scaling rules are in
+[`docs/DEPLOY_GCP.md`](docs/DEPLOY_GCP.md).
+
 ## Layout
 
 ```
