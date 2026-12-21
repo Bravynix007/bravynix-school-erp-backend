@@ -113,21 +113,37 @@ describe('FeeAccountRepository', () => {
     );
   });
 
-  it('adds up the open accounts into two-decimal sums, and zeros for no enrolments', async () => {
-    const { tx, queries } = sqlRecorder([[{ total: '10.00', paid: '4.00', pending: '6.00' }]]);
+  it('adds up the open accounts into two-decimal sums, counts those with a balance, and zeros for no enrolments', async () => {
+    const { tx, queries } = sqlRecorder([
+      [{ total: '10.00', paid: '4.00', pending: '6.00', owing: '2' }],
+    ]);
     expect(await repository.totals(tx, [])).toEqual({
       total: '0.00',
       paid: '0.00',
       pending: '0.00',
+      owing: 0,
     });
     expect(queries).toEqual([]);
     expect(await repository.totals(tx, ['e1'])).toEqual({
       total: '10.00',
       paid: '4.00',
       pending: '6.00',
+      owing: 2,
     });
     expect(queries[0]!.sql).toContain('numeric(20,2)');
+    expect(queries[0]!.sql).toContain('count(*) filter (where balance_amount > 0)');
     expect(queries[0]!.sql).toContain('"account_status" = $2');
+  });
+
+  it('finds the enrolments whose open account has a payment status, and none for none', async () => {
+    const { tx, queries } = sqlRecorder([[{ student_enrolment_id: 'e2' }]]);
+    expect(await repository.enrolmentsWithStatus(tx, [], 1)).toEqual([]);
+    expect(queries).toEqual([]);
+    expect(await repository.enrolmentsWithStatus(tx, ['e1', 'e2'], 2)).toEqual(['e2']);
+    expect(queries[0]!.sql).toContain(
+      '"student_enrolment_id" in ($1, $2) and "account_status" = $3 and "payment_status" = $4',
+    );
+    expect(queries[0]!.parameters).toEqual(['e1', 'e2', 1, 2]);
   });
 
   it('reads one account, held for the change only when asked', async () => {

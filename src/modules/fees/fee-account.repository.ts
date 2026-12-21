@@ -308,18 +308,38 @@ export class FeeAccountRepository {
   async totals(
     tx: Tx,
     enrolmentIds: readonly string[],
-  ): Promise<{ total: string; paid: string; pending: string }> {
-    if (enrolmentIds.length === 0) return { total: '0.00', paid: '0.00', pending: '0.00' };
-    return tx
+  ): Promise<{ total: string; paid: string; pending: string; owing: number }> {
+    if (enrolmentIds.length === 0)
+      return { total: '0.00', paid: '0.00', pending: '0.00', owing: 0 };
+    const row = await tx
       .selectFrom('student_fee_accounts')
       .select([
         sumOf('total_payable_amount').as('total'),
         sumOf('paid_amount').as('paid'),
         sumOf('balance_amount').as('pending'),
+        sql<number>`count(*) filter (where balance_amount > 0)::int`.as('owing'),
       ])
       .where('student_enrolment_id', 'in', enrolmentIds)
       .where('account_status', '=', 1)
       .executeTakeFirstOrThrow();
+    return { ...row, owing: Number(row.owing) };
+  }
+
+  /** Those of these enrolments whose open account has the payment status (1 not paid, 2 partially, 3 fully paid). */
+  async enrolmentsWithStatus(
+    tx: Tx,
+    enrolmentIds: readonly string[],
+    paymentStatus: number,
+  ): Promise<string[]> {
+    if (enrolmentIds.length === 0) return [];
+    const rows = await tx
+      .selectFrom('student_fee_accounts')
+      .select('student_enrolment_id')
+      .where('student_enrolment_id', 'in', enrolmentIds)
+      .where('account_status', '=', 1)
+      .where('payment_status', '=', paymentStatus)
+      .execute();
+    return rows.map((row) => row.student_enrolment_id);
   }
 
   /** What every open account of the Institution in the year comes to, as two-decimal strings. */

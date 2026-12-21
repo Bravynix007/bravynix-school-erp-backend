@@ -9,6 +9,8 @@ export interface FeeSummaryTiles {
   totalFeesAmount: string;
   paidAmount: string;
   pendingAmount: string;
+  /** The students with something still to pay: open accounts with a balance, a student who left included. */
+  owingStudentCount: number;
 }
 
 /** One student of the FEE-06 list, with their account's figures, or `account: null` when no structure bills them. */

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Kysely, PostgresDialect, sql, type RawBuilder } from 'kysely';
+import { toCents } from '../../src/common/money/money.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -31,6 +32,7 @@ const categories = (...rows: [string, string, string?][]) =>
     displayOrder,
   }));
 
+const cents = (amount: string) => Number(toCents(amount));
 const parentEmail = `${Math.random().toString(36).slice(2)}@parent.test`;
 const guardian = {
   firstName: 'Ravi',
@@ -47,6 +49,7 @@ interface Summary {
     totalFeesAmount: string;
     paidAmount: string;
     pendingAmount: string;
+    owingStudentCount: number;
   };
   students: {
     studentId: string;
@@ -147,11 +150,23 @@ describe('fee reads', () => {
       await run(
         sql`update student_fee_accounts set paid_amount = paid_amount + ${amount}::numeric where id = ${id}`,
       );
-      // The payment endpoint fills the oldest instalment first; these tests pay less than the first one asks.
-      await run(
-        sql`update student_fee_instalments set amount_paid = amount_paid + ${amount}::numeric
-             where fee_account_id = ${id} and instalment_no = 1`,
+      // The payment endpoint fills the oldest instalment first.
+      const due = await run(
+        sql<{ instalment_no: number; amount_due: string; amount_paid: string }>`
+          select instalment_no, amount_due, amount_paid from student_fee_instalments
+           where fee_account_id = ${id} order by instalment_no`,
       );
+      let left = cents(amount);
+      for (const row of due.rows) {
+        const room = cents(row.amount_due) - cents(row.amount_paid);
+        const fill = Math.min(left, room);
+        if (fill <= 0) continue;
+        left -= fill;
+        await run(
+          sql`update student_fee_instalments set amount_paid = amount_paid + ${(fill / 100).toFixed(2)}::numeric
+               where fee_account_id = ${id} and instalment_no = ${row.instalment_no}`,
+        );
+      }
     } else {
       await run(
         sql`update fee_receipts set receipt_status = 0, cancelled_at = now(), cancelled_by = ${owner.person},
@@ -170,6 +185,12 @@ describe('fee reads', () => {
       ]),
     );
   const forClass = (extra = '') => `institutionId=${first}&classId=${classId}${extra}`;
+  const listedBy = async (query: string) => {
+    const res = await summary(forClass(query));
+    expect([res.status, res.body.code]).toEqual([200, 'OK']);
+    const data = res.body.data as unknown as Summary;
+    return { names: data.students.map((row) => row.firstName), data, meta: res.body.meta };
+  };
   const tab = (student: SchoolStudent | string, query = '', token = owner.token) =>
     api(
       'get',
@@ -254,6 +275,7 @@ describe('fee reads', () => {
         totalFeesAmount: '120000.00',
         paidAmount: '9000.00',
         pendingAmount: '111000.00',
+        owingStudentCount: 3,
       });
       expect(data.students.map((row) => row.firstName)).toEqual(['Diya', 'Eshan', 'Farah']);
       expect(data.students[0]).toMatchObject({
@@ -310,6 +332,54 @@ describe('fee reads', () => {
       expect([bad.status, bad.body.code]).toEqual([400, 'INVALID_SORT']);
     });
 
+    it('counts the students who still owe, and stops counting a student once all is paid', async () => {
+      await structure();
+      await pay(diya, '40000.00');
+      await pay(eshan, '1000.00');
+      const data = (await summary(forClass())).body.data as unknown as Summary;
+      expect(data.summary).toMatchObject({ studentCount: 3, owingStudentCount: 2 });
+    });
+
+    it('narrows the list to a payment status, with its page count, and leaves the tiles over the whole class', async () => {
+      await structure();
+      await pay(diya, '40000.00');
+      await pay(eshan, '1000.00');
+      const notPaid = await listedBy('&paymentStatus=1');
+      expect(notPaid.names).toEqual(['Farah']);
+      expect(notPaid.meta).toMatchObject({ totalItems: 1, totalPages: 1 });
+      expect((await listedBy('&paymentStatus=2')).names).toEqual(['Eshan']);
+      expect((await listedBy('&paymentStatus=3')).names).toEqual(['Diya']);
+      expect(notPaid.data.summary).toMatchObject({
+        studentCount: 3,
+        paidAmount: '41000.00',
+        owingStudentCount: 2,
+      });
+      // With a section, a search and paging, the status still holds.
+      expect((await listedBy(`&paymentStatus=1&sectionId=${nineA.sectionId}`)).names).toEqual([]);
+      expect((await listedBy('&paymentStatus=1&q=far')).names).toEqual(['Farah']);
+      expect((await listedBy('&paymentStatus=1&q=diya')).names).toEqual([]);
+      const paged = await listedBy('&paymentStatus=2&limit=1&page=2');
+      expect(paged.names).toEqual([]);
+      expect(paged.meta).toMatchObject({ totalItems: 1, totalPages: 1 });
+    });
+
+    it('lists no student of a status when none has it, and none without an account in any status', async () => {
+      await structure({ applyTo: 2, sectionId: nineA.sectionId });
+      for (const status of [1, 2, 3]) {
+        const found = (await summary(forClass(`&paymentStatus=${status}`))).body
+          .data as unknown as Summary;
+        expect(found.students.map((row) => row.firstName)).toEqual(
+          status === 1 ? ['Diya', 'Eshan'] : [],
+        );
+      }
+    });
+
+    it.each(['0', '4', 'paid', ''])('refuses the payment status %j', async (value) => {
+      await structure();
+      const res = await summary(forClass(`&paymentStatus=${value}`));
+      expect(res.status).toBe(400);
+    });
+
     it('lists a student no structure bills with no account, adding nothing to the tiles', async () => {
       await structure({ applyTo: 2, sectionId: nineA.sectionId });
       const res = await summary(forClass());
@@ -323,6 +393,7 @@ describe('fee reads', () => {
           totalFeesAmount: '0.00',
           paidAmount: '0.00',
           pendingAmount: '0.00',
+          owingStudentCount: 0,
         },
         students: [],
       });
@@ -337,6 +408,7 @@ describe('fee reads', () => {
         totalFeesAmount: '0.00',
         paidAmount: '0.00',
         pendingAmount: '0.00',
+        owingStudentCount: 0,
       });
       expect(data.students.every((row) => row.account === null)).toBe(true);
     });
@@ -357,6 +429,8 @@ describe('fee reads', () => {
         totalFeesAmount: '120000.00',
         paidAmount: '9000.00',
         pendingAmount: '111000.00',
+        // Eshan left and still owes: counted, like what he owes.
+        owingStudentCount: 3,
       });
       // An Owner or an Admin still opens the student's account to settle it.
       const left = await tab(eshan);

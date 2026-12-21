@@ -16,6 +16,7 @@ describe('FeeSummaryQueryDto', () => {
           academicYearId: uuid,
           sectionId: uuid,
           q: 'di',
+          paymentStatus: '2',
           page: '2',
           limit: '10',
         }),
@@ -32,6 +33,13 @@ describe('FeeSummaryQueryDto', () => {
       { institutionId: uuid, classId: uuid, academicYearId: 'nope' },
       'academicYearId',
       'INVALID_FORMAT',
+    ],
+    [{ institutionId: uuid, classId: uuid, paymentStatus: '0' }, 'paymentStatus', 'INVALID_CODE'],
+    [{ institutionId: uuid, classId: uuid, paymentStatus: '4' }, 'paymentStatus', 'INVALID_CODE'],
+    [
+      { institutionId: uuid, classId: uuid, paymentStatus: 'paid' },
+      'paymentStatus',
+      'INVALID_TYPE',
     ],
   ])('refuses %j on %s', async (fields, field, code) => {
     expect(await problems(body(FeeSummaryQueryDto, fields))).toContainEqual({ field, code });
