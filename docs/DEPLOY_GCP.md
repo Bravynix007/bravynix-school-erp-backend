@@ -94,13 +94,18 @@ Super Admin exists. Make the token only when you need it, and take it away after
 
 ```bash
 add bootstrap-token "$(openssl rand -base64 48)"   # 32 or more characters; never write it in a file or a chat
-# Give erp-api read access to it, deploy with BOOTSTRAP_TOKEN=bootstrap-token:latest among the secrets of the service
-# (the Cloud Run `--set-secrets` list of the deploy), then call the route with the token in the header X-Bootstrap-Token
-# (the Postman collection in docs/postman does this). The person signs in with an emailed code and sets up an authenticator.
+gcloud secrets add-iam-policy-binding bootstrap-token \
+  --member=serviceAccount:erp-api@bravynix-school-erp.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+gcloud run services update api --region=asia-south1 --update-secrets=BOOTSTRAP_TOKEN=bootstrap-token:latest
+gcloud secrets versions access latest --secret=bootstrap-token   # for the X-Bootstrap-Token header
+# Make the Super Admin with the Postman collection in docs/postman. They sign in with an emailed code and set up an
+# authenticator. Then shut the route again:
+gcloud run services update api --region=asia-south1 --remove-secrets=BOOTSTRAP_TOKEN
+gcloud secrets delete bootstrap-token
 ```
 
-Once the Super Admin has signed in, deploy again without `BOOTSTRAP_TOKEN` and delete the secret. The route is then
-404 again; with a Super Admin present it would be 409 anyway.
+The route is then 404 again (a later deploy also drops the setting, since the workflow sets its own list of secrets);
+with a Super Admin present it would answer 409 anyway.
 
 ### 4. Service accounts
 
