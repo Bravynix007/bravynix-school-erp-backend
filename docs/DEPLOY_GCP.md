@@ -86,6 +86,30 @@ add gemini-api-key '<Gemini API key>'
 Percent-encode any `@`, `:` or `/` in a database password. `identity-encryption-key` and `identity-hmac-key` cannot
 be changed later without losing every stored Aadhaar number: keep a copy with the database backups.
 
+#### The first Super Admin
+
+A new platform has no Super Admin, and only a Super Admin can add one. `POST /v1/platform/super-admins/bootstrap`
+makes the first, once. It is shut (404) unless the setting `BOOTSTRAP_TOKEN` is set, and refuses (409) as soon as any
+Super Admin exists. Make the token only when you need it, and take it away afterwards:
+
+```bash
+add bootstrap-token "$(openssl rand -base64 48)"   # 32 or more characters; never write it in a file or a chat
+gcloud secrets add-iam-policy-binding bootstrap-token \
+  --member=serviceAccount:erp-api@bravynix-school-erp.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+gcloud run services update api --region=asia-south1 --update-secrets=BOOTSTRAP_TOKEN=bootstrap-token:latest
+gcloud secrets versions access latest --secret=bootstrap-token   # for the X-Bootstrap-Token header
+# Make the Super Admin with the Postman collection in docs/postman. They sign in with an emailed code and set up an
+# authenticator. Then shut the route again:
+gcloud run services update api --region=asia-south1 --remove-secrets=BOOTSTRAP_TOKEN
+gcloud secrets delete bootstrap-token
+```
+
+**Check the email address before you send it.** A mistyped one still creates the Super Admin: nobody can sign in as
+them, and the route is shut (409) from then on, so only a change in the database puts it right.
+
+The route is then 404 again (a later deploy also drops the setting, since the workflow sets its own list of secrets);
+with a Super Admin present it would answer 409 anyway.
+
 ### 4. Service accounts
 
 One account per resource, each with only what it needs, and one for GitHub to deploy with.

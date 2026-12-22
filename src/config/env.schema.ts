@@ -84,6 +84,13 @@ export const envSchema = z
      */
     OTP_HMAC_SECRET: z.string().min(32).optional(),
     /**
+     * The one-time token that opens `POST /v1/platform/super-admins/bootstrap`, which makes the very first Super Admin
+     * (API design 10.4d, PLT-49). At least 32 characters, from Secret Manager. Unset (the normal state) the route
+     * answers 404 as if it did not exist. While set, a wrong token is 403; with the right one, 409 once a Super Admin
+     * exists. Remove it from the deployment after the first Super Admin is made.
+     */
+    BOOTSTRAP_TOKEN: z.string().min(32).optional(),
+    /**
      * The ES256 private key (PKCS#8 PEM, `\n` accepted for line breaks) that
      * signs access tokens (SDD 13.2). Required in staging and production,
      * where it comes from Secret Manager; elsewhere a key is made at start, so

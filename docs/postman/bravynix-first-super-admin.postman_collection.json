@@ -1,0 +1,53 @@
+{
+  "info": {
+    "name": "BravyNix School ERP: first Super Admin",
+    "description": "Makes the very first Super Admin of an empty platform (PLT-49), then asks for their first console login code (AUTH-01). Set the collection variables before running: baseUrl, bootstrapToken (from Secret Manager; never save it in the collection), email, firstName, lastName. After the call, remove BOOTSTRAP_TOKEN from the deployment.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000" },
+    { "key": "bootstrapToken", "value": "", "type": "secret" },
+    { "key": "email", "value": "" },
+    { "key": "firstName", "value": "" },
+    { "key": "lastName", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "PLT-49 Make the first Super Admin",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" },
+          { "key": "X-Bootstrap-Token", "value": "{{bootstrapToken}}" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"firstName\": \"{{firstName}}\",\n  \"lastName\": \"{{lastName}}\"\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/v1/platform/super-admins/bootstrap",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "platform", "super-admins", "bootstrap"]
+        },
+        "description": "201 with the new Super Admin. 404 while BOOTSTRAP_TOKEN is not set on the server, 403 for a wrong token, 409 BOOTSTRAP_CLOSED (with the right token) once any Super Admin exists."
+      }
+    },
+    {
+      "name": "AUTH-01 Ask for the first console login code",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"email\": \"{{email}}\",\n  \"clientType\": 2\n}"
+        },
+        "url": {
+          "raw": "{{baseUrl}}/v1/auth/otp",
+          "host": ["{{baseUrl}}"],
+          "path": ["v1", "auth", "otp"]
+        },
+        "description": "202. The code is emailed to the new Super Admin, who signs in on the console and sets up an authenticator."
+      }
+    }
+  ]
+}

@@ -82,6 +82,7 @@ const en: Catalogue = {
   CONTEXT_SWITCHED: 'Role changed',
   // Accounts (API design 10.4d)
   SEAT_LIMIT_REACHED: 'The limit of three has been reached',
+  BOOTSTRAP_CLOSED: 'A Super Admin already exists, so the first one cannot be made again',
   LAST_OWNER: 'A Society must keep at least one Owner; add the new Owner first',
   ROLE_CONFLICT:
     'A Super Admin cannot also be a Society Owner, and a Society Owner cannot also be a Super Admin',
