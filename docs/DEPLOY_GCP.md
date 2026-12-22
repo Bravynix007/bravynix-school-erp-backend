@@ -76,7 +76,7 @@ add identity-hmac-key "$(openssl rand -base64 32)"
 openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > jwt.pem
 gcloud secrets create jwt-signing-key --replication-policy=user-managed --locations=asia-south1 --data-file=jwt.pem && rm jwt.pem
 add smtp-url '<smtp://user:password@host:587>'
-add r2-access-key-id '<new R2 access key id>'
+add r2-access-key-id '<new R2 access key id>'   # a key that may read and write both buckets (step 6)
 add r2-secret-access-key '<new R2 secret>'
 gcloud secrets create firebase-service-account --replication-policy=user-managed --locations=asia-south1 \
   --data-file=<path to the Firebase service-account JSON>
@@ -97,9 +97,13 @@ add bootstrap-token "$(openssl rand -base64 48)"   # 32 or more characters; neve
 gcloud secrets add-iam-policy-binding bootstrap-token \
   --member=serviceAccount:erp-api@bravynix-school-erp.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
 gcloud run services update api --region=asia-south1 --update-secrets=BOOTSTRAP_TOKEN=bootstrap-token:latest
-gcloud secrets versions access latest --secret=bootstrap-token   # for the X-Bootstrap-Token header
-# Make the Super Admin with the Postman collection in docs/postman. They sign in with an emailed code and set up an
-# authenticator. Then shut the route again:
+# Make the Super Admin. In Cloud Shell the token goes straight from Secret Manager into the request, never on screen:
+curl -sS -X POST "$(gcloud run services describe api --region=asia-south1 --format='value(status.url)')/v1/platform/super-admins/bootstrap" \
+  -H 'Content-Type: application/json' \
+  -H "X-Bootstrap-Token: $(gcloud secrets versions access latest --secret=bootstrap-token)" \
+  -d '{"email":"<email>","firstName":"<first name>","lastName":"<last name>"}'
+# Or use the Postman collection in docs/postman, with the token pasted into its bootstrapToken variable.
+# They sign in with an emailed code and set up an authenticator. Then shut the route again:
 gcloud run services update api --region=asia-south1 --remove-secrets=BOOTSTRAP_TOKEN
 gcloud secrets delete bootstrap-token
 ```
@@ -158,30 +162,71 @@ echo "projects/$N/locations/global/workloadIdentityPools/github/providers/backen
 In the repository, Settings, Environments, add `production` (add yourself as a required reviewer if every deploy
 should wait for your approval) with these variables:
 
-| Variable             | Value                                                                           |
-| -------------------- | ------------------------------------------------------------------------------- |
-| `GCP_PROJECT_ID`     | `bravynix-school-erp`                                                           |
-| `GCP_REGION`         | `asia-south1`                                                                   |
-| `GCP_WIF_PROVIDER`   | the line printed at the end of step 5                                           |
-| `GCP_DEPLOY_SA`      | `erp-deployer@bravynix-school-erp.iam.gserviceaccount.com`                      |
-| `GCP_API_SA`         | `erp-api@bravynix-school-erp.iam.gserviceaccount.com`                           |
-| `GCP_WORKER_SA`      | `erp-worker@bravynix-school-erp.iam.gserviceaccount.com`                        |
-| `GCP_MIGRATE_SA`     | `erp-migrate@bravynix-school-erp.iam.gserviceaccount.com`                       |
-| `CLOUDSQL_INSTANCE`  | `bravynix-school-erp:asia-south1:school-erp-db`                                 |
-| `API_MAX_INSTANCES`  | `6` (see Scaling)                                                               |
-| `CORS_ORIGINS`       | the Super Admin console's address, for example `https://admin.<domain>`         |
-| `EMAIL_FROM`         | a verified sender, for example `BravyNix School ERP <no-reply@<domain>>`        |
-| `R2_ENDPOINT`        | `https://<account-id>.r2.cloudflarestorage.com`                                 |
-| `R2_BUCKET`          | `bravynix-school-erp`                                                           |
-| `R2_PUBLIC_BASE_URL` | the R2 custom domain that serves only `/public/` (an r2.dev address is refused) |
+| Variable             | Value                                                                         |
+| -------------------- | ----------------------------------------------------------------------------- |
+| `GCP_PROJECT_ID`     | `bravynix-school-erp`                                                         |
+| `GCP_REGION`         | `asia-south1`                                                                 |
+| `GCP_WIF_PROVIDER`   | the line printed at the end of step 5                                         |
+| `GCP_DEPLOY_SA`      | `erp-deployer@bravynix-school-erp.iam.gserviceaccount.com`                    |
+| `GCP_API_SA`         | `erp-api@bravynix-school-erp.iam.gserviceaccount.com`                         |
+| `GCP_WORKER_SA`      | `erp-worker@bravynix-school-erp.iam.gserviceaccount.com`                      |
+| `GCP_MIGRATE_SA`     | `erp-migrate@bravynix-school-erp.iam.gserviceaccount.com`                     |
+| `CLOUDSQL_INSTANCE`  | `bravynix-school-erp:asia-south1:school-erp-db`                               |
+| `API_MAX_INSTANCES`  | `6` (see Scaling)                                                             |
+| `CORS_ORIGINS`       | the Super Admin console's address, for example `https://admin.<domain>`       |
+| `EMAIL_FROM`         | a verified sender, for example `BravyNix School ERP <no-reply@<domain>>`      |
+| `R2_ENDPOINT`        | `https://<account-id>.r2.cloudflarestorage.com`                               |
+| `R2_BUCKET`          | `bravynix-school-erp-prod-private`, for every file that needs a signed link   |
+| `R2_PUBLIC_BUCKET`   | `bravynix-school-erp-prod-public`, for pictures anyone may see, such as logos |
+| `R2_PUBLIC_BASE_URL` | `https://school-files.bravynix.com`, the custom domain of the public bucket   |
 
 These are variables, not secrets: none of them is a key or password.
+
+Connect the custom domain to the public bucket only; the private one has no public address.
 
 ### 7. First deploy and the API's address
 
 Run the Deploy workflow. When it finishes, `gcloud run services describe api --format='value(status.url)'` prints
-the API's address. To serve it at your own domain, add a domain mapping (Cloud Run, Manage custom domains) for
-`api.<domain>` and set the DNS records it shows.
+the API's address.
+
+To serve it at `api.<domain>`, which the console needs (step 8), put a global external Application Load Balancer in
+front of the service and point the domain's DNS record at it. Cloud Run's own domain mappings are not offered in
+`asia-south1`. Then, in this order:
+
+1. Build the mobile app and the console with `https://api.<domain>/v1`.
+2. In `.github/workflows/deploy.yml`, set `TRUST_PROXY` to `"2"` and run the Deploy workflow. The load balancer adds
+   its own address to `X-Forwarded-For`, so with `"1"` every caller would look like the load balancer: everyone would
+   share one rate limit and the audit log would hold the wrong address.
+3. Close the direct route, or a caller of the `run.app` address could fake their own:
+   `gcloud run services update api --region=asia-south1 --ingress=internal-and-cloud-load-balancing`. Builds that still
+   use the `run.app` address stop working.
+4. Sign in through `api.<domain>` and check that the audit log shows your own address.
+
+### 8. Let the console use the API and upload files
+
+The Super Admin console runs in a browser, so both the API and the file store must name its address. Until they do,
+sign-in fails, or a logo upload stops with `NETWORK_ERROR`. The mobile app needs neither.
+
+The console and the API must also share one domain, for example `admin.<domain>` and `api.<domain>`. The session
+cookie is `SameSite=Strict`, so a console that calls the `run.app` address signs in but cannot renew its session: a
+page reload signs the user out. Set up `api.<domain>` (step 7) and build the console with that address.
+
+1. Set `CORS_ORIGINS` (step 6) to the console's address and run the Deploy workflow.
+2. In Cloudflare, for the public bucket, which holds the logos the console uploads: R2, the bucket, Settings, CORS
+   policy, add the policy below with the same address. It has no path and no slash at the end.
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://admin.<domain>"],
+    "AllowedMethods": ["PUT"],
+    "AllowedHeaders": ["content-type", "if-none-match"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+This does not open the bucket to uploads: each one still needs the short-lived signed address the API gives out.
 
 ## Scaling
 
