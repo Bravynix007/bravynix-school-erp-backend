@@ -184,18 +184,36 @@ These are variables, not secrets: none of them is a key or password.
 
 Connect the custom domain to the public bucket only; the private one has no public address.
 
-### 7. Let the console use the API and upload files
+### 7. First deploy and the API's address
+
+Run the Deploy workflow. When it finishes, `gcloud run services describe api --format='value(status.url)'` prints
+the API's address.
+
+To serve it at `api.<domain>`, which the console needs (step 8), put a global external Application Load Balancer in
+front of the service and point the domain's DNS record at it. Cloud Run's own domain mappings are not offered in
+`asia-south1`. Then, in this order:
+
+1. Build the mobile app and the console with `https://api.<domain>/v1`.
+2. In `.github/workflows/deploy.yml`, set `TRUST_PROXY` to `"2"` and run the Deploy workflow. The load balancer adds
+   its own address to `X-Forwarded-For`, so with `"1"` every caller would look like the load balancer: everyone would
+   share one rate limit and the audit log would hold the wrong address.
+3. Close the direct route, or a caller of the `run.app` address could fake their own:
+   `gcloud run services update api --region=asia-south1 --ingress=internal-and-cloud-load-balancing`. Builds that still
+   use the `run.app` address stop working.
+4. Sign in through `api.<domain>` and check that the audit log shows your own address.
+
+### 8. Let the console use the API and upload files
 
 The Super Admin console runs in a browser, so both the API and the file store must name its address. Until they do,
 sign-in fails, or a logo upload stops with `NETWORK_ERROR`. The mobile app needs neither.
 
 The console and the API must also share one domain, for example `admin.<domain>` and `api.<domain>`. The session
 cookie is `SameSite=Strict`, so a console that calls the `run.app` address signs in but cannot renew its session: a
-page reload signs the user out. Set up `api.<domain>` (step 8) and build the console with that address.
+page reload signs the user out. Set up `api.<domain>` (step 7) and build the console with that address.
 
 1. Set `CORS_ORIGINS` (step 6) to the console's address and run the Deploy workflow.
-2. In Cloudflare, for **both** buckets: R2, the bucket, Settings, CORS policy, add the policy below with the same
-   address. It has no path and no slash at the end.
+2. In Cloudflare, for the public bucket, which holds the logos the console uploads: R2, the bucket, Settings, CORS
+   policy, add the policy below with the same address. It has no path and no slash at the end.
 
 ```json
 [
@@ -208,13 +226,7 @@ page reload signs the user out. Set up `api.<domain>` (step 8) and build the con
 ]
 ```
 
-This does not open the buckets: an upload still needs the short-lived signed address the API gives out.
-
-### 8. First deploy and the API's address
-
-Run the Deploy workflow. When it finishes, `gcloud run services describe api --format='value(status.url)'` prints
-the API's address. To serve it at `api.<domain>`, put a global external Application Load Balancer in front of the
-service and point the domain's DNS record at it. Cloud Run's own domain mappings are not offered in `asia-south1`.
+This does not open the bucket to uploads: each one still needs the short-lived signed address the API gives out.
 
 ## Scaling
 
