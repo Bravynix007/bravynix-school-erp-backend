@@ -4,6 +4,7 @@ import { buildOpenApiDocument } from '../../src/bootstrap/openapi.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { BackgroundMailer } from '../../src/platform/identity/background-mailer.js';
+import { OTP_LIMITS } from '../../src/platform/identity/otp-limits.js';
 import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
 import { readAuditRows } from '../support/audit-rows.js';
 import { clearLoginState } from '../support/login-state.js';
@@ -184,6 +185,20 @@ describe('PLT-49 first Super Admin', () => {
       expect(res.body.code).toBe('FORBIDDEN');
       expect(res.body.errors).toBeFalsy();
     }
+  });
+
+  it('counts every call while open: wrong tokens get 403 up to the per-IP limit, then 429', async () => {
+    await emptyPlatform();
+    for (let attempt = 0; attempt < OTP_LIMITS.ipRequestsPerMinute; attempt += 1) {
+      expect((await call({}, 'wrong')).status).toBe(403);
+    }
+    // The right token is held back too: the limit is on the address, not on the guess.
+    for (const token of ['wrong', TOKEN]) {
+      const res = await call(person(), token);
+      expect(res.status).toBe(429);
+      expect(res.body.code).toBe('RATE_LIMITED');
+    }
+    expect(await superAdmins()).toBe(0);
   });
 
   it('asks for both names and a valid email', async () => {

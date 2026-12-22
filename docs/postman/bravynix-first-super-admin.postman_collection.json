@@ -29,7 +29,7 @@
           "host": ["{{baseUrl}}"],
           "path": ["v1", "platform", "super-admins", "bootstrap"]
         },
-        "description": "201 with the new Super Admin. 404 while BOOTSTRAP_TOKEN is not set on the server, 403 for a wrong token, 409 BOOTSTRAP_CLOSED once any Super Admin exists."
+        "description": "201 with the new Super Admin. 404 while BOOTSTRAP_TOKEN is not set on the server, 403 for a wrong token, 409 BOOTSTRAP_CLOSED (with the right token) once any Super Admin exists."
       }
     },
     {

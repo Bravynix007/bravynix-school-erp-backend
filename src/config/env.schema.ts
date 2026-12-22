@@ -86,8 +86,8 @@ export const envSchema = z
     /**
      * The one-time token that opens `POST /v1/platform/super-admins/bootstrap`, which makes the very first Super Admin
      * (API design 10.4d, PLT-49). At least 32 characters, from Secret Manager. Unset (the normal state) the route
-     * answers 404 as if it did not exist; once a Super Admin exists it answers 409 whatever the token. Remove it from
-     * the deployment after the first Super Admin is made.
+     * answers 404 as if it did not exist. While set, a wrong token is 403; with the right one, 409 once a Super Admin
+     * exists. Remove it from the deployment after the first Super Admin is made.
      */
     BOOTSTRAP_TOKEN: z.string().min(32).optional(),
     /**
