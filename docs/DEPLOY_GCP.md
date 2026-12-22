@@ -189,6 +189,10 @@ Connect the custom domain to the public bucket only; the private one has no publ
 The Super Admin console runs in a browser, so both the API and the file store must name its address. Until they do,
 sign-in fails, or a logo upload stops with `NETWORK_ERROR`. The mobile app needs neither.
 
+The console and the API must also share one domain, for example `admin.<domain>` and `api.<domain>`. The session
+cookie is `SameSite=Strict`, so a console that calls the `run.app` address signs in but cannot renew its session: a
+page reload signs the user out. Set up `api.<domain>` (step 8) and build the console with that address.
+
 1. Set `CORS_ORIGINS` (step 6) to the console's address and run the Deploy workflow.
 2. In Cloudflare, for **both** buckets: R2, the bucket, Settings, CORS policy, add the policy below with the same
    address. It has no path and no slash at the end.
@@ -209,8 +213,8 @@ This does not open the buckets: an upload still needs the short-lived signed add
 ### 8. First deploy and the API's address
 
 Run the Deploy workflow. When it finishes, `gcloud run services describe api --format='value(status.url)'` prints
-the API's address. To serve it at your own domain, add a domain mapping (Cloud Run, Manage custom domains) for
-`api.<domain>` and set the DNS records it shows.
+the API's address. To serve it at `api.<domain>`, put a global external Application Load Balancer in front of the
+service and point the domain's DNS record at it. Cloud Run's own domain mappings are not offered in `asia-south1`.
 
 ## Scaling
 
