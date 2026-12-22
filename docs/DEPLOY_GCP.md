@@ -76,7 +76,7 @@ add identity-hmac-key "$(openssl rand -base64 32)"
 openssl ecparam -name prime256v1 -genkey -noout | openssl pkcs8 -topk8 -nocrypt > jwt.pem
 gcloud secrets create jwt-signing-key --replication-policy=user-managed --locations=asia-south1 --data-file=jwt.pem && rm jwt.pem
 add smtp-url '<smtp://user:password@host:587>'
-add r2-access-key-id '<new R2 access key id>'
+add r2-access-key-id '<new R2 access key id>'   # a key that may read and write both buckets (step 6)
 add r2-secret-access-key '<new R2 secret>'
 gcloud secrets create firebase-service-account --replication-policy=user-managed --locations=asia-south1 \
   --data-file=<path to the Firebase service-account JSON>
