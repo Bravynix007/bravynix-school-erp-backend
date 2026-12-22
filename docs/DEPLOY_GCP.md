@@ -104,6 +104,9 @@ gcloud run services update api --region=asia-south1 --remove-secrets=BOOTSTRAP_T
 gcloud secrets delete bootstrap-token
 ```
 
+**Check the email address before you send it.** A mistyped one still creates the Super Admin: nobody can sign in as
+them, and the route is shut (409) from then on, so only a change in the database puts it right.
+
 The route is then 404 again (a later deploy also drops the setting, since the workflow sets its own list of secrets);
 with a Super Admin present it would answer 409 anyway.
 
