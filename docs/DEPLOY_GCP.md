@@ -86,6 +86,22 @@ add gemini-api-key '<Gemini API key>'
 Percent-encode any `@`, `:` or `/` in a database password. `identity-encryption-key` and `identity-hmac-key` cannot
 be changed later without losing every stored Aadhaar number: keep a copy with the database backups.
 
+#### The first Super Admin
+
+A new platform has no Super Admin, and only a Super Admin can add one. `POST /v1/platform/super-admins/bootstrap`
+makes the first, once. It is shut (404) unless the setting `BOOTSTRAP_TOKEN` is set, and refuses (409) as soon as any
+Super Admin exists. Make the token only when you need it, and take it away afterwards:
+
+```bash
+add bootstrap-token "$(openssl rand -base64 48)"   # 32 or more characters; never write it in a file or a chat
+# Give erp-api read access to it, deploy with BOOTSTRAP_TOKEN=bootstrap-token:latest among the secrets of the service
+# (the Cloud Run `--set-secrets` list of the deploy), then call the route with the token in the header X-Bootstrap-Token
+# (the Postman collection in docs/postman does this). The person signs in with an emailed code and sets up an authenticator.
+```
+
+Once the Super Admin has signed in, deploy again without `BOOTSTRAP_TOKEN` and delete the secret. The route is then
+404 again; with a Super Admin present it would be 409 anyway.
+
 ### 4. Service accounts
 
 One account per resource, each with only what it needs, and one for GitHub to deploy with.

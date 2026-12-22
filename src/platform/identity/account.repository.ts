@@ -35,7 +35,7 @@ export class AccountRepository {
   async insertPending(
     tx: Tx,
     person: { email: string; firstName: string | null; lastName: string | null },
-    by: string,
+    by: string | null,
   ): Promise<AccountRow> {
     return tx
       .insertInto('users')
@@ -97,7 +97,7 @@ export class AccountRepository {
       roleCode: number;
       societyId: string | null;
       seatNo: number;
-      by: string;
+      by: string | null;
       now: Date;
     },
   ): Promise<void> {
