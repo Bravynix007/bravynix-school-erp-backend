@@ -3,7 +3,6 @@ import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { Clock } from '../../common/time/clock.js';
-import { AppConfig } from '../../config/app-config.js';
 import { AuditService } from '../audit/index.js';
 import { DatabaseService } from '../database/index.js';
 import type { SeatKind } from './account-directory.js';
@@ -12,9 +11,6 @@ import { AccountRepository } from './account.repository.js';
 import { superAdminResource, type SuperAdminResource } from './account.resource.js';
 import { maskEmail } from './account-rules.js';
 import type { BootstrapSuperAdminDto } from './bootstrap.dto.js';
-import { bootstrapTokenMatches } from './bootstrap-token.js';
-import { PublicCallLimiter } from './public-call-limiter.js';
-import { requestIp } from './request-ip.js';
 
 const SUPER_ADMIN_SEAT: SeatKind = { roleCode: RoleCode.SuperAdmin, societyId: null };
 
@@ -31,26 +27,14 @@ export class BootstrapService {
     private readonly accounts: AccountRepository,
     private readonly directory: AccountDirectory,
     private readonly audit: AuditService,
-    private readonly limiter: PublicCallLimiter,
-    private readonly config: AppConfig,
     private readonly clock: Clock,
   ) {}
 
   /**
-   * 404 `NOT_FOUND` while no token is configured (the route does not exist as far as a caller can tell); 403
-   * `FORBIDDEN` for a missing or wrong token; 409 `BOOTSTRAP_CLOSED` once any Super Admin holds a seat;
+   * Who may call this is `BootstrapGuard`'s to say. Here: 409 `BOOTSTRAP_CLOSED` once any Super Admin holds a seat;
    * 409 `ROLE_CONFLICT` when the email belongs to a Society Owner.
    */
-  async createFirstSuperAdmin(
-    token: string | undefined,
-    body: BootstrapSuperAdminDto,
-  ): Promise<SuperAdminResource> {
-    // Every call counts toward the per-IP limit, first, so a wrong guess costs the same as a right one.
-    await this.limiter.check(requestIp());
-    const expected = this.config.env.BOOTSTRAP_TOKEN;
-    if (expected === undefined) throw AppException.notFound();
-    if (!bootstrapTokenMatches(token, expected)) throw AppException.forbidden();
-
+  async createFirstSuperAdmin(body: BootstrapSuperAdminDto): Promise<SuperAdminResource> {
     const now = this.clock.now();
     const created = await this.database.transaction({}, async (tx) => {
       // The seat lock is the same one PLT-13 and PLT-14 take, so two bootstrap calls (or one beside PLT-13) cannot both pass.

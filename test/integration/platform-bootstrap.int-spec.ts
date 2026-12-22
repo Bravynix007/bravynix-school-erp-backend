@@ -162,9 +162,28 @@ describe('PLT-49 first Super Admin', () => {
 
   it('lets exactly one of two calls at once make the first Super Admin', async () => {
     await emptyPlatform();
-    const results = await Promise.all([call(person()), call(person())]);
+    let pending: Promise<{ status: number }[]> | undefined;
+    // Two requests in one process do not overlap by themselves, so the test holds the seat lock until both wait on it.
+    await ownerDb.transaction().execute(async (trx) => {
+      await sql`select pg_advisory_xact_lock(hashtextextended('grants:1:platform', 0))`.execute(
+        trx,
+      );
+      pending = Promise.all([call(person()), call(person())]);
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    });
+    const results = await pending!;
     expect(results.map((res) => res.status).toSorted()).toEqual([201, 409]);
     expect(await superAdmins()).toBe(1);
+  });
+
+  it('checks the token before it looks at the body', async () => {
+    await emptyPlatform();
+    for (const token of [null, 'wrong']) {
+      const res = await call({}, token);
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('FORBIDDEN');
+      expect(res.body.errors).toBeFalsy();
+    }
   });
 
   it('asks for both names and a valid email', async () => {
@@ -222,16 +241,24 @@ describe('PLT-49 with no token configured', () => {
     await clearLoginState(ownerDb);
   });
 
-  it('answers 404 NOT_FOUND, token or not', async () => {
+  it('answers 404 NOT_FOUND whatever is sent, as a route that does not exist', async () => {
+    const valid = { email: scratchEmail(), firstName: 'Venkatesh', lastName: 'Prasad' };
     for (const token of [null, TOKEN]) {
-      const req = request(t.app.getHttpServer()).post(PATH);
-      const res = await (token === null ? req : req.set('X-Bootstrap-Token', token)).send({
-        email: scratchEmail(),
-        firstName: 'Venkatesh',
-        lastName: 'Prasad',
-      });
-      expect(res.status).toBe(404);
-      expect(res.body.code).toBe('NOT_FOUND');
+      for (const body of [valid, {}]) {
+        const req = request(t.app.getHttpServer()).post(PATH);
+        const res = await (token === null ? req : req.set('X-Bootstrap-Token', token)).send(body);
+        expect(res.status).toBe(404);
+        expect(res.body.code).toBe('NOT_FOUND');
+        expect(res.body.errors).toBeFalsy();
+      }
     }
+  });
+
+  it('counts nothing toward the per-IP limit, so a flood is not told from one on an unknown path', async () => {
+    const statuses = new Set<number>();
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      statuses.add((await request(t.app.getHttpServer()).post(PATH).send({})).status);
+    }
+    expect([...statuses]).toEqual([404]);
   });
 });

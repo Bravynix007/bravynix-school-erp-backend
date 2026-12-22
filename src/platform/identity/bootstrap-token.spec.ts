@@ -10,8 +10,7 @@ describe('bootstrapTokenMatches', () => {
     expect(bootstrapTokenMatches(expected.toUpperCase(), expected)).toBe(false);
   });
 
-  it('refuses a missing or empty token', () => {
-    expect(bootstrapTokenMatches(undefined, expected)).toBe(false);
+  it('refuses an empty token', () => {
     expect(bootstrapTokenMatches('', expected)).toBe(false);
   });
 });

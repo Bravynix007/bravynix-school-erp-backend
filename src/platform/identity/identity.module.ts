@@ -5,6 +5,7 @@ import { BackgroundMailer } from './background-mailer.js';
 import { AccountDirectory } from './account-directory.js';
 import { AccountRepository } from './account.repository.js';
 import { BootstrapController } from './bootstrap.controller.js';
+import { BootstrapGuard } from './bootstrap.guard.js';
 import { BootstrapService } from './bootstrap.service.js';
 import { PlatformAccountController } from './platform-account.controller.js';
 import { PlatformAccountService } from './platform-account.service.js';
@@ -33,6 +34,7 @@ import { TokenService } from './token.service.js';
   providers: [
     IdentityRepository,
     BootstrapService,
+    BootstrapGuard,
     SessionRepository,
     LoginService,
     MfaRepository,
