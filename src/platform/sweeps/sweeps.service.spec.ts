@@ -6,7 +6,9 @@ import {
   AI_USAGE_KEEP_MONTHS,
   AI_USAGE_MONTHS_AHEAD,
   ATTENDANCE_YEARS_AHEAD,
+  EXPORT_RUN_DAYS,
   FILE_BATCH,
+  IMPORT_RUN_DAYS,
   INBOX_KEEP_DAYS,
   MAX_FILE_BATCHES,
   PARTITIONS_AHEAD,
@@ -21,6 +23,7 @@ function build(batches: DueFile[][] = []) {
     dueFiles: vi.fn<SweepsRepository['dueFiles']>(),
     markDeleted: vi.fn<SweepsRepository['markDeleted']>().mockResolvedValue(true),
     removeImportRuns: vi.fn<SweepsRepository['removeImportRuns']>().mockResolvedValue(3),
+    removeExportRuns: vi.fn<SweepsRepository['removeExportRuns']>().mockResolvedValue(5),
     ensureInboxPartitions: vi.fn<SweepsRepository['ensureInboxPartitions']>().mockResolvedValue(2),
     dropInboxPartitions: vi.fn<SweepsRepository['dropInboxPartitions']>().mockResolvedValue(1),
     ensureAttendancePartitions: vi
@@ -60,6 +63,7 @@ describe('SweepsService.sweep', () => {
       filesExpired: 2,
       filesRemoved: 2,
       importRunsRemoved: 3,
+      exportRunsRemoved: 5,
       answersRemoved: 4,
       inboxPartitionsMade: 2,
       inboxPartitionsDropped: 1,
@@ -145,6 +149,7 @@ describe('SweepsService.sweep', () => {
       filesExpired: 0,
       filesRemoved: 0,
       importRunsRemoved: 3,
+      exportRunsRemoved: 5,
       answersRemoved: 4,
       inboxPartitionsMade: 2,
       inboxPartitionsDropped: 1,
@@ -154,6 +159,15 @@ describe('SweepsService.sweep', () => {
       aiUsagePartitionsMade: 2,
       aiUsagePartitionsDropped: 1,
     });
+  });
+
+  it('removes the import and export runs that finished 7 days ago', async () => {
+    const { service, repository } = build();
+    await service.sweep();
+    expect(IMPORT_RUN_DAYS).toBe(7);
+    expect(EXPORT_RUN_DAYS).toBe(7);
+    expect(repository.removeImportRuns).toHaveBeenCalledWith(IMPORT_RUN_DAYS);
+    expect(repository.removeExportRuns).toHaveBeenCalledWith(EXPORT_RUN_DAYS);
   });
 
   it('makes the partitions of the inboxes ahead, and drops those past their keeping', async () => {

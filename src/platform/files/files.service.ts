@@ -19,6 +19,7 @@ import {
   PURPOSES,
   TICKET_SECONDS,
   FilePurpose,
+  keepUntil,
 } from './file-purposes.js';
 import type { ImportFromUrlDto, RequestUploadDto } from './files.dto.js';
 import { ImageFetcher } from './image-fetcher.js';
@@ -45,7 +46,6 @@ interface UploadTarget {
 
 /** A file never confirmed is swept away after this long (DDD 16.3). */
 const PENDING_HOURS = 24;
-const DAY_MS = 86_400_000;
 
 /** What the client needs to send the file (API design 15.1 step 1). */
 export interface UploadGrant {
@@ -212,13 +212,12 @@ export class FilesService {
       );
       throw new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.FILE_CHECK_FAILED);
     }
-    const keepDays = PURPOSES[file.purpose as FilePurpose]?.keepDays ?? null;
     const ready = await this.database.transaction(tenant, (tx) =>
       this.files.settlePending(tx, fileId, {
         file_status: 2,
         confirmed_at: now,
         checksum_sha256: createHash('sha256').update(bytes).digest(),
-        delete_after: keepDays === null ? null : new Date(now.getTime() + keepDays * DAY_MS),
+        delete_after: keepUntil(file.purpose as FilePurpose, now),
       }),
     );
     if (!ready) throw alreadyConfirmed();
@@ -230,7 +229,7 @@ export class FilesService {
    * they reach (row-level security narrows them); a teacher gets it only where the module that owns the purpose says so
    * (`FileReaders`: their own photo and staff documents, the photos of the students they teach); a parent only for the photo or a document of a child they guard
    * (`FileReaders.parentTenant` names the child, and row-level security shows that child's files and no others). Any
-   * other file, and any file that is not Ready, is 404. The links of purposes that hold documents are written to the
+   * other file, any file that is not Ready and a full Institution export (PLT-52 hands out its link) are 404. The links of purposes that hold documents are written to the
    * audit log before the link is made.
    */
   async download(principal: Principal, fileId: string): Promise<DownloadTicket> {
@@ -242,7 +241,10 @@ export class FilesService {
       const found = await this.files.find(tx, fileId);
       // A purpose nobody registered has no rule that lets anyone fetch it.
       const rule = found && PURPOSES[found.purpose as FilePurpose];
-      if (!found || !rule || found.file_status !== 2) throw AppException.notFound();
+      // An export's link comes from PLT-52 alone (Super Admin), never from here.
+      if (!found || !rule || !rule.openedByFil03 || found.file_status !== 2) {
+        throw AppException.notFound();
+      }
       if (
         !parent &&
         !isAdmin(principal) &&

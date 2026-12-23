@@ -7,13 +7,16 @@ import {
   PURPOSES,
   TICKET_SECONDS,
   UPLOAD_PURPOSE_CODES,
+  keepUntil,
 } from './file-purposes.js';
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
-    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12]);
+    expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13,
+    ]);
   });
 
   it.each([
@@ -58,6 +61,7 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
         keepsName,
         isPublic: purpose === FilePurpose.EventImage || purpose === FilePurpose.AdBanner,
         keepDays: days,
+        openedByFil03: true,
       });
     },
   );
@@ -70,11 +74,35 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       keepsName: true,
       isPublic: false,
       keepDays: null,
+      openedByFil03: true,
     });
     expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.FeeReceiptPdf);
     expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 10, 11, 12,
     ]);
+  });
+
+  it('the full Institution export is made by the worker: a private ZIP, kept 7 days, its links audited and never from FIL-03', () => {
+    expect(PURPOSES[FilePurpose.ExportCsv]).toEqual({
+      contentTypes: ['application/zip'],
+      uploadRoles: [],
+      auditedDownload: true,
+      keepsName: true,
+      isPublic: false,
+      keepDays: 7,
+      openedByFil03: false,
+    });
+    expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.ExportCsv);
+    expect(PURPOSE_CODES.filter((code) => !PURPOSES[code].openedByFil03)).toEqual([
+      FilePurpose.ExportCsv,
+    ]);
+  });
+
+  it('a Ready file is due for the sweep after the days its purpose is kept, or never', () => {
+    const readyAt = new Date('2026-12-23T05:00:00.000Z');
+    expect(keepUntil(FilePurpose.ExportCsv, readyAt)).toEqual(new Date('2026-12-30T05:00:00.000Z'));
+    expect(keepUntil(FilePurpose.ImportCsv, readyAt)).toEqual(new Date('2026-12-30T05:00:00.000Z'));
+    expect(keepUntil(FilePurpose.FeeReceiptPdf, readyAt)).toBeNull();
   });
 
   it('a download link lasts five minutes', () => {

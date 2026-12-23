@@ -83,6 +83,7 @@ import * as m0081 from './2026_12_14_0081_ai_version_triggers.js';
 import * as m0082 from './2026_12_14_0082_ai_cap_notices.js';
 import * as m0083 from './2026_12_15_0083_tenant_logos.js';
 import * as m0084 from './2026_12_23_0084_billing_price_rates_owner_read.js';
+import * as m0085 from './2026_12_23_0085_institution_exports.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -177,6 +178,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_14_0082_ai_cap_notices': m0082,
   '2026_12_15_0083_tenant_logos': m0083,
   '2026_12_23_0084_billing_price_rates_owner_read': m0084,
+  '2026_12_23_0085_institution_exports': m0085,
 };
 
 export const migrationProvider: MigrationProvider = {

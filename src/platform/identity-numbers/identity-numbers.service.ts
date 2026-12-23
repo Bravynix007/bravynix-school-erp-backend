@@ -142,6 +142,21 @@ export class IdentityNumbers {
     });
     return digits;
   }
+
+  /**
+   * The full number for Super Admin's legal export (SDD 13.4). The export as a whole is audited with its reason when it
+   * is started (`exports.start`), so the numbers are not counted or audited one by one; they never leave the worker
+   * except in the export's private file.
+   */
+  openForLegalExport(
+    stored: Pick<ProtectedAadhaar, 'ciphertext' | 'keyVersion'>,
+    slot: IdentitySlot,
+  ): string {
+    if (stored.keyVersion !== this.box.keyVersion) {
+      throw new Error(`No key for version ${stored.keyVersion}`);
+    }
+    return this.box.open(stored.ciphertext, contextOf(slot)).toString('ascii');
+  }
 }
 
 export interface RevealRequest {

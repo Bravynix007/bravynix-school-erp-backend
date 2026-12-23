@@ -7,12 +7,13 @@ import { EventController } from './event.controller.js';
 import { EventRepository } from './event.repository.js';
 import { EventService } from './event.service.js';
 import { HolidayCalendar } from './holiday-calendar.js';
+import { EventsExportTables } from './events.export-tables.js';
 
 /** Events and holidays (PRD 7.12): the calendar of a Society and its Institutions. */
 @Module({
   imports: [FilesModule, MastersModule, AcademicSetupModule, NotificationsModule],
   controllers: [EventController],
-  providers: [EventRepository, EventService, HolidayCalendar],
+  providers: [EventsExportTables, EventRepository, EventService, HolidayCalendar],
   exports: [HolidayCalendar, EventService],
 })
 export class EventsModule {}

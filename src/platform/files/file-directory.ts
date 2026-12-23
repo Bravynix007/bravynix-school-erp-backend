@@ -11,6 +11,7 @@ import {
   PUBLIC_BUCKET,
   PURPOSES,
   TICKET_SECONDS,
+  keepUntil,
   type FilePurpose,
 } from './file-purposes.js';
 import { FilesRepository, isDue } from './files.repository.js';
@@ -117,9 +118,10 @@ export class FileDirectory {
   }
 
   /**
-   * A file the server made itself (a receipt PDF), stored and recorded as Ready in one step, with no uploader. The
-   * object's key is made from `token` (the job that made it), so a job that is claimed again finds the file it made
-   * and makes no second one. The ID of the file.
+   * A file the server made itself (a receipt PDF, an export), stored and recorded as Ready in one step, with no
+   * uploader. The object's key is made from `token` (the job that made it), so a job that is claimed again finds the
+   * file it made and makes no second one. A purpose kept for some days (an export) gets its `delete_after`, so the
+   * file sweep removes it then. The ID of the file.
    */
   async storeMade(
     tx: Tx,
@@ -153,6 +155,7 @@ export class FileDirectory {
       checksum_sha256: createHash('sha256').update(made.bytes).digest(),
       file_status: READY,
       confirmed_at: now,
+      delete_after: keepUntil(made.purpose, now),
     });
     return row.id;
   }
