@@ -38,7 +38,8 @@ In the console, Billing, Budgets and alerts: add a monthly budget with alerts (f
 gcloud sql instances create school-erp-db --database-version=POSTGRES_16 --edition=ENTERPRISE \
   --region=asia-south1 --tier=db-custom-1-3840 --storage-type=SSD --storage-size=20 \
   --storage-auto-increase --backup-start-time=20:30 --enable-point-in-time-recovery \
-  --retained-backups-count=14 --retained-transaction-log-days=7 --deletion-protection
+  --retained-backups-count=14 --retained-transaction-log-days=7 --deletion-protection \
+  --retain-backups-on-delete --final-backup
 # The migration user owns the schema; Cloud SQL makes it a cloudsqlsuperuser, which may create extensions.
 gcloud sql users create erp_migrator --instance=school-erp-db --password='<migrator password>'
 ```

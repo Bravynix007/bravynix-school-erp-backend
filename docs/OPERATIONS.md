@@ -62,10 +62,11 @@ If the trouble began with a deploy, roll back first and investigate after (`DEPL
 
 ## 3. Protect the database, once
 
-Stops the instance, and its backups with it, from being deleted by mistake:
+Stops the instance from being deleted by mistake, and keeps its backups if it is deleted all the same (without this,
+they go with it; the kept backups are charged as backup storage):
 
 ```bash
-gcloud sql instances patch school-erp-db --deletion-protection
+gcloud sql instances patch school-erp-db --deletion-protection --retain-backups-on-delete --final-backup
 ```
 
 ## 4. Restore drill, every quarter
@@ -113,29 +114,92 @@ gcloud run services update api --ingress=internal
 gcloud run worker-pools update worker --instances=0
 ```
 
-Restore into a new instance, choosing the moment just before the damage (UTC):
+Restore into a new instance. For a moment within the last 7 days, choose the one just before the damage (UTC):
 
 ```bash
 gcloud sql instances clone school-erp-db school-erp-restored --point-in-time=<YYYY-MM-DDTHH:MM:SSZ>
 ```
 
-Then choose one:
-
-- **Only some rows are wrong** (a mistaken delete): copy those rows from `school-erp-restored` back into
-  `school-erp-db`, then delete the copy as in the drill.
-- **The database is damaged or lost**: point the app at the new instance.
+- **The zone is down**: add `--preferred-zone=<another zone, for example asia-south1-b>`.
+- **The instance was deleted**: add `--source-instance-deletion-time=<when it was deleted>`. `gcloud sql backups list`
+  (with no `--instance`) shows the backups that were kept and that time.
+- **The moment is more than 7 days back**: only the daily backups are left. Make `school-erp-restored` with the
+  `gcloud sql instances create` command of `DEPLOY_GCP.md` step 2 (with that name), then put a backup into it, which
+  replaces everything the new instance holds:
 
   ```bash
-  for secret in database-url database-migration-url; do
-    gcloud secrets versions access latest --secret=$secret | sed 's|:school-erp-db|:school-erp-restored|' |
-      gcloud secrets versions add $secret --data-file=-
-  done
+  gcloud sql backups list --instance=school-erp-db
+  gcloud sql backups restore <ID> --restore-instance=school-erp-restored --backup-instance=school-erp-db
   ```
 
-  In GitHub, set the `production` environment's `CLOUDSQL_INSTANCE` to
-  `bravynix-school-erp:asia-south1:school-erp-restored`. Check in the console that the new instance has daily backups,
-  point-in-time recovery and deletion protection. Notices queued before the chosen moment and sent after it are sent
-  again.
+Then choose one.
+
+### Only some rows are wrong
+
+Copy those rows from `school-erp-restored` back into `school-erp-db`. Row-level security hides most rows even from
+`erp_migrator`, which owns the tables: a plain `select` answers with nothing and an insert is refused, so the rows look
+lost when they are not. The owner may switch that off for itself, table by table. The app signs in as `erp_app`, which
+stays bound by it throughout.
+
+In Cloud Shell, start the Cloud SQL Auth Proxy for both instances (if `cloud-sql-proxy` is not found, install it first:
+<https://docs.cloud.google.com/sql/docs/postgres/connect-auth-proxy>):
+
+```bash
+cloud-sql-proxy --port 5433 bravynix-school-erp:asia-south1:school-erp-restored &
+cloud-sql-proxy --port 5434 bravynix-school-erp:asia-south1:school-erp-db &
+read -rsp 'erp_migrator password: ' PGPASSWORD && export PGPASSWORD
+FROM="host=localhost port=5433 dbname=school_erp user=erp_migrator"
+TO="host=localhost port=5434 dbname=school_erp user=erp_migrator"
+
+# copy_rows <table> <which rows>. Production changes in one transaction: all of it, or nothing.
+copy_rows() {
+  local table=$1 rows=$2 columns
+  columns=$(psql "$FROM" -Atc "select string_agg(quote_ident(column_name), ',' order by ordinal_position)
+    from information_schema.columns
+    where table_schema = 'public' and table_name = '$table' and is_generated = 'NEVER'")
+  # The copy is thrown away afterwards, so it can stay switched off there.
+  psql "$FROM" -v ON_ERROR_STOP=1 -q -c "alter table $table no force row level security" \
+    -c "\copy (select $columns from $table where $rows) to '$table.csv' csv"
+  psql "$TO" -v ON_ERROR_STOP=1 <<SQL
+begin;
+alter table $table no force row level security;
+\copy $table ($columns) from '$table.csv' csv
+alter table $table force row level security;
+commit;
+SQL
+}
+```
+
+Then call it once for each table, a parent before its children (a student before their enrolments, a fee account
+before its receipts). For one student and one receipt:
+
+```bash
+copy_rows students "id = '<student id>'"
+copy_rows fee_receipts "id = '<receipt id>'"
+rm ./*.csv   # they hold personal data
+```
+
+`COPY 1` under each says one row went in; `COPY 0` says the condition matched nothing in the copy. A row that still
+exists stops the insert with a duplicate key and changes nothing. Then check what the app works out from those rows,
+such as a fee account's paid amount, and delete the copy as in the drill.
+
+### The database is damaged or lost
+
+Point the app at the new instance:
+
+```bash
+for secret in database-url database-migration-url; do
+  gcloud secrets versions access latest --secret=$secret | sed 's|:school-erp-db|:school-erp-restored|' |
+    gcloud secrets versions add $secret --data-file=-
+done
+```
+
+In GitHub, set the `production` environment's `CLOUDSQL_INSTANCE` to
+`bravynix-school-erp:asia-south1:school-erp-restored`. Check in the console that the new instance has daily backups,
+point-in-time recovery and deletion protection (section 3). Notices queued before the chosen moment and sent after it
+are sent again.
+
+### Then, either way
 
 Run the Deploy workflow, which also sets the worker back to one instance. Then open the API again, sign in, and check
 a few records:
