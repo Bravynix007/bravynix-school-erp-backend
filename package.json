@@ -32,6 +32,7 @@
     "demo:reset": "tsx src/cli/demo-reset.ts",
     "demo:api": "nest build && node --env-file=demo.env dist/main.js",
     "demo:worker": "nest build && node --env-file=demo.env dist/worker.js",
+    "load:seed": "tsx src/cli/load-seed.ts",
     "openapi": "nest build && node dist/cli/openapi.js",
     "policies": "nest build && node dist/cli/policies.js"
   },
