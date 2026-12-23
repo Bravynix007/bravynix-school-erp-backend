@@ -6,6 +6,7 @@ import {
   ATTENDANCE_YEARS_AHEAD,
   FILE_BATCH,
   DOCUMENT_FILE_DAYS,
+  EXPORT_RUN_DAYS,
   IMPORT_RUN_DAYS,
   INBOX_KEEP_DAYS,
   MAX_FILE_BATCHES,
@@ -24,6 +25,8 @@ export interface SweepReport {
   filesRemoved: number;
   /** Import runs removed. */
   importRunsRemoved: number;
+  /** Full Institution export runs removed. */
+  exportRunsRemoved: number;
   /** Stored answers of `idempotency_keys` past their 24 hours. */
   answersRemoved: number;
   /** Monthly partitions of the inboxes made ahead of time. */
@@ -61,6 +64,7 @@ export class SweepsService {
       filesExpired: 0,
       filesRemoved: 0,
       importRunsRemoved: 0,
+      exportRunsRemoved: 0,
       answersRemoved: 0,
       inboxPartitionsMade: 0,
       inboxPartitionsDropped: 0,
@@ -76,6 +80,9 @@ export class SweepsService {
     report.filesRemoved = await this.part('remove files', () => this.removeDueFiles());
     report.importRunsRemoved = await this.part('remove import runs', () =>
       this.sweeps.removeImportRuns(IMPORT_RUN_DAYS),
+    );
+    report.exportRunsRemoved = await this.part('remove export runs', () =>
+      this.sweeps.removeExportRuns(EXPORT_RUN_DAYS),
     );
     report.answersRemoved = await this.part('expire stored answers', () =>
       this.idempotency.sweepExpired(),

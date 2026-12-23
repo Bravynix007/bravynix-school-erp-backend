@@ -76,6 +76,7 @@ import { StudentController } from './student.controller.js';
 import { StudentRepository } from './student.repository.js';
 import { StudentService } from './student.service.js';
 import { TeachingAssignmentController } from './teaching-assignment.controller.js';
+import { PeopleExportTables } from './people.export-tables.js';
 
 /**
  * People (PRD 7.5, 7.6): the staff of a Society, and later its students and their guardians. Global so that Academic
@@ -110,6 +111,7 @@ import { TeachingAssignmentController } from './teaching-assignment.controller.j
     ImportController,
   ],
   providers: [
+    PeopleExportTables,
     HomeCounts,
     StaffRepository,
     StaffContext,

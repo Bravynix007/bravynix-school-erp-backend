@@ -19,6 +19,8 @@ export const FilePurpose = {
   EventImage: 10,
   AdBanner: 11,
   ImportCsv: 12,
+  /** The full Institution export: one ZIP of CSV files, made by the worker (PLT-38). */
+  ExportCsv: 13,
 } as const;
 export type FilePurpose = (typeof FilePurpose)[keyof typeof FilePurpose];
 
@@ -33,8 +35,13 @@ export interface PurposeRule {
   keepsName: boolean;
   /** The file is meant to be seen by anyone: it sits in the public bucket and has an address (DDD 16.1, 16.2). */
   isPublic: boolean;
-  /** Days an import is kept before the sweep removes it; none for the rest. */
+  /** Days an import or an export is kept before the sweep removes it; none for the rest. */
   keepDays: number | null;
+  /**
+   * FIL-03 may hand out a link to it. An export holds a whole Institution and is Super Admin's alone: its link comes
+   * from PLT-52, never from FIL-03, which an Owner or Admin of that Institution could call.
+   */
+  openedByFil03: boolean;
 }
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
@@ -49,6 +56,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: true,
     keepDays: null,
+    openedByFil03: true,
   },
   // Set by INS-11, which the Owner and the Institution's Admins may call.
   [FilePurpose.InstitutionLogo]: {
@@ -58,6 +66,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: true,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.StudentPhoto]: {
     contentTypes: IMAGE_TYPES,
@@ -66,6 +75,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: false,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.StaffPhoto]: {
     contentTypes: IMAGE_TYPES,
@@ -75,6 +85,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: false,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.StudentDocument]: {
     contentTypes: DOCUMENT_TYPES,
@@ -83,6 +94,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: true,
     isPublic: false,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.StaffDocument]: {
     contentTypes: DOCUMENT_TYPES,
@@ -91,6 +103,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: true,
     isPublic: false,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.PaymentProof]: {
     contentTypes: DOCUMENT_TYPES,
@@ -99,6 +112,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: false,
     keepDays: null,
+    openedByFil03: true,
   },
   // Made by the worker from a frozen receipt (DDD 16.2): nobody uploads it, and it is read through FEE-15.
   [FilePurpose.FeeReceiptPdf]: {
@@ -108,6 +122,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: true,
     isPublic: false,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.EventImage]: {
     contentTypes: IMAGE_TYPES,
@@ -116,6 +131,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: true,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.AdBanner]: {
     contentTypes: IMAGE_TYPES,
@@ -124,6 +140,7 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: true,
     keepDays: null,
+    openedByFil03: true,
   },
   [FilePurpose.ImportCsv]: {
     contentTypes: ['text/csv'],
@@ -132,6 +149,17 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: true,
     isPublic: false,
     keepDays: 7,
+    openedByFil03: true,
+  },
+  // Made by the worker for PLT-38 (DDD 16.2): private, kept 7 days, read only through PLT-52, every link audited.
+  [FilePurpose.ExportCsv]: {
+    contentTypes: ['application/zip'],
+    uploadRoles: [],
+    auditedDownload: true,
+    keepsName: true,
+    isPublic: false,
+    keepDays: 7,
+    openedByFil03: false,
   },
 };
 
@@ -141,6 +169,14 @@ export const PURPOSE_CODES = Object.keys(PURPOSES).map(Number) as FilePurpose[];
 export const UPLOAD_PURPOSE_CODES = PURPOSE_CODES.filter(
   (code) => PURPOSES[code].uploadRoles.length > 0,
 );
+
+const DAY_MS = 86_400_000;
+
+/** When a Ready file of the purpose is due for the sweep: `keepDays` after `readyAt`, or never (null). */
+export function keepUntil(purpose: FilePurpose, readyAt: Date): Date | null {
+  const days = PURPOSES[purpose]?.keepDays ?? null;
+  return days === null ? null : new Date(readyAt.getTime() + days * DAY_MS);
+}
 
 /** How long a download link and an upload ticket last (API design 15.1, 15.3). */
 export const TICKET_SECONDS = 300;

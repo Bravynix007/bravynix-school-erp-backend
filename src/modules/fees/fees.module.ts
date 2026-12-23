@@ -28,6 +28,7 @@ import { FeeStructureController } from './fee-structure.controller.js';
 import { FeeStructureRepository } from './fee-structure.repository.js';
 import { FeeStructureService } from './fee-structure.service.js';
 import { ReceiptPdfProcessor } from './receipt-pdf.processor.js';
+import { FeesExportTables } from './fees.export-tables.js';
 
 /** Fees (PRD 8): the fee structures of each Institution's academic year and the accounts of the students they bill. */
 @Module({
@@ -47,6 +48,7 @@ import { ReceiptPdfProcessor } from './receipt-pdf.processor.js';
     FeePaymentController,
   ],
   providers: [
+    FeesExportTables,
     FeeStructureRepository,
     FeeAccountRepository,
     FeeAccountSync,

@@ -43,6 +43,10 @@ import { createTestApp, type TestApp } from '../support/test-app.js';
 const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
 
 const world = (key: string) => societies.find((s) => s.key === key)!;
+// A full Institution export run asked by Super Admin (PLT-38), as the migrator writes it.
+const exportOf = (institution: (typeof institutions)[number]) => sql`
+  insert into export_runs (society_id, institution_id, export_type, created_by)
+  select society_id, id, 4, ${personaByKey('SA1').id} from institutions where id = ${institution.id}`;
 const inst = (key: string) => institutions.find((i) => i.key === key)!;
 const [socA, socB] = [world('A'), world('B')];
 const [a1, a2, b1] = [inst('A1'), inst('A2'), inst('B1')];
@@ -93,7 +97,7 @@ const tenantTables = async () => {
         and a.attname = 'institution_id' and not a.attisdropped) as "hasInstitution"
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
-      and c.relname <> all (array['role_assignments', 'auth_sessions', 'access_blocks', 'institution_price_rates', 'platform_dues', 'number_sequences', 'ai_chat_messages', 'ai_usage_events', 'ai_question_reservations', 'ai_cap_notices'])
+      and c.relname <> all (array['role_assignments', 'auth_sessions', 'access_blocks', 'institution_price_rates', 'platform_dues', 'export_runs', 'number_sequences', 'ai_chat_messages', 'ai_usage_events', 'ai_question_reservations', 'ai_cap_notices'])
       and (c.relname = 'societies' or exists (
         select 1 from pg_attribute a where a.attrelid = c.oid
           and a.attname ~ '(^|_)(society|institution)_id$' and not a.attisdropped))
@@ -446,6 +450,35 @@ describe('tenant isolation', () => {
           await sql`alter table platform_dues no force row level security`.execute(tx);
           await sql`delete from platform_dues where invoice_no like 'ISO/%'`.execute(tx);
           await sql`alter table platform_dues force row level security`.execute(tx);
+        });
+      }
+    });
+
+    // Full Institution exports are Super Admin's alone (PLT-38, migration 0085): not even the Owner of the Institution
+    // reads a run, because a legal export holds the Aadhaar numbers.
+    it('shows Super Admin every export run, and an Owner, an admin or a request with no tenant none', async () => {
+      await ownerDb.transaction().execute(async (tx) => {
+        await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+        for (const institution of [a1, b1]) await exportOf(institution).execute(tx);
+      });
+      try {
+        const runs = (tenant: TenantContext) => visible('export_runs', tenant);
+        expect((await runs({ roleCode: 1 })).map((row) => row.institution_id).toSorted()).toEqual(
+          [a1.id, b1.id].toSorted(),
+        );
+        expect(
+          await runs({ societyId: socA.id, roleCode: 2, institutionIds: [a1.id, a2.id] }),
+        ).toEqual([]);
+        expect(await runs({ societyId: socA.id, roleCode: 3, institutionIds: [a1.id] })).toEqual(
+          [],
+        );
+        expect(await runs({})).toEqual([]);
+      } finally {
+        await ownerDb.transaction().execute(async (tx) => {
+          await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+          await sql`delete from export_runs where institution_id in (${a1.id}, ${b1.id})`.execute(
+            tx,
+          );
         });
       }
     });

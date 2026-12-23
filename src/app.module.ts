@@ -27,6 +27,7 @@ import { PlatformDashboardModule } from './modules/platform-dashboard/index.js';
 import { AuditModule } from './platform/audit/audit.module.js';
 import { DatabaseModule } from './platform/database/database.module.js';
 import { EmailModule } from './platform/email/email.module.js';
+import { ExportsModule } from './platform/exports/index.js';
 import { FilesModule } from './platform/files/index.js';
 import { NotificationsModule } from './platform/notifications/index.js';
 import { IdentityNumbersModule } from './platform/identity-numbers/index.js';
@@ -95,6 +96,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     JobsModule,
     SweepsModule,
     IdentityNumbersModule,
+    ExportsModule,
     HealthModule,
     // Platform modules (Notifications) are registered here as they are built.
     // Business modules are registered here as they are built.

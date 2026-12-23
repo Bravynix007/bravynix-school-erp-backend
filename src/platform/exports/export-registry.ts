@@ -1,0 +1,84 @@
+import { Injectable } from '@nestjs/common';
+import type { RawBuilder, SqlBool } from 'kysely';
+
+/** The Institution an export is of. */
+export interface ExportScope {
+  societyId: string;
+  institutionId: string;
+}
+
+/**
+ * Columns a legal export adds to a table, worked out from columns that are never written themselves: the Aadhaar
+ * number, opened from its sealed bytes (SDD 13.4).
+ */
+export interface ExportReveal {
+  /** Columns read for `value` and left out of the file. */
+  reads: readonly string[];
+  /** The columns `value` adds, after the table's own. */
+  writes: readonly string[];
+  value(row: Readonly<Record<string, unknown>>): Record<string, string | null>;
+}
+
+/** One table of a module, as the full Institution export writes it: one CSV file named after the table. */
+export interface ExportTable {
+  table: string;
+  /**
+   * Which rows are the Institution's: by default `institution_id` is the Institution. A table of the whole Society
+   * names its own rule (the staff who work at the Institution, the Society's subjects).
+   */
+  rows?: (scope: ExportScope) => RawBuilder<SqlBool>;
+  /** Columns never written: keys of the store, a search column made from others. Binary columns never are. */
+  omit?: readonly string[];
+  /** Columns written only in a legal export (sensitivity R, DDD 15.5). */
+  sensitive?: readonly string[];
+  /** Columns only a legal export adds. */
+  reveal?: ExportReveal;
+}
+
+/** A table the export writes, with the module that owns it. */
+export interface RegisteredTable extends ExportTable {
+  module: string;
+}
+
+/**
+ * What the full Institution export holds (PLT-38, plan decision 2). Each module names its own tables when it starts
+ * (SDD 9.3 rule 1: a module owns its tables): the ones the export writes, and the ones it leaves out with the reason
+ * (the job queue, today's AI chats). A table of an Institution that no module names is caught by the integration test,
+ * so a new table is never left out, or written, without a decision.
+ */
+@Injectable()
+export class ExportRegistry {
+  private readonly written = new Map<string, RegisteredTable>();
+  private readonly left = new Map<string, { module: string; reason: string }>();
+
+  add(
+    module: string,
+    tables: readonly ExportTable[],
+    leftOut: Readonly<Record<string, string>> = {},
+  ): void {
+    for (const table of tables) {
+      this.claim(table.table);
+      this.written.set(table.table, { ...table, module });
+    }
+    for (const [table, reason] of Object.entries(leftOut)) {
+      this.claim(table);
+      this.left.set(table, { module, reason });
+    }
+  }
+
+  /** The tables the export writes, by name, so the files of the ZIP come in a fixed order. */
+  tables(): RegisteredTable[] {
+    return [...this.written.values()].toSorted((a, b) => a.table.localeCompare(b.table));
+  }
+
+  /** Every table a module has decided on, written or left out. */
+  decided(): Set<string> {
+    return new Set([...this.written.keys(), ...this.left.keys()]);
+  }
+
+  private claim(table: string): void {
+    if (this.written.has(table) || this.left.has(table)) {
+      throw new Error(`The export already has a rule for the table ${table}`);
+    }
+  }
+}

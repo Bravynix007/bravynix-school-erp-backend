@@ -6,11 +6,12 @@ import { AcademicSetupModule } from '../academic-setup/index.js';
 import { AnnouncementController } from './announcement.controller.js';
 import { AnnouncementRepository } from './announcement.repository.js';
 import { AnnouncementService } from './announcement.service.js';
+import { AnnouncementsExportTables } from './announcements.export-tables.js';
 
 /** Announcements (PRD 7.17): one-way messages from admins and teachers to the people of a school. */
 @Module({
   imports: [AcademicSetupModule, IdempotencyModule, IdentityModule, NotificationsModule],
   controllers: [AnnouncementController],
-  providers: [AnnouncementRepository, AnnouncementService],
+  providers: [AnnouncementsExportTables, AnnouncementRepository, AnnouncementService],
 })
 export class AnnouncementsModule {}

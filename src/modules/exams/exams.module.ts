@@ -28,6 +28,7 @@ import { RecentResultsService } from './recent-results.service.js';
 import { StudentResultService } from './student-result.service.js';
 import { ResultService } from './result.service.js';
 import { SectionResults } from './result-section.js';
+import { ExamsExportTables } from './exams.export-tables.js';
 
 /** Exams and results (PRD 7.11): the grade bands of each Institution, its exams and their papers. */
 @Module({
@@ -42,6 +43,7 @@ import { SectionResults } from './result-section.js';
     StudentResultController,
   ],
   providers: [
+    ExamsExportTables,
     GradeBandRepository,
     GradeBandService,
     ExamRepository,

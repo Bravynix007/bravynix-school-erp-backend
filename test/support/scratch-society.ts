@@ -4,7 +4,7 @@ import { sql, type Kysely } from 'kysely';
  * Scratch Societies for tests that need a real one to point a grant at. The
  * tenant roots force row-level security even on their owner and have no DELETE
  * policy, so writing is done as Super Admin and removing needs the force lifted
- * for the length of one transaction. Institutions, blocks, rates, dues and the sessions acting in it go with their Society.
+ * for the length of one transaction. Institutions, blocks, rates, dues, export runs and the sessions acting in it go with their Society.
  */
 export async function createScratchSociety(db: Kysely<unknown>, id: string): Promise<void> {
   await db.transaction().execute(async (tx) => {
@@ -31,6 +31,7 @@ export async function removeScratchSocieties(
     await sql`alter table institution_class_categories no force row level security`.execute(tx);
     await sql`alter table files no force row level security`.execute(tx);
     await sql`alter table import_runs no force row level security`.execute(tx);
+    await sql`alter table export_runs no force row level security`.execute(tx);
     await sql`alter table staff_members no force row level security`.execute(tx);
     await sql`alter table staff_educations no force row level security`.execute(tx);
     await sql`alter table staff_emergency_contacts no force row level security`.execute(tx);
@@ -90,6 +91,7 @@ export async function removeScratchSocieties(
       tx,
     );
     await sql`delete from import_runs where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from export_runs where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from jobs where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`
       delete from attendance_exceptions where institution_id in
@@ -176,6 +178,7 @@ export async function removeScratchSocieties(
     await sql`delete from societies where id in (${sql.join(ids)})`.execute(tx);
     await sql`alter table files force row level security`.execute(tx);
     await sql`alter table import_runs force row level security`.execute(tx);
+    await sql`alter table export_runs force row level security`.execute(tx);
     await sql`alter table staff_members force row level security`.execute(tx);
     await sql`alter table staff_educations force row level security`.execute(tx);
     await sql`alter table staff_emergency_contacts force row level security`.execute(tx);

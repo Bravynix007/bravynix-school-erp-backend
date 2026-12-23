@@ -11,6 +11,7 @@ describe('SweepsRunner.runUntil', () => {
       filesExpired: 0,
       filesRemoved: 0,
       importRunsRemoved: 0,
+      exportRunsRemoved: 0,
       answersRemoved: 0,
       inboxPartitionsMade: 0,
       inboxPartitionsDropped: 0,

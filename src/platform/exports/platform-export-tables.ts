@@ -1,0 +1,42 @@
+import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { sql } from 'kysely';
+import { ExportRegistry } from './export-registry.js';
+
+/**
+ * The platform's own tables in the full Institution export. Tenancy, Identity, Files and Audit sit below Exports and
+ * cannot register themselves without a cycle, so Exports names their tables: the Institution's row and its classes on
+ * offer, the role grants, the list of its files (by name; the objects stay out, plan decision 2) and its audit trail
+ * (without the caller's address and browser, which no endpoint returns either, API design 20.3). The job queue, stored
+ * answers, counters, inboxes, access blocks and the export runs themselves are the platform's machinery.
+ */
+@Injectable()
+export class PlatformExportTables implements OnModuleInit {
+  constructor(private readonly registry: ExportRegistry) {}
+
+  onModuleInit(): void {
+    this.registry.add(
+      'platform',
+      [
+        { table: 'institutions', rows: (scope) => sql<boolean>`id = ${scope.institutionId}` },
+        { table: 'institution_class_categories' },
+        { table: 'role_assignments' },
+        {
+          table: 'files',
+          // Earlier exports are not part of the Institution's data.
+          rows: (scope) => sql<boolean>`institution_id = ${scope.institutionId} and purpose <> 13`,
+          omit: ['storage_bucket', 'object_key'],
+        },
+        { table: 'audit_logs', omit: ['ip_address', 'user_agent'] },
+      ],
+      {
+        access_blocks: 'Super Admin controls on access, not the school’s data',
+        export_runs: 'The record of the exports themselves',
+        idempotency_keys: 'Stored answers of retried requests, kept 24 hours',
+        inbox_items: 'Each person’s copies of notices, which the source records already hold',
+        jobs: 'The work queue of the worker',
+        number_sequences:
+          'Counters for receipt and admission numbers; the numbers are on their records',
+      },
+    );
+  }
+}
