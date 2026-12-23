@@ -10,7 +10,7 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['test/integration/**/*.int-spec.ts'],
-    setupFiles: ['./test/support/setup-env.ts'],
+    setupFiles: ['./test/support/setup-env.ts', './test/support/connection-guard.ts'],
     fileParallelism: false,
     testTimeout: 30_000,
   },

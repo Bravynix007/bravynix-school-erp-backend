@@ -24,7 +24,7 @@ export class PeopleEventPeople extends EventPeople {
     institutionId: string | null,
   ): Promise<readonly string[]> {
     const [admins, staff] = await Promise.all([
-      this.grants.adminIdsOf(societyId, institutionId),
+      this.grants.adminIdsOf(societyId, institutionId, tx),
       this.staff.activeUserIds(tx, institutionId),
     ]);
     return [...new Set([...admins, ...staff])];

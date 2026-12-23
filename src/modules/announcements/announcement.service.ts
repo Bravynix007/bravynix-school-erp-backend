@@ -139,7 +139,9 @@ export class AnnouncementService {
         const delivery = await this.deliveryOf(tx, principal, scope, body, sectionInstitution);
         const id = newId();
         const now = this.clock.now();
-        const sender = (await this.persons.describe([principal.personId])).get(principal.personId);
+        const sender = (await this.persons.describe([principal.personId], tx)).get(
+          principal.personId,
+        );
         const senderName = sender?.displayName ?? '';
         const groups = delivery.groups.map((group) => ({
           institutionId: group.institutionId,

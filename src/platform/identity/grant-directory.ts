@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { sql, type ExpressionBuilder } from 'kysely';
 import { containsPattern, type SortKey } from '../../common/pagination/pagination.js';
-import { DatabaseService, type Database, type Tx } from '../database/index.js';
+import { DatabaseService, type Database, type Db, type Tx } from '../database/index.js';
 import { reportedStatus, SessionEndReason } from './auth-codes.js';
 import { personName } from './person-name.js';
 import { SessionRepository, type GuardedChild } from './session.repository.js';
@@ -9,6 +9,7 @@ import { SessionRepository, type GuardedChild } from './session.repository.js';
 /**
  * What the Identity module tells other modules about a person's grants. The
  * `role_assignments` table stays private to Identity (SDD 9.3 rule 1).
+ * A caller that holds a transaction passes it as `db`, so the lookup does not take a second pool connection.
  */
 @Injectable()
 export class GrantDirectory {
@@ -39,8 +40,12 @@ export class GrantDirectory {
    * The Society's Owners and the Admins of one Institution (of every Institution of the Society when `institutionId`
    * is null), ids only, each once: whom a notice to the Society's administrators reaches.
    */
-  async adminIdsOf(societyId: string, institutionId: string | null): Promise<string[]> {
-    return (await this.adminsOf(societyId, institutionId)).map((admin) => admin.userId);
+  async adminIdsOf(
+    societyId: string,
+    institutionId: string | null,
+    db: Db = this.database.db,
+  ): Promise<string[]> {
+    return (await this.adminsOf(societyId, institutionId, db)).map((admin) => admin.userId);
   }
 
   /**
@@ -50,8 +55,9 @@ export class GrantDirectory {
   async adminsOf(
     societyId: string,
     institutionId: string | null,
+    db: Db = this.database.db,
   ): Promise<{ userId: string; roleCode: number; staffMemberId: string | null }[]> {
-    const rows = await this.database.db
+    const rows = await db
       .selectFrom('role_assignments')
       .select(['user_id', 'role_code', 'staff_member_id'])
       .where('society_id', '=', societyId)
@@ -133,13 +139,17 @@ export class GrantDirectory {
    * record and the extra ones a Society Owner assigned (PRD 4, STF-10). Both come through definer functions, because
    * the caller's tenant is not narrowed to the person yet.
    */
-  async staffInstitutionIds(userId: string, societyId: string): Promise<string[]> {
+  async staffInstitutionIds(
+    userId: string,
+    societyId: string,
+    db: Db = this.database.db,
+  ): Promise<string[]> {
     const { rows: homes } = await sql<{ home_institution_id: string }>`
       select home_institution_id from app_staff_roles(${userId}) where society_id = ${societyId}
-    `.execute(this.database.db);
+    `.execute(db);
     const { rows: extras } = await sql<{ id: string }>`
       select i.id from app_staff_extra_institutions(${societyId}::uuid, ${userId}::uuid) as i(id)
-    `.execute(this.database.db);
+    `.execute(db);
     return [
       ...new Set([...homes.map((row) => row.home_institution_id), ...extras.map((row) => row.id)]),
     ];
