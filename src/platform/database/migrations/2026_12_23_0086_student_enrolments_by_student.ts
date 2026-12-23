@@ -12,5 +12,9 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+  // Production migrations only add (SDD 16.6).
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to drop ix_student_enrolments_student in production');
+  }
   await sql`drop index ix_student_enrolments_student`.execute(db);
 }
