@@ -49,7 +49,7 @@ describe('MarksSheetNotifier.tell', () => {
   it('tells the Owners and Admins the grants name, except the person who did it', async () => {
     const t = build({ admins: ['owner-1', 'admin-1', 'admin-2', 'teacher-1'] });
     await t.notifier.tell(tx, 'submitted', sheet, paper, exam, 'teacher-1');
-    expect(t.adminIdsOf).toHaveBeenCalledWith('society-1', 'inst-1');
+    expect(t.adminIdsOf).toHaveBeenCalledWith('society-1', 'inst-1', tx);
     expect(t.notified).toHaveLength(1);
     expect(t.notified[0]).toMatchObject({
       sourceKey: 'marks-submitted:sheet-1',

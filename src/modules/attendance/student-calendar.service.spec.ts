@@ -275,7 +275,7 @@ describe('StudentCalendarService.day', () => {
       '2026-11-03',
     );
     expect(t.names).toHaveBeenCalledWith(expect.anything(), ['section-1']);
-    expect(t.describe).toHaveBeenCalledWith(['person-1']);
+    expect(t.describe).toHaveBeenCalledWith(['person-1'], expect.anything());
     expect(day).toMatchObject({
       date: '2026-11-03',
       dayStatus: 'absent',
@@ -291,7 +291,7 @@ describe('StudentCalendarService.day', () => {
     expect(t.names).not.toHaveBeenCalled();
     const unmarked = await t.service.day(principal, 'student-1', '2026-11-09');
     expect(unmarked).toMatchObject({ dayStatus: 'not_marked', markedBy: null });
-    expect(t.describe).toHaveBeenLastCalledWith([null]);
+    expect(t.describe).toHaveBeenLastCalledWith([null], expect.anything());
   });
 
   it('is 422 OUTSIDE_ACADEMIC_YEAR for a day no year holds', async () => {

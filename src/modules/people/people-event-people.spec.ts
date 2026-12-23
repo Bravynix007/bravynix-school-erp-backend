@@ -43,7 +43,7 @@ describe('PeopleEventPeople', () => {
       'admin-1',
       'teacher-1',
     ]);
-    expect(t.adminIdsOf).toHaveBeenCalledWith('society-1', 'inst-1');
+    expect(t.adminIdsOf).toHaveBeenCalledWith('society-1', 'inst-1', tx);
     expect(t.activeUserIds).toHaveBeenCalledWith(tx, 'inst-1');
   });
 

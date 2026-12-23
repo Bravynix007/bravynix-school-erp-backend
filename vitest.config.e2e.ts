@@ -8,6 +8,6 @@ export default defineConfig({
     globals: true,
     root: './',
     include: ['test/e2e/**/*.e2e-spec.ts'],
-    setupFiles: ['./test/support/setup-env.ts'],
+    setupFiles: ['./test/support/setup-env.ts', './test/support/connection-guard.ts'],
   },
 });

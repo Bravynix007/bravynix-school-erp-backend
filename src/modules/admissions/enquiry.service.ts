@@ -479,7 +479,7 @@ export class EnquiryService {
       ]);
     }
     if (staff.status !== 1) throw AppException.referenceInactive('assignedStaffMemberId');
-    const reach = await this.grants.staffInstitutionIds(staff.user_id, societyId);
+    const reach = await this.grants.staffInstitutionIds(staff.user_id, societyId, tx);
     if (!reach.includes(institutionId)) {
       throw AppException.validation([
         fieldError('assignedStaffMemberId', FieldErrorCode.INVALID_VALUE),

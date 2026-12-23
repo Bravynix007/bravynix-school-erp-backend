@@ -140,6 +140,7 @@ export class ResultPublicationService {
     const students = result.students.filter((student) => student.percentage !== null);
     const people = await this.people.describe(
       result.papers.flatMap((paper) => (paper.lockedBy === null ? [] : [paper.lockedBy])),
+      tx,
     );
     const verifiers = new Map([...people].map(([id, person]) => [id, person.displayName]));
     const publication = await this.publications.insert(tx, {

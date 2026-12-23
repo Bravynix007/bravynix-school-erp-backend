@@ -221,7 +221,7 @@ export class AiReportService {
           names: await this.institutions.names(tx, [
             ...new Set(page.items.map((row) => row.institution_id)),
           ]),
-          people: await this.people.describe(peopleOfReports(page.items)),
+          people: await this.people.describe(peopleOfReports(page.items), tx),
         };
       },
     );

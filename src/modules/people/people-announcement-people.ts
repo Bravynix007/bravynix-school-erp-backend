@@ -38,7 +38,7 @@ export class PeopleAnnouncementPeople extends AnnouncementPeople {
    */
   async adminUserIds(tx: Tx, societyId: string, institutionId: string): Promise<readonly string[]> {
     const [admins, staffBlocked, ownersBlocked] = await Promise.all([
-      this.grants.adminsOf(societyId, institutionId),
+      this.grants.adminsOf(societyId, institutionId, tx),
       sectionBlocked(tx, { societyId, institutionId }, BlockSection.Staff),
       sectionBlocked(tx, { societyId, institutionId: null }, BlockSection.Owners),
     ]);
