@@ -23,7 +23,7 @@ import { writeNotificationsSeed } from '../seeds/notifications-seed.js';
 import { writeStaffSeed, writeStudentSeed } from '../seeds/people-seed.js';
 import { writeIdentitySeed } from '../seeds/identity-seed.js';
 import { children, institutions, personas, societies } from '../seeds/two-worlds.js';
-import { assertSeedable } from './seed-guard.js';
+import { assertLocalServer, assertSeedable } from './seed-guard.js';
 
 type SeedWriter = (db: Kysely<unknown>) => Promise<void>;
 
@@ -73,7 +73,7 @@ export const SCENARIOS: Record<string, Scenario> = {
 
 /**
  * Writes a named data set into a local or test database, in one transaction. Refused in staging and production,
- * and for any non-local host.
+ * for any non-local host and for a Cloud SQL server.
  */
 export async function seedScenario(
   name: string,
@@ -85,10 +85,10 @@ export async function seedScenario(
     throw new Error(`Unknown scenario "${name}". Use one of: ${Object.keys(SCENARIOS).join(', ')}`);
   assertSeedable(url, nodeEnv);
 
-  const db = new Kysely<unknown>({
-    dialect: new PostgresDialect({ pool: createPool(url, 1, 60_000) }),
-  });
+  const pool = createPool(url, 1, 60_000);
+  const db = new Kysely<unknown>({ dialect: new PostgresDialect({ pool }) });
   try {
+    await assertLocalServer(pool);
     const migrated = await sql<{ count: number }>`
       select count(*)::int as count from information_schema.tables where table_name = 'schema_migrations'
     `.execute(db);
