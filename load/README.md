@@ -9,28 +9,29 @@ data. It records payments, attendance and marks, so it never runs against produc
 | Its bursts, launch (NFR-02) | 25                | 4 min    |
 | Headroom                    | 100               | 2 min    |
 
-The mix, by share of requests: parents opening the app 78% (home, unread count, attendance, diary, fees), teacher home
-7%, attendance submitted 4%, marks saved 4%, payments taken 3%, Chat Buddy 2% and sign-in renewed 2%, plus 15 sign-in
+The mix, by share of requests: parents opening the app 76% (home, unread count, attendance, diary, fees), teacher home
+7%, the office's student list and search 2%, attendance submitted 4%, marks saved 4%, payments taken 3%, Chat Buddy 2% and sign-in renewed 2%, plus 15 sign-in
 codes a minute. The pass mark is 95% of calls under 500 ms and under 1% failed, up to 25 a second (NFR-05); 100 a second
 is measured, not judged.
 
 ## The data
 
-`npm run load:seed` fills an empty database named `school_erp_load`, and nothing else: 20 Institutions, 15,000 students
-(NFR-01) with a parent login each, 500 sections with a teacher each, eight weeks of attendance and diary, fees and one
-exam paper a section. It also signs in the people the test uses and writes their tokens to `load/data.json` (not
-committed). Seed again before every run: the tokens work once, and attendance is taken once a day. `LOAD_INSTITUTIONS`
-and `LOAD_STUDENTS` (a school) make it smaller.
+`npm run load:seed` fills an empty database named `school_erp_load`, and nothing else: 20 Institutions of 750 students,
+the first of 1,500, so 15,750 students (NFR-01 asks for 15,000) with a parent login each, 525 sections with a teacher each, eight weeks of attendance and diary, fees and one
+exam paper a section. Each student also has an enrolment and placement of the year before, as a school that has
+promoted once does. It also signs in the people the test uses and writes their tokens to `load/data.json` (not
+committed). Seed a fresh database before every run: the tokens work once, and attendance is taken once a day.
+`LOAD_INSTITUTIONS` and `LOAD_STUDENTS` (a school; the first has twice as many) make it smaller.
 
-The data is for the year June 2026 to March 2027 (`LOAD_YEAR` in `src/seeds/load.ts`).
+The data's current year is June 2026 to March 2027 (`LOAD_YEAR` in `src/seeds/load.ts`).
 
 ## On your own machine
 
-With PostgreSQL up (`docker compose up -d`):
+With PostgreSQL up (`docker compose up -d`). Run the whole block again for every run: it starts the database afresh.
 
 ```bash
 psql postgres://postgres:postgres@localhost:5432/postgres \
-  -c 'create database school_erp_load owner erp_migrator'
+  -c 'drop database if exists school_erp_load' -c 'create database school_erp_load owner erp_migrator'
 psql postgres://postgres:postgres@localhost:5432/school_erp_load \
   -c 'alter schema public owner to erp_migrator' -c 'grant connect on database school_erp_load to erp_app'
 
@@ -43,6 +44,7 @@ npm run db:migrate && npm run load:seed && npm run build
 # The API and the worker, in the background of the same terminal so they share the settings.
 export NODE_ENV=test EMAIL_DRIVER=log PUSH_DRIVER=log AI_DRIVER=fake LOG_LEVEL=warn
 node dist/main.js & node dist/worker.js &
+curl -sf -o /dev/null --retry 60 --retry-delay 1 --retry-connrefused http://localhost:3000/health/ready
 
 K6_NO_USAGE_REPORT=true k6 run load/k6.js
 kill %1 %2

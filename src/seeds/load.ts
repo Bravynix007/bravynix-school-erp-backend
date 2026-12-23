@@ -1,6 +1,7 @@
 /**
- * Made-up data at launch size for the load test (load/README.md): by default 20 Institutions of 750 students, each
- * section with its teacher, a parent login for every student, eight weeks of attendance, fees and diary entries.
+ * Made-up data at launch size for the load test (load/README.md): by default 20 Institutions of 750 students, the
+ * first of them twice that size, each section with its teacher, a parent login for every student, eight weeks of attendance, fees and diary entries, and
+ * every student's enrolment of the year before.
  * Every email ends in `@load.test`. `npm run load:seed` writes it only into a database named `school_erp_load`, once.
  */
 import { sql, type Kysely, type Transaction } from 'kysely';
@@ -29,9 +30,13 @@ export const LOAD_DATABASE = 'school_erp_load';
 
 /** The academic year the data is written in; the test marks today's attendance, so today must fall inside it. */
 export const LOAD_YEAR = { name: '2026-2027', startDate: '2026-06-01', endDate: '2027-03-31' };
+/** Schools keep their past years, and screens pick a student's latest placement among them. */
+const PREVIOUS_YEAR = { name: '2025-2026', startDate: '2025-06-01', endDate: '2026-03-31' };
 
 const STUDENTS_PER_SECTION = 30;
 const SECTION_CODES = ['A', 'B', 'C', 'D', 'E'];
+/** Ten classes of five sections. */
+const MAX_STUDENTS = 10 * SECTION_CODES.length * STUDENTS_PER_SECTION;
 const INSTITUTIONS_PER_SOCIETY = 2;
 const SCHOOL_DAYS_OF_HISTORY = 48;
 const NOTICES_PER_PARENT = 5;
@@ -109,9 +114,9 @@ export async function writeLoadSeed(
   if (today < LOAD_YEAR.startDate || today > LOAD_YEAR.endDate) {
     throw new Error(`Today (${today}) is outside the load data's year: update LOAD_YEAR`);
   }
-  const sections = Math.ceil(size.studentsPerInstitution / STUDENTS_PER_SECTION);
-  const classCount = Math.ceil(sections / SECTION_CODES.length);
-  if (classCount > 10) throw new Error('At most 1,500 students an Institution');
+  if (size.studentsPerInstitution > MAX_STUDENTS) {
+    throw new Error('At most 1,500 students an Institution');
+  }
 
   await sql`select set_config('app.role_code', '1', true)`.execute(db);
   const data: LoadData = { institutions: [], parents: [] };
@@ -120,7 +125,12 @@ export async function writeLoadSeed(
     if (n % INSTITUTIONS_PER_SOCIETY === 0) {
       society = await writeSociety(db, n / INSTITUTIONS_PER_SOCIETY + 1);
     }
-    await writeInstitution(db, data, { n, society, sections, classCount, size, today });
+    // Schools are not all one size, and what reads a whole school is slowest in the largest.
+    const studentCount =
+      n === 0
+        ? Math.min(2 * size.studentsPerInstitution, MAX_STUDENTS)
+        : size.studentsPerInstitution;
+    await writeInstitution(db, data, { n, society, studentCount, today });
   }
   return data;
 }
@@ -153,13 +163,13 @@ async function writeInstitution(
   at: {
     n: number;
     society: { id: string; owner: string };
-    sections: number;
-    classCount: number;
-    size: LoadSize;
+    studentCount: number;
     today: string;
   },
 ): Promise<void> {
   const { society } = at;
+  const sections = Math.ceil(at.studentCount / STUDENTS_PER_SECTION);
+  const classCount = Math.ceil(sections / SECTION_CODES.length);
   const id = newId();
   const code = `LTS${at.n + 1}`;
   await insertRows(db, 'institutions', [
@@ -172,16 +182,20 @@ async function writeInstitution(
     },
   ]);
   const yearId = newId();
-  await insertAcademicYears(db, [{ id: yearId, institutionId: id, isCurrent: true, ...LOAD_YEAR }]);
+  const previousYearId = newId();
+  await insertAcademicYears(db, [
+    { id: previousYearId, institutionId: id, isCurrent: false, ...PREVIOUS_YEAR },
+    { id: yearId, institutionId: id, isCurrent: true, ...LOAD_YEAR },
+  ]);
   await insertClassesOffered(db, [
     { institutionId: id, categories: ['LOWER_PRIMARY', 'HIGHER_PRIMARY', 'HIGH_SCHOOL'] },
   ]);
-  const classes: SeedClass[] = Array.from({ length: at.classCount }, (_, c) => ({
+  const classes: SeedClass[] = Array.from({ length: classCount }, (_, c) => ({
     id: newId(),
     institutionId: id,
     predefinedCode: `C${String(c + 1).padStart(2, '0')}`,
     streamName: null,
-    sections: SECTION_CODES.slice(0, at.sections - c * SECTION_CODES.length).map((letter) => ({
+    sections: SECTION_CODES.slice(0, sections - c * SECTION_CODES.length).map((letter) => ({
       id: newId(),
       predefinedCode: letter,
       capacity: STUDENTS_PER_SECTION,
@@ -259,7 +273,7 @@ async function writeInstitution(
   );
 
   // Students, spread over the sections in order, each with a parent who has a login.
-  const students = Array.from({ length: at.size.studentsPerInstitution }, (_, i) => {
+  const students = Array.from({ length: at.studentCount }, (_, i) => {
     const s = Math.floor(i / STUDENTS_PER_SECTION);
     return {
       id: newId(),
@@ -291,7 +305,7 @@ async function writeInstitution(
       admission_no: `ADM-${student.number}`,
       first_name: 'Load',
       last_name: `Student ${student.number}`,
-      admission_date: LOAD_YEAR.startDate,
+      admission_date: PREVIOUS_YEAR.startDate,
       country_code: '91',
       mobile_number: String(9_200_000_000 + student.number),
     })),
@@ -335,6 +349,8 @@ async function writeInstitution(
       is_emergency_contact: true,
     })),
   );
+
+  await writePreviousYear(db, { ...scoped, academic_year_id: previousYearId }, flat, students);
 
   // Attendance: each section, each school day; the student of one roll number, moving with the day, was absent.
   const days = schoolDaysBefore(at.today, SCHOOL_DAYS_OF_HISTORY, LOAD_YEAR.startDate);
@@ -450,6 +466,49 @@ async function writeInstitution(
       ...person(student.parentId),
       studentId: student.id,
       email: student.email,
+    })),
+  );
+}
+
+/** Every student was a class lower the year before and was promoted; those of the lowest class repeated it. */
+async function writePreviousYear(
+  db: Kysely<unknown>,
+  at: { society_id: string; institution_id: string; academic_year_id: string },
+  sections: readonly { classId: string; sectionId: string }[],
+  students: readonly { id: string; place: number; roll: number }[],
+): Promise<void> {
+  const enrolments = students.map((student) => {
+    const promoted = student.place >= SECTION_CODES.length;
+    return {
+      id: newId(),
+      student,
+      outcome: promoted ? 1 : 2,
+      ...sections[promoted ? student.place - SECTION_CODES.length : student.place]!,
+    };
+  });
+  await insertRows(
+    db,
+    'student_enrolments',
+    enrolments.map((enrolment) => ({
+      id: enrolment.id,
+      ...at,
+      student_id: enrolment.student.id,
+      class_id: enrolment.classId,
+      enrolled_date: PREVIOUS_YEAR.startDate,
+      outcome: enrolment.outcome,
+    })),
+  );
+  await insertRows(
+    db,
+    'student_section_placements',
+    enrolments.map((enrolment) => ({
+      ...at,
+      student_enrolment_id: enrolment.id,
+      class_id: enrolment.classId,
+      section_id: enrolment.sectionId,
+      roll_number: String(enrolment.student.roll),
+      start_date: PREVIOUS_YEAR.startDate,
+      end_date: PREVIOUS_YEAR.endDate,
     })),
   );
 }
