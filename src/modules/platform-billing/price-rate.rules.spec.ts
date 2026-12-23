@@ -1,4 +1,4 @@
-import { rateInForce } from './price-rate.rules.js';
+import { rateInForce, upcomingRates } from './price-rate.rules.js';
 
 const rates = [
   { id: 'r2', effective_from_date: '2026-10-01' },
@@ -22,5 +22,17 @@ describe('rateInForce', () => {
   it('is nothing before the first rate starts, and for no rates at all', () => {
     expect(rateInForce(rates, '2026-03-31')).toBeUndefined();
     expect(rateInForce([], '2026-10-28')).toBeUndefined();
+  });
+});
+
+describe('upcomingRates', () => {
+  it('is every rate that starts after the day, the soonest first', () => {
+    expect(upcomingRates(rates, '2026-03-31').map((rate) => rate.id)).toEqual(['r1', 'r2', 'r3']);
+    expect(upcomingRates(rates, '2026-10-28').map((rate) => rate.id)).toEqual(['r3']);
+  });
+
+  it('leaves out a rate that starts on the day: it is in force', () => {
+    expect(upcomingRates(rates, '2027-04-01')).toEqual([]);
+    expect(upcomingRates([], '2026-10-28')).toEqual([]);
   });
 });

@@ -392,11 +392,24 @@ describe('tenant isolation', () => {
       }
     });
 
-    // Rates are Super Admin's alone for now (no endpoint shows an Owner a rate; an Institution Admin never sees pricing, PRD 3.2): an Owner or an Admin reads none of them, not even their own.
-    it('shows Super Admin every rate, and an Owner, an admin or a request with no tenant none', async () => {
+    // Rates are Super Admin's, and each Society's Owner reads their own Society's (BIL-03); an Institution Admin never sees pricing (PRD 3.2), and a request with no tenant reads none.
+    it('shows Super Admin every rate, an Owner their own Society’s only, and an admin or a request with no tenant none', async () => {
       const everyone = (await rates({ roleCode: 1 })).map((row) => row.institution_id);
       expect(everyone.toSorted()).toEqual(institutions.map((i) => i.id).toSorted());
-      expect(await rates({ societyId: socA.id, roleCode: 2 })).toEqual([]);
+      const ownerOf = async (tenant: TenantContext) =>
+        (await rates(tenant)).map((row) => row.institution_id).toSorted();
+      expect(await ownerOf({ societyId: socA.id, roleCode: 2 })).toEqual(
+        institutions
+          .filter((i) => i.society === 'A')
+          .map((i) => i.id)
+          .toSorted(),
+      );
+      expect(await ownerOf({ societyId: socB.id, roleCode: 2 })).toEqual(
+        institutions
+          .filter((i) => i.society === 'B')
+          .map((i) => i.id)
+          .toSorted(),
+      );
       expect(await rates({ societyId: socA.id, roleCode: 3, institutionIds: [a1.id] })).toEqual([]);
       expect(await rates({ societyId: missing, roleCode: 2 })).toEqual([]);
       expect(await rates({})).toEqual([]);
