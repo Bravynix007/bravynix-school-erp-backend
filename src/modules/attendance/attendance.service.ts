@@ -122,7 +122,7 @@ export class AttendanceService {
         query.date,
         existing?.submitted_at,
       );
-      const people = existing ? await this.people.describe([existing.submitted_by]) : new Map();
+      const people = existing ? await this.people.describe([existing.submitted_by], tx) : new Map();
       const markable =
         place.active &&
         year !== undefined &&
@@ -173,7 +173,7 @@ export class AttendanceService {
         },
         async (tx) => {
           const submitted = await this.write(tx, principal, context, body);
-          const people = await this.people.describe([principal.personId]);
+          const people = await this.people.describe([principal.personId], tx);
           const names = await this.sections.names(tx, [body.sectionId]);
           const count = submitted.roster_count;
           return {
@@ -233,7 +233,10 @@ export class AttendanceService {
       return {
         rows: found,
         names: await this.sections.names(tx, [...new Set(found.map((row) => row.section_id))]),
-        people: await this.people.describe(found.map((row) => row.submitted_by)),
+        people: await this.people.describe(
+          found.map((row) => row.submitted_by),
+          tx,
+        ),
       };
     });
     return ApiResult.list(
@@ -263,7 +266,7 @@ export class AttendanceService {
         })),
         await this.roster.studentsOf(tx, enrolmentIds),
         await this.sections.names(tx, [session.section_id]),
-        await this.people.describe([session.submitted_by]),
+        await this.people.describe([session.submitted_by], tx),
       );
     });
   }
@@ -324,7 +327,7 @@ export class AttendanceService {
         body.changes,
       );
       const names = await this.sections.names(tx, [session.section_id]);
-      const people = await this.people.describe([session.submitted_by]);
+      const people = await this.people.describe([session.submitted_by], tx);
       if (outcome.changes.length === 0) return sessionResource(session, names, people);
 
       const correction = { at: this.clock.now(), by: principal.personId };

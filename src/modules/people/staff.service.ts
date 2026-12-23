@@ -868,7 +868,7 @@ export class StaffService {
     contacts: readonly EmergencyContactRow[],
     withIdentity = true,
   ): Promise<StaffResource> {
-    const email = (await this.people.emails([row.user_id])).get(row.user_id) ?? '';
+    const email = (await this.people.emails([row.user_id], tx)).get(row.user_id) ?? '';
     return this.resource(
       row,
       educations,
@@ -882,6 +882,7 @@ export class StaffService {
         ),
       },
       withIdentity ? maskedAadhaar(await this.identities.find(tx, row.id)) : undefined,
+      tx,
     );
   }
 
@@ -892,6 +893,7 @@ export class StaffService {
     email: string,
     access: StaffAccess,
     aadhaarMasked: string | null | undefined,
+    tx?: Tx,
   ): Promise<StaffResource> {
     return staffResource(
       row,
@@ -899,7 +901,7 @@ export class StaffService {
       contacts,
       email,
       access,
-      await this.people.describe(authorIdsOf([row])),
+      await this.people.describe(authorIdsOf([row]), tx),
       aadhaarMasked,
     );
   }

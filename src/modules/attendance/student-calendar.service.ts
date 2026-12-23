@@ -112,7 +112,7 @@ export class StudentCalendarService {
       const section = day.span
         ? (await this.sections.names(tx, [day.span.sectionId])).get(day.span.sectionId)
         : undefined;
-      const people = await this.people.describe([day.session?.submittedBy ?? null]);
+      const people = await this.people.describe([day.session?.submittedBy ?? null], tx);
       return dayResource(day, section, people);
     });
   }

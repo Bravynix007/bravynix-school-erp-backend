@@ -113,7 +113,7 @@ export class FeeReminderProcessor implements JobHandler, OnModuleInit {
   ): Promise<void> {
     const students = await this.reminders.overdueStudents(tx, day);
     if (students === 0) return;
-    const admins = await this.grants.adminIdsOf(societyId, institutionId);
+    const admins = await this.grants.adminIdsOf(societyId, institutionId, tx);
     await this.notifications.notify(
       tx,
       overdueListNotice(

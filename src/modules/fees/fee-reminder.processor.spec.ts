@@ -158,7 +158,7 @@ describe('FeeReminderProcessor', () => {
     const weekly = build({ overdue: 4 });
     await weekly.processor.run(job({ day: '2026-06-08', weekly: true }), lease);
     expect(weekly.overdueStudents).toHaveBeenCalledWith(tx, '2026-06-08');
-    expect(weekly.adminIdsOf).toHaveBeenCalledWith(SOCIETY, INSTITUTION);
+    expect(weekly.adminIdsOf).toHaveBeenCalledWith(SOCIETY, INSTITUTION, tx);
     expect(weekly.notify).toHaveBeenCalledTimes(1);
     expect(weekly.notify.mock.calls[0]![1]).toMatchObject({
       title: 'Fees overdue',
