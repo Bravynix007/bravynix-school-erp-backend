@@ -388,6 +388,9 @@ describe('PLT-12 to PLT-18 and PLT-41 accounts', () => {
         lastName: 'Rao',
         displayName: 'Asha Rao',
       });
+      const stamped = await sql<{ updated_by: string }>`
+        select updated_by from users where id = ${owner.id}`.execute(ownerDb);
+      expect(stamped.rows).toEqual([{ updated_by: superAdmin.id }]);
       const me = await api('get', '/v1/me', owner.token);
       expect(me.status).toBe(200);
       expect(me.body.data).toMatchObject({ person: { firstName: 'Asha', lastName: 'Rao' } });
