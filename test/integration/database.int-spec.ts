@@ -28,6 +28,16 @@ describe('migrations', () => {
 });
 
 describe('the connection pool', () => {
+  it('compiles no query: the row-level rules’ estimated cost would have PostgreSQL compile short ones', async () => {
+    const pool = createPool(process.env.TEST_DATABASE_URL!, 1, 5_000);
+    try {
+      const { rows } = await pool.query<{ jit: string }>('show jit');
+      expect(rows).toEqual([{ jit: 'off' }]);
+    } finally {
+      await pool.end();
+    }
+  });
+
   it('logs the loss of an idle connection instead of ending the process, and the next query opens a new one', async () => {
     const url = process.env.TEST_DATABASE_URL!;
     const pool = createPool(url, 1, 5_000);
