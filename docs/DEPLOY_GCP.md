@@ -218,21 +218,30 @@ gcloud compute addresses describe api-ip --global --format='value(address)'
 
 In the domain's DNS (Cloudflare, DNS, Records), add an `A` record `api` with the address the last command printed, and
 set it to **DNS only** (grey cloud). Proxied through Cloudflare, Google could not issue the certificate and the API would
-see Cloudflare's addresses instead of the callers'. The certificate turns `ACTIVE` within about an hour:
-`gcloud compute ssl-certificates describe api-cert --global --format='value(managed.status)'`. Then
-`curl -i https://api.<domain>/health/ready` answers 200. Requests may last up to the service's 300 seconds, as before: a
-serverless backend has no load balancer timeout of its own.
+see Cloudflare's addresses instead of the callers'. If the domain has CAA records, one must allow `pki.goog`. The
+certificate turns `ACTIVE` within about an hour
+(`gcloud compute ssl-certificates describe api-cert --global --format='value(managed.status)'`), and the load balancer
+may take up to 30 minutes more to use it. Then `curl -i https://api.<domain>/health/ready` answers 200. Requests may
+last up to the service's 300 seconds, as before: a serverless backend has no load balancer timeout of its own.
 
-Then, in this order:
+Until the switch in step 3 below, the API trusts one proxy hop, so everyone who comes through `api.<domain>` looks like
+the load balancer and shares one rate limit (20 sign-in code requests and 300 refreshes a minute for all of them).
+Keep that gap short and outside school hours. Then, in this order:
 
-1. Build the mobile app and the console with `https://api.<domain>/v1`.
-2. In the `production` environment, set `API_BEHIND_LOAD_BALANCER` to `true` and run the Deploy workflow. It sets
+1. Build the mobile app and the console with `https://api.<domain>/v1`, and get the new app onto every phone in use:
+   the switch cuts off builds that still use the `run.app` address at once.
+2. Prove the hop count. Sign in to the console through `api.<domain>` and open the audit log: your sign-in must show
+   the load balancer's address (the one `api-ip` printed above). If it shows anything else, stop here, because
+   `TRUST_PROXY` 2 would then pick the wrong address.
+3. In the `production` environment, set `API_BEHIND_LOAD_BALANCER` to `true` and run the Deploy workflow. It sets
    `TRUST_PROXY` to `2`, because the load balancer adds its own address to `X-Forwarded-For` (with `1` every caller
-   would look like the load balancer, share one rate limit and leave the wrong address in the audit log), and it closes
-   the direct route (`--ingress=internal-and-cloud-load-balancing`), or a caller of the `run.app` address could fake
-   their own. Builds that still use the `run.app` address stop working.
-3. Sign in through `api.<domain>` and check that the audit log shows your own address.
-4. Move the uptime check to the new address (`OPERATIONS.md`, section 1).
+   looks like the load balancer, as in step 2), and it closes the direct route
+   (`--ingress=internal-and-cloud-load-balancing`), or a caller of the `run.app` address could fake their own.
+4. Sign in again and check that the audit log now shows your own address.
+5. Move the uptime check to the new address (`OPERATIONS.md`, section 1).
+
+To go back, set `API_BEHIND_LOAD_BALANCER` to `false` and run the Deploy workflow: the `run.app` address opens again and
+`TRUST_PROXY` returns to 1.
 
 ### 8. Let the console use the API and upload files
 
