@@ -62,7 +62,9 @@ export class ExportReader {
     const { rows } = await sql<Record<string, unknown>>`
       select ${sql.join(read.map((c) => sql.ref(c)))} from ${sql.table(table.table)} where ${where} order by 1
     `.execute(tx);
-    const lines = reveal ? rows.map((row) => ({ ...row, ...reveal.value(row) })) : rows;
+    const { clean } = table;
+    const cleaned = clean ? rows.map((row) => clean(row)) : rows;
+    const lines = reveal ? cleaned.map((row) => ({ ...row, ...reveal.value(row) })) : cleaned;
     return {
       name: table.table,
       rows: rows.length,

@@ -416,6 +416,39 @@ describe('full Institution export', () => {
       expect(trail.rows.every((r) => r['institution_id'] === first)).toBe(true);
     });
 
+    it('leaves out the billing notes only the Super Admin reads, even from a legal export', async () => {
+      const marker = `platform-only-${randomUUID()}`;
+      await t.app
+        .get(DatabaseService)
+        .transaction(
+          { personId: superAdmin.id, roleCode: 2, societyId, institutionIds: [first] },
+          (tx) =>
+            sql`insert into audit_logs (id, created_at, society_id, institution_id, actor_user_id, actor_role_code,
+                action, entity_type, entity_id, outcome, new_values)
+              values (${randomUUID()}, now(), ${societyId}, ${first}, ${superAdmin.id}, 1, 'platform_due.cancel',
+                'platform_due', ${randomUUID()}, 1,
+                ${JSON.stringify({ cancel_reason: marker, student_count_note: marker, due_status: 3 })}::jsonb)`.execute(
+              tx,
+            ),
+        );
+      const files = await unzip(
+        (
+          await exported(first, {
+            includesSensitive: true,
+            reason: 'Court order asks for all records',
+          })
+        ).id,
+      );
+      expect(table(files, 'institution_price_rates').header).not.toContain('note');
+      const dues = table(files, 'platform_dues').header;
+      expect(dues).not.toContain('student_count_note');
+      expect(dues).not.toContain('cancel_reason');
+      const trail = Buffer.from(files['audit_logs.csv']!).toString('utf8');
+      expect(trail).toContain('platform_due.cancel');
+      expect(trail).toContain('due_status');
+      expect(trail).not.toContain(marker);
+    });
+
     it('writes the staff who work at the Institution, whose rows are the Society’s', async () => {
       const categoryId = (await kit.masters(admin, 'class-categories')).find(
         (c) => c.code === 'HIGH_SCHOOL',

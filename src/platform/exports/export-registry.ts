@@ -33,6 +33,8 @@ export interface ExportTable {
   sensitive?: readonly string[];
   /** Columns only a legal export adds. */
   reveal?: ExportReveal;
+  /** Changes the values of each row before it is written, in every export: keys that live inside a JSON column. */
+  clean?: (row: Readonly<Record<string, unknown>>) => Record<string, unknown>;
 }
 
 /** A table the export writes, with the module that owns it. */
