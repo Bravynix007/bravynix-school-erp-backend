@@ -8,6 +8,7 @@ import { configureApp } from '../../src/bootstrap/configure-app.js';
 import { EnvelopeExpressAdapter } from '../../src/bootstrap/http-adapter.js';
 import { AccessTokenVerifier } from '../../src/common/auth/access-token-verifier.js';
 import { TenantAccessGate } from '../../src/common/auth/tenant-access-gate.js';
+import { PERSON_RATE_LIMITS, type RateWindow } from '../../src/common/http/person-rate-limiter.js';
 import { LogDestination } from '../../src/common/logging/log-destination.js';
 import { Clock, FixedClock } from '../../src/common/time/clock.js';
 import { EmailSender } from '../../src/platform/email/email-sender.js';
@@ -34,6 +35,11 @@ export interface TestAppOptions {
    */
   tenantGate?: TenantAccessGate;
   clockStart?: string;
+  /**
+   * The per-user limits (API design 18.1). None by default: a test calls far faster than a person, and the fixed
+   * clock never lets a window pass. The limit's own tests pass the real windows.
+   */
+  personRateLimits?: readonly RateWindow[];
   /** Collects the real log lines at `info` into `logs` instead of discarding them. */
   captureLogs?: boolean;
 }
@@ -50,7 +56,9 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestA
     .overrideProvider(Clock)
     .useValue(clock)
     .overrideProvider(EmailSender)
-    .useValue(email);
+    .useValue(email)
+    .overrideProvider(PERSON_RATE_LIMITS)
+    .useValue(options.personRateLimits ?? []);
   if (options.captureLogs) {
     const stream = {
       write: (line: string) => logs.push(JSON.parse(line) as Record<string, unknown>),
