@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import pg from 'pg';
 import { runMigrations } from '../platform/database/migrator.js';
 import { DEMO_DATABASE, demoResetTargets, withDatabase } from './demo-targets.js';
+import { assertLocalServer } from './seed-guard.js';
 import { seedScenario } from './seed-runner.js';
 
 /**
@@ -16,6 +17,7 @@ async function main(): Promise<void> {
   const admin = new pg.Client({ connectionString: adminUrl });
   await admin.connect();
   try {
+    await assertLocalServer(admin);
     await admin.query(`drop database if exists ${DEMO_DATABASE} with (force)`);
     await admin.query(`create database ${DEMO_DATABASE} owner erp_migrator`);
   } finally {

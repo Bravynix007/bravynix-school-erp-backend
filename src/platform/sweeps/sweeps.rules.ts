@@ -10,6 +10,9 @@ export const UNREFERENCED_GRACE_HOURS = 24;
 /** Days an import run is kept after it finished (API design 16.3); its file goes with it (DDD 16.2). */
 export const IMPORT_RUN_DAYS = 7;
 
+/** Days a full Institution export run is kept after it finished (DDD 9.12); its file carries its own 7 days. */
+export const EXPORT_RUN_DAYS = 7;
+
 /** Days a notice is kept in an inbox before its month's partition is dropped whole (DDD 9.8). */
 export const INBOX_KEEP_DAYS = 180;
 

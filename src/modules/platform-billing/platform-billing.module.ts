@@ -14,6 +14,7 @@ import { PlatformDueController } from './platform-due.controller.js';
 import { PlatformPriceRateController } from './platform-price-rate.controller.js';
 import { PriceRateRepository } from './price-rate.repository.js';
 import { PriceRateService } from './price-rate.service.js';
+import { PlatformBillingExportTables } from './platform-billing.export-tables.js';
 
 /**
  * Platform billing (PRD 9.2, 9.3): what BravyNix charges each Institution. Rates and dues, and the Owner's view of them.
@@ -29,6 +30,7 @@ import { PriceRateService } from './price-rate.service.js';
     OwnerPriceRateController,
   ],
   providers: [
+    PlatformBillingExportTables,
     PriceRateRepository,
     PriceRateService,
     DueRepository,

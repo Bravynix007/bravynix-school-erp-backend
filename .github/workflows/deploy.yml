@@ -29,6 +29,13 @@ jobs:
       APP_SECRETS: >-
         DATABASE_URL=database-url:latest,OTP_HMAC_SECRET=otp-hmac-secret:latest,JWT_SIGNING_KEY=jwt-signing-key:latest,MFA_ENCRYPTION_KEY=mfa-encryption-key:latest,IDENTITY_ENCRYPTION_KEY=identity-encryption-key:latest,IDENTITY_HMAC_KEY=identity-hmac-key:latest,SMTP_URL=smtp-url:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest,FIREBASE_SERVICE_ACCOUNT_JSON=firebase-service-account:latest,GEMINI_API_KEY=gemini-api-key:latest
     steps:
+      # Google also refuses credentials to a run off `main` (DEPLOY_GCP.md step 5); this says why, before any work.
+      - name: Deploy from main only
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Deploy runs from main only; this run was started on $GITHUB_REF."
+          exit 1
+
       - uses: actions/checkout@v4
 
       - uses: google-github-actions/auth@v2
