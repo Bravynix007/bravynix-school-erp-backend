@@ -300,3 +300,7 @@ Once the first deploy is live, set up the alerts and rehearse a restore: [`OPERA
 Cloud Run keeps every revision. `gcloud run services update-traffic api --to-revisions=<revision>=100` moves the API
 back; redeploy an older commit for the worker. Migrations only add (SDD 16.6), so the older code still runs on the
 newer schema.
+
+Migration 0087 rewrites the parents' read rules, and the application turns PostgreSQL's query compiler off from the
+same release. An older revision running on the migrated database (between the migration and the new revision taking
+traffic, or after rolling back past it) still works, but a parent's Home can take over a second on a large school.
