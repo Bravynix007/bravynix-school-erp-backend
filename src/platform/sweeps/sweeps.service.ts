@@ -10,6 +10,7 @@ import {
   INBOX_KEEP_DAYS,
   MAX_FILE_BATCHES,
   PARTITIONS_AHEAD,
+  SWEEP_DONE_MESSAGE,
   UNREFERENCED_GRACE_HOURS,
 } from './sweeps.rules.js';
 import { IdempotencyService } from '../idempotency/index.js';
@@ -104,7 +105,7 @@ export class SweepsService {
     report.aiUsagePartitionsDropped = await this.part('drop old AI usage partitions', () =>
       this.sweeps.dropAiUsagePartitions(AI_USAGE_KEEP_MONTHS),
     );
-    this.logger.log(report, 'Sweep done');
+    this.logger.log(report, SWEEP_DONE_MESSAGE);
     return report;
   }
 

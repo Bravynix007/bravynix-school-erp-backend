@@ -38,7 +38,7 @@ In the console, Billing, Budgets and alerts: add a monthly budget with alerts (f
 gcloud sql instances create school-erp-db --database-version=POSTGRES_16 --edition=ENTERPRISE \
   --region=asia-south1 --tier=db-custom-1-3840 --storage-type=SSD --storage-size=20 \
   --storage-auto-increase --backup-start-time=20:30 --enable-point-in-time-recovery \
-  --retained-backups-count=14 --retained-transaction-log-days=7
+  --retained-backups-count=14 --retained-transaction-log-days=7 --deletion-protection
 # The migration user owns the schema; Cloud SQL makes it a cloudsqlsuperuser, which may create extensions.
 gcloud sql users create erp_migrator --instance=school-erp-db --password='<migrator password>'
 ```
@@ -216,6 +216,10 @@ This does not open the bucket to uploads: each one still needs the short-lived s
   `--availability-type=REGIONAL`. Both restart the instance, so do them out of school hours.
 - Cloud SQL Enterprise Plus offers managed connection pooling in transaction mode. The backend works with it,
   because tenant settings are set per transaction (`set_config(..., true)`), never per session.
+
+## Alerts and recovery
+
+Once the first deploy is live, set up the alerts and rehearse a restore: [`OPERATIONS.md`](OPERATIONS.md).
 
 ## Rolling back
 

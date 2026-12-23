@@ -36,3 +36,9 @@ export const MAX_FILE_BATCHES = 50;
 
 /** How long the worker waits between sweeps: hourly, as the answers of `idempotency_keys` are swept (DDD 14.2). */
 export const SWEEP_INTERVAL_MS = 3_600_000;
+
+/**
+ * Written to the log when a sweep has finished. The production alert for a stopped worker counts these lines
+ * (ops/monitoring/setup.sh), so the script and this text change together.
+ */
+export const SWEEP_DONE_MESSAGE = 'Sweep done';
