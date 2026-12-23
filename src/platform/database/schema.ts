@@ -20,6 +20,7 @@ import type {
   PredefinedSectionsTable,
   StatesTable,
 } from '../masters/masters.tables.js';
+import type { ExportRunsTable } from '../exports/exports.tables.js';
 import type { FilesTable } from '../files/files.tables.js';
 import type {
   InboxItemsTable,
@@ -68,6 +69,7 @@ export interface Database {
   predefined_sections: PredefinedSectionsTable;
   designations: DesignationsTable;
   files: FilesTable;
+  export_runs: ExportRunsTable;
   inbox_items: InboxItemsTable;
   push_devices: PushDevicesTable;
   notification_preferences: NotificationPreferencesTable;

@@ -24,6 +24,7 @@ import { AiUsageService } from './ai-usage.service.js';
 import { AiController } from './ai.controller.js';
 import { AiService } from './ai.service.js';
 import { ChildSummaryService } from './child-summary.service.js';
+import { AiExportTables } from './ai.export-tables.js';
 
 /**
  * The AI assistant for students and parents (PRD 7.15): it answers from one child's summary, never from the open web;
@@ -47,6 +48,7 @@ import { ChildSummaryService } from './child-summary.service.js';
     PlatformAiUsageController,
   ],
   providers: [
+    AiExportTables,
     AiChatRepository,
     AiSettingsRepository,
     AiService,

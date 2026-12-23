@@ -50,6 +50,14 @@ export class SweepsRepository {
     return rows[0]!.removed;
   }
 
+  /** Deletes the full Institution export runs that finished `days` ago; says how many. */
+  async removeExportRuns(days: number): Promise<number> {
+    const { rows } = await sql<{ removed: number }>`
+      select maintenance.remove_export_runs(${days}::integer) as removed
+    `.execute(this.database.db);
+    return rows[0]!.removed;
+  }
+
   /** Makes the monthly partitions of the inboxes from this month on; says how many were new. */
   async ensureInboxPartitions(monthsAhead: number): Promise<number> {
     const { rows } = await sql<{ made: number }>`

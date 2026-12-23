@@ -208,6 +208,10 @@ const en: Catalogue = {
   IMPORT_FAILED: 'The import stopped before it could finish; some students may have been added',
   FILE_CHECK_FAILED: 'The file is not what it was said to be and was discarded',
   URL_NOT_ALLOWED: 'This link cannot be used; use the https address of a picture',
+  // Full Institution export (API design 16)
+  EXPORT_ALREADY_RUNNING: 'An export of this Institution is already running',
+  EXPORT_NOT_READY: 'The export has not finished, so there is nothing to download yet',
+  EXPORT_FAILED: 'The export stopped before it could finish; start it again',
   URL_FETCH_FAILED:
     'The picture could not be fetched from this link; check it, or upload the picture instead',
   // Identity numbers (API design 10.8, 10.9)

@@ -3,6 +3,7 @@ import { LoggerModule } from 'nestjs-pino';
 import type { Options } from 'pino-http';
 import { CommonModule } from './common/common.module.js';
 import { JsonBodyModule } from './common/http/json-body.module.js';
+import { serializeError } from './common/logging/error-log.js';
 import { LogDestination, LogDestinationModule } from './common/logging/log-destination.js';
 import { requestLogProps, serializeRequest } from './common/logging/request-log.js';
 import { AppConfig, AppConfigModule } from './config/app-config.js';
@@ -27,6 +28,7 @@ import { PlatformDashboardModule } from './modules/platform-dashboard/index.js';
 import { AuditModule } from './platform/audit/audit.module.js';
 import { DatabaseModule } from './platform/database/database.module.js';
 import { EmailModule } from './platform/email/email.module.js';
+import { ExportsModule } from './platform/exports/index.js';
 import { FilesModule } from './platform/files/index.js';
 import { NotificationsModule } from './platform/notifications/index.js';
 import { IdentityNumbersModule } from './platform/identity-numbers/index.js';
@@ -54,6 +56,8 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
           serializers: {
             req: serializeRequest,
             res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
+            // A database error's `detail` can name a value; only the fields that say what failed are kept.
+            err: serializeError,
           },
           customProps: requestLogProps,
           // A 5xx is an error to look at; the exception filter has already
@@ -95,6 +99,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
     JobsModule,
     SweepsModule,
     IdentityNumbersModule,
+    ExportsModule,
     HealthModule,
     // Platform modules (Notifications) are registered here as they are built.
     // Business modules are registered here as they are built.

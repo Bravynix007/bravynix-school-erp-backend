@@ -1,5 +1,17 @@
 import { SCENARIOS, seedScenario } from './seed-runner.js';
 
+/** A server that says it is Cloud SQL; any other statement fails the test. */
+const cloudServer = vi.hoisted(() => ({
+  query: vi.fn<(text: string) => Promise<{ rows: { cloud: boolean }[] }>>((text) =>
+    text.includes('cloudsqlsuperuser')
+      ? Promise.resolve({ rows: [{ cloud: true }] })
+      : Promise.reject(new Error(`unexpected statement: ${text}`)),
+  ),
+  connect: vi.fn<() => Promise<never>>(() => Promise.reject(new Error('no connection expected'))),
+  end: vi.fn<() => Promise<void>>(() => Promise.resolve()),
+}));
+vi.mock('../platform/database/database.service.js', () => ({ createPool: () => cloudServer }));
+
 describe('seedScenario', () => {
   it('knows the two-worlds and demo scenarios', () => {
     expect(Object.keys(SCENARIOS).toSorted()).toEqual(['demo', 'two-worlds']);
@@ -15,6 +27,14 @@ describe('seedScenario', () => {
     await expect(
       seedScenario(name, 'postgres://erp_migrator@db.example.in/school_erp', 'development'),
     ).rejects.toThrow(/only local databases/);
+  });
+
+  it('asks the server whether it is Cloud SQL and stops before writing anything', async () => {
+    await expect(
+      seedScenario('two-worlds', 'postgres://erp_migrator@localhost/school_erp', 'development'),
+    ).rejects.toThrow(/refused on a Cloud SQL server/);
+    expect(cloudServer.query).toHaveBeenCalledTimes(1);
+    expect(cloudServer.connect).not.toHaveBeenCalled();
   });
 
   it('refuses production for the demo', async () => {

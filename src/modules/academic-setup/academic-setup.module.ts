@@ -15,12 +15,14 @@ import { SubjectDirectory } from './subject-directory.js';
 import { SubjectController } from './subject.controller.js';
 import { SubjectRepository } from './subject.repository.js';
 import { SubjectService } from './subject.service.js';
+import { AcademicSetupExportTables } from './academic-setup.export-tables.js';
 
 /** Academic setup (PRD 7.2 to 7.4): the years, classes, sections and subjects of an Institution or Society. */
 @Module({
   imports: [MastersModule],
   controllers: [AcademicYearController, SubjectController, ClassController, SectionController],
   providers: [
+    AcademicSetupExportTables,
     AcademicYearRepository,
     AcademicYearService,
     SubjectRepository,

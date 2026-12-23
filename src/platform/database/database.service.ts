@@ -105,6 +105,27 @@ export class DatabaseService implements OnModuleDestroy {
     });
   }
 
+  /**
+   * Runs `work` in one read-only `REPEATABLE READ` transaction with the tenant settings applied, so every read sees
+   * the same moment: a worker's export is a consistent snapshot (DDD 17.5). Its statements may run for `timeoutMs`
+   * instead of the pool's limit, because one read covers a whole table of an Institution.
+   */
+  async snapshot<T>(
+    tenant: TenantContext,
+    timeoutMs: number,
+    work: (tx: Tx) => Promise<T>,
+  ): Promise<T> {
+    return this.db
+      .transaction()
+      .setIsolationLevel('repeatable read')
+      .setAccessMode('read only')
+      .execute(async (tx) => {
+        await applyTenant(tx, tenant);
+        await sql`select set_config('statement_timeout', ${String(timeoutMs)}, true)`.execute(tx);
+        return work(tx);
+      });
+  }
+
   async ping(): Promise<boolean> {
     try {
       await sql`select 1`.execute(this.db);
