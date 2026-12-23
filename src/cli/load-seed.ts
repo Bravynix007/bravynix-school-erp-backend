@@ -28,13 +28,13 @@ async function main(): Promise<void> {
   });
   try {
     await requireLoadDatabase(db);
-    const file = await db.transaction().execute(async (tx) => {
+    const { seed, file } = await db.transaction().execute(async (tx) => {
       const data = await writeLoadSeed(tx, size, clock.todayIst());
-      return writeLoadSessions(tx, data, secret, clock.now());
+      return { seed: data, file: await writeLoadSessions(tx, data, secret, clock.now()) };
     });
     writeFileSync('load/data.json', JSON.stringify(file));
     console.log(
-      `Made ${size.institutions} Institutions of ${size.studentsPerInstitution} students; load/data.json is written.`,
+      `Made ${seed.institutions.length} Institutions, ${seed.parents.length} students in all; load/data.json is written.`,
     );
   } finally {
     await db.destroy();

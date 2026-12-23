@@ -1,7 +1,7 @@
 /**
  * Made-up data at launch size for the load test (load/README.md): by default 20 Institutions of 750 students, the
- * first of them twice that size, each section with its teacher, a parent login for every student, eight weeks of attendance, fees and diary entries, and
- * every student's enrolment of the year before.
+ * first of them twice that size, each section with its teacher, a parent login for every student, eight weeks of
+ * attendance, fees and diary entries, and every student's enrolment of the year before.
  * Every email ends in `@load.test`. `npm run load:seed` writes it only into a database named `school_erp_load`, once.
  */
 import { sql, type Kysely, type Transaction } from 'kysely';

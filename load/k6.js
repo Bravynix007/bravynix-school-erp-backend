@@ -72,17 +72,24 @@ const NAMES = [
   'student search',
 ];
 
-// A threshold is what makes k6 keep a figure for one level or one call: NFR-05 asks 95% of calls under 500 ms.
+// A threshold is what makes k6 keep a figure for one level or one call. NFR-05 asks 95% of calls under 500 ms, and a
+// model's answer may take longer. Each call is judged as well as each level: a slow call that is a small share of the
+// requests disappears in its level's figure.
 const thresholds = { checks: ['rate>0.99'] };
 for (const { rps } of LEVELS) {
-  thresholds[`http_req_duration{level:${rps}}`] = [rps > 25 ? 'max>=0' : 'p(95)<500'];
-  thresholds[`http_req_failed{level:${rps}}`] = [rps > 25 ? 'rate>=0' : 'rate<0.01'];
+  const judged = rps <= 25;
+  thresholds[`http_req_duration{level:${rps}}`] = [judged ? 'p(95)<500' : 'max>=0'];
+  thresholds[`http_req_failed{level:${rps}}`] = [judged ? 'rate<0.01' : 'rate>=0'];
   thresholds[`http_reqs{level:${rps}}`] = ['count>=0'];
+  for (const name of judged ? NAMES : []) {
+    thresholds[`http_req_duration{name:${name},level:${rps}}`] = [
+      name === 'ask Chat Buddy' ? 'p(95)<15000' : 'p(95)<500',
+    ];
+    thresholds[`http_req_failed{name:${name},level:${rps}}`] = ['rate<0.01'];
+  }
 }
 for (const name of NAMES) {
-  thresholds[`http_req_duration{name:${name}}`] = [
-    name === 'ask Chat Buddy' ? 'p(95)<15000' : 'max>=0',
-  ];
+  thresholds[`http_req_duration{name:${name}}`] = ['max>=0'];
   thresholds[`http_req_failed{name:${name}}`] = ['rate>=0'];
 }
 
