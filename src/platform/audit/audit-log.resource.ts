@@ -1,4 +1,5 @@
 import type { AuditLogRow } from './audit-log.repository.js';
+import { withoutPlatformOnly } from './platform-only-fields.js';
 
 /**
  * One entry of the audit log (AUD-01, PLT-37; API design 20.3): who did what, when, with the values before and after.
@@ -47,5 +48,17 @@ export function auditLogResource(row: Omit<AuditLogRow, 'cursorAt'>): AuditLogRe
     requestId: row.request_id,
     oldValues: row.old_values,
     newValues: row.new_values,
+  };
+}
+
+/**
+ * The entry as a school reads it: without what only the Super Admin reads. Done on the way out, because the log keeps
+ * every entry as it was written.
+ */
+export function schoolView(entry: AuditLogResource): AuditLogResource {
+  return {
+    ...entry,
+    oldValues: withoutPlatformOnly(entry.entityType, entry.oldValues),
+    newValues: withoutPlatformOnly(entry.entityType, entry.newValues),
   };
 }

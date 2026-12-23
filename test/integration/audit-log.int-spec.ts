@@ -1,4 +1,5 @@
 import { Kysely, PostgresDialect, sql } from 'kysely';
+import request from 'supertest';
 import { newId } from '../../src/common/ids/ids.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
@@ -298,6 +299,58 @@ describe('audit log (AUD-01)', () => {
       expect(reused.status).toBe(400);
       expect(reused.body.code).toBe('CURSOR_INVALID');
     });
+  });
+
+  it('shows the billing entries without BravyNix’s own words, which the Super Admin still reads', async () => {
+    const ok = async (method: 'post' | 'patch', path: string, body: object) => {
+      const res = await api(method, path, admin, body);
+      expect([200, 201]).toContain(res.status);
+      return res.body.data;
+    };
+    await ok('post', `/v1/platform/institutions/${first}/price-rates`, {
+      ratePerStudentAmount: '40.00',
+      effectiveFromDate: '2026-04-01',
+      note: 'OURS price',
+    });
+    const raised = await request(t.app.getHttpServer())
+      .post('/v1/platform/dues')
+      .set('Authorization', `Bearer ${admin}`)
+      .set('Idempotency-Key', newId())
+      .send({
+        institutionId: first,
+        periodStartDate: '2026-04-01',
+        periodEndDate: '2027-03-31',
+        studentCount: 10,
+        studentCountNote: 'OURS count',
+        adjustmentAmount: '-1.00',
+        adjustmentNote: 'THEIRS discount',
+      });
+    expect(raised.status).toBe(201);
+    const due = `/v1/platform/dues/${raised.body.data.id}`;
+    const edited = await ok('patch', due, { version: 1, studentCountNote: 'OURS recount' });
+    await ok('post', `${due}/cancel`, { version: edited.version, reason: 'OURS cancel' });
+
+    const read = await entries(owner.token, '?limit=100');
+    const billing = read.filter((entry) =>
+      ['institution_price_rate', 'platform_due'].includes(entry.entityType ?? ''),
+    );
+    expect(billing.map((entry) => entry.action).toSorted()).toEqual([
+      'platform_due.cancel',
+      'platform_due.edit',
+      'platform_due.raise',
+      'price_rate.set',
+    ]);
+    const seen = JSON.stringify(billing);
+    expect(seen).not.toMatch(/OURS|student_count_note|cancel_reason|"note"/);
+    expect(seen).toContain('THEIRS discount');
+    expect(seen).toContain('"rate_per_student_amount":"40.00"');
+
+    const all = await api('get', `/v1/platform/audit-logs?societyId=${societyA}&limit=100`, admin);
+    expect(all.status).toBe(200);
+    const kept = JSON.stringify(all.body.data);
+    for (const words of ['OURS price', 'OURS count', 'OURS recount', 'OURS cancel']) {
+      expect(kept).toContain(words);
+    }
   });
 
   it('is read under row-level security: an Owner’s session sees no row of another Society even by id', async () => {

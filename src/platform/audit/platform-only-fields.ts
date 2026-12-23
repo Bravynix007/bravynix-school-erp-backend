@@ -1,0 +1,21 @@
+/**
+ * What BravyNix writes for itself on a school's billing records: the note on a price, the note on a student count and
+ * the reason a due was cancelled. Only the Super Admin reads them (API design 10.22), so whatever shows a school its
+ * records asks this one list. The keys are table names; `columns` are the names both in the table and in the values of
+ * its audit entries.
+ */
+export const PLATFORM_ONLY_FIELDS = {
+  institution_price_rates: { entityType: 'institution_price_rate', columns: ['note'] },
+  platform_dues: { entityType: 'platform_due', columns: ['student_count_note', 'cancel_reason'] },
+} as const;
+
+const HIDDEN_BY_ENTITY = new Map<string, readonly string[]>(
+  Object.values(PLATFORM_ONLY_FIELDS).map(({ entityType, columns }) => [entityType, columns]),
+);
+
+/** The `oldValues` or `newValues` of an audit entry of [entityType] as a school reads them: without the fields above. */
+export function withoutPlatformOnly(entityType: string | null, values: unknown): unknown {
+  const hidden = HIDDEN_BY_ENTITY.get(entityType ?? '');
+  if (!hidden || typeof values !== 'object' || values === null) return values;
+  return Object.fromEntries(Object.entries(values).filter(([key]) => !hidden.includes(key)));
+}
