@@ -15,6 +15,14 @@ describe('AuditLogRepository.page', () => {
     expect(sql).not.toContain('"user_agent"');
   });
 
+  it('leaves out the kinds of record it is told to, and keeps entries about no record', async () => {
+    const { tx, queries } = sqlRecorder();
+    await new AuditLogRepository().page(tx, { withoutEntityTypes: ['export_run'] }, undefined, 20);
+    const { sql, parameters } = queries[0]!;
+    expect(sql).toContain('("entity_type" is null or "entity_type" not in ($1))');
+    expect(parameters).toEqual(['export_run', 21]);
+  });
+
   it('narrows by each filter and by the cursor', async () => {
     const { tx, queries } = sqlRecorder();
     const from = new Date('2026-12-04T18:30:00.000Z');

@@ -39,6 +39,8 @@ export interface AuditLogFilter {
   action?: string | undefined;
   entityType?: string | undefined;
   entityId?: string | undefined;
+  /** Entries about these kinds of record are left out. */
+  withoutEntityTypes?: readonly string[] | undefined;
   /** Inclusive. */
   from?: Date | undefined;
   /** Exclusive. */
@@ -92,6 +94,13 @@ export class AuditLogRepository {
       query = query.where('entity_type', '=', filter.entityType);
     }
     if (filter.entityId !== undefined) query = query.where('entity_id', '=', filter.entityId);
+    const without = filter.withoutEntityTypes;
+    if (without) {
+      // An entry about no record at all stays: `not in` alone would drop it.
+      query = query.where((eb) =>
+        eb.or([eb('entity_type', 'is', null), eb('entity_type', 'not in', without)]),
+      );
+    }
     if (filter.from) query = query.where('created_at', '>=', filter.from);
     if (filter.until) query = query.where('created_at', '<', filter.until);
     if (after) query = query.where(beforeCursor(after));

@@ -7,6 +7,7 @@ import type { AuditLogFilterDto } from './audit-log.dto.js';
 import { auditLogDays } from './audit-log-filter.js';
 import { AuditLogRepository } from './audit-log.repository.js';
 import { auditLogResource, schoolView, type AuditLogResource } from './audit-log.resource.js';
+import { PLATFORM_ONLY_ENTITY_TYPES } from './platform-only-fields.js';
 
 /** What a reader narrows by beyond the request's own filters: the Society, and for a Super Admin the role. */
 export interface AuditLogNarrowing {
@@ -18,7 +19,7 @@ export interface AuditLogNarrowing {
  * One page of the audit log as AUD-01 and PLT-37 answer it (API design 9.2, 20.3): the days of the request, the cursor
  * checked against [key], the page read in a transaction of the caller's [tenant], and the entries as the API shows
  * them. A service only chooses its tenant, what it narrows by and the key of its cursor. Anyone but a Super Admin
- * gets the school's view of an entry.
+ * gets the school's view of the log.
  */
 @Injectable()
 export class AuditLogReader {
@@ -35,6 +36,7 @@ export class AuditLogReader {
   ): Promise<ApiResult<AuditLogResource[]>> {
     const { from, until } = auditLogDays(query);
     const after = query.cursor === undefined ? undefined : decodeCursor(query.cursor, key);
+    const forSchool = tenant.roleCode !== RoleCode.SuperAdmin;
     const rows = await this.database.transaction(tenant, (tx) =>
       this.log.page(
         tx,
@@ -46,6 +48,7 @@ export class AuditLogReader {
           action: query.action,
           entityType: query.entityType,
           entityId: query.entityId,
+          withoutEntityTypes: forSchool ? PLATFORM_ONLY_ENTITY_TYPES : undefined,
           from,
           until,
         },
@@ -55,9 +58,6 @@ export class AuditLogReader {
     );
     const { items, meta } = cursorMeta(rows, query.limit, key);
     const entries = items.map(auditLogResource);
-    return ApiResult.list(
-      tenant.roleCode === RoleCode.SuperAdmin ? entries : entries.map(schoolView),
-      meta,
-    );
+    return ApiResult.list(forSchool ? entries.map(schoolView) : entries, meta);
   }
 }

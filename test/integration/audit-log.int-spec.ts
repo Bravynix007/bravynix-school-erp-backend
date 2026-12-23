@@ -1,6 +1,7 @@
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
 import { newId } from '../../src/common/ids/ids.js';
+import { AuditService } from '../../src/platform/audit/index.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -351,6 +352,29 @@ describe('audit log (AUD-01)', () => {
     for (const words of ['OURS price', 'OURS count', 'OURS recount', 'OURS cancel']) {
       expect(kept).toContain(words);
     }
+  });
+
+  it('shows the Owner no entry about the Super Admin’s export, under any filter', async () => {
+    const exportId = newId();
+    await database.transaction(
+      { personId: superAdmin.id, roleCode: 1, societyId: societyA, institutionIds: [first] },
+      (tx) =>
+        t.app.get(AuditService).record(tx, {
+          action: 'exports.start',
+          societyId: societyA,
+          institutionId: first,
+          entityType: 'export_run',
+          entityId: exportId,
+          reason: 'OURS legal request',
+          actor: { userId: superAdmin.id, roleCode: 1, displayName: 'Super Admin' },
+        }),
+    );
+    for (const query of ['', '?action=exports.start', `?entityId=${exportId}`]) {
+      const read = await entries(owner.token, query);
+      expect(read.filter((entry) => entry.entityId === exportId)).toEqual([]);
+    }
+    const all = await api('get', `/v1/platform/audit-logs?entityId=${exportId}`, admin);
+    expect(all.body.data).toMatchObject([{ reason: 'OURS legal request' }]);
   });
 
   it('is read under row-level security: an Owner’s session sees no row of another Society even by id', async () => {
