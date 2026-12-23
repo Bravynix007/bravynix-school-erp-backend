@@ -176,7 +176,9 @@ Connect the custom domain to the public bucket only; the private one has no publ
 In each of the three repositories (backend, app, console), Settings:
 
 - **Branches:** a rule for `main` that requires a pull request and the CI checks to pass before merging, and allows no
-  force pushes. Then only reviewed, tested code reaches `main`, the one branch that can deploy.
+  force pushes. Set "Required approvals" to 0: GitHub ticks 1 when you add the pull request rule, and with one
+  person working on the repository no pull request could then be merged. Then only tested code that went through a
+  pull request reaches `main`, the one branch that can deploy.
 - **Code security:** turn on Dependabot alerts and Dependabot security updates, so a known-vulnerable package raises
   an alert and a pull request. While a repository is public, also turn on secret scanning and push protection
   (free for public repositories), which stop a key from being pushed by mistake.
