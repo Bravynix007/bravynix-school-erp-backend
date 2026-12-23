@@ -126,18 +126,28 @@ gcloud iam workload-identity-pools create github --location=global
 gcloud iam workload-identity-pools providers create-oidc backend --location=global --workload-identity-pool=github \
   --issuer-uri=https://token.actions.githubusercontent.com \
   --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
-  --attribute-condition="assertion.repository=='Bravynix007/bravynix-school-erp-backend'"
-# The repository name is case-sensitive here; it must match GitHub exactly.
+  --attribute-condition="assertion.repository=='Bravynix007/bravynix-school-erp-backend' && assertion.ref=='refs/heads/main' && assertion.environment=='production'"
+# The repository name is case-sensitive here; it must match GitHub exactly. Only a job of this repository that runs
+# on `main` in the `production` environment (the Deploy workflow) gets the deployer's credentials: a run started on
+# any other branch, or a workflow without that environment, is refused by Google.
 gcloud iam service-accounts add-iam-policy-binding erp-deployer@$P.iam.gserviceaccount.com \
   --role=roles/iam.workloadIdentityUser \
   --member="principalSet://iam.googleapis.com/projects/$N/locations/global/workloadIdentityPools/github/attribute.repository/Bravynix007/bravynix-school-erp-backend"
 echo "projects/$N/locations/global/workloadIdentityPools/github/providers/backend"   # GCP_WIF_PROVIDER
 ```
 
+A provider made before 23 Dec 2026 checks the repository only. Bring it up to date with:
+
+```bash
+gcloud iam workload-identity-pools providers update-oidc backend --location=global --workload-identity-pool=github \
+  --attribute-condition="assertion.repository=='Bravynix007/bravynix-school-erp-backend' && assertion.ref=='refs/heads/main' && assertion.environment=='production'"
+```
+
 ### 6. GitHub environment
 
-In the repository, Settings, Environments, add `production` (add yourself as a required reviewer if every deploy
-should wait for your approval) with these variables:
+In the repository, Settings, Environments, add `production`. Under "Deployment branches and tags" choose
+"Selected branches and tags" and add `main` only, so the environment refuses a run started on any other branch. Add
+yourself as a required reviewer, so every deploy waits for your approval. Give it these variables:
 
 | Variable             | Value                                                                         |
 | -------------------- | ----------------------------------------------------------------------------- |
@@ -160,6 +170,16 @@ should wait for your approval) with these variables:
 These are variables, not secrets: none of them is a key or password.
 
 Connect the custom domain to the public bucket only; the private one has no public address.
+
+#### Repository settings
+
+In each of the three repositories (backend, app, console), Settings:
+
+- **Branches:** a rule for `main` that requires a pull request and the CI checks to pass before merging, and allows no
+  force pushes. Then only reviewed, tested code reaches `main`, the one branch that can deploy.
+- **Code security:** turn on Dependabot alerts and Dependabot security updates, so a known-vulnerable package raises
+  an alert and a pull request. While a repository is public, also turn on secret scanning and push protection
+  (free for public repositories), which stop a key from being pushed by mistake.
 
 ### 7. First deploy and the API's address
 
