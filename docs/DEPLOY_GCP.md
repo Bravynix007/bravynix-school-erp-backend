@@ -150,23 +150,24 @@ In the repository, Settings, Environments, add `production`. Under "Deployment b
 "Selected branches and tags" and add `main` only, so the environment refuses a run started on any other branch. Add
 yourself as a required reviewer, so every deploy waits for your approval. Give it these variables:
 
-| Variable             | Value                                                                         |
-| -------------------- | ----------------------------------------------------------------------------- |
-| `GCP_PROJECT_ID`     | `bravynix-school-erp`                                                         |
-| `GCP_REGION`         | `asia-south1`                                                                 |
-| `GCP_WIF_PROVIDER`   | the line printed at the end of step 5                                         |
-| `GCP_DEPLOY_SA`      | `erp-deployer@bravynix-school-erp.iam.gserviceaccount.com`                    |
-| `GCP_API_SA`         | `erp-api@bravynix-school-erp.iam.gserviceaccount.com`                         |
-| `GCP_WORKER_SA`      | `erp-worker@bravynix-school-erp.iam.gserviceaccount.com`                      |
-| `GCP_MIGRATE_SA`     | `erp-migrate@bravynix-school-erp.iam.gserviceaccount.com`                     |
-| `CLOUDSQL_INSTANCE`  | `bravynix-school-erp:asia-south1:school-erp-db`                               |
-| `API_MAX_INSTANCES`  | `6` (see Scaling)                                                             |
-| `CORS_ORIGINS`       | the Super Admin console's address, for example `https://admin.<domain>`       |
-| `EMAIL_FROM`         | a verified sender, for example `BravyNix School ERP <no-reply@<domain>>`      |
-| `R2_ENDPOINT`        | `https://<account-id>.r2.cloudflarestorage.com`                               |
-| `R2_BUCKET`          | `bravynix-school-erp-prod-private`, for every file that needs a signed link   |
-| `R2_PUBLIC_BUCKET`   | `bravynix-school-erp-prod-public`, for pictures anyone may see, such as logos |
-| `R2_PUBLIC_BASE_URL` | `https://school-files.bravynix.com`, the custom domain of the public bucket   |
+| Variable                   | Value                                                                         |
+| -------------------------- | ----------------------------------------------------------------------------- |
+| `GCP_PROJECT_ID`           | `bravynix-school-erp`                                                         |
+| `GCP_REGION`               | `asia-south1`                                                                 |
+| `GCP_WIF_PROVIDER`         | the line printed at the end of step 5                                         |
+| `GCP_DEPLOY_SA`            | `erp-deployer@bravynix-school-erp.iam.gserviceaccount.com`                    |
+| `GCP_API_SA`               | `erp-api@bravynix-school-erp.iam.gserviceaccount.com`                         |
+| `GCP_WORKER_SA`            | `erp-worker@bravynix-school-erp.iam.gserviceaccount.com`                      |
+| `GCP_MIGRATE_SA`           | `erp-migrate@bravynix-school-erp.iam.gserviceaccount.com`                     |
+| `CLOUDSQL_INSTANCE`        | `bravynix-school-erp:asia-south1:school-erp-db`                               |
+| `API_MAX_INSTANCES`        | `6` (see Scaling)                                                             |
+| `CORS_ORIGINS`             | the Super Admin console's address, for example `https://admin.<domain>`       |
+| `EMAIL_FROM`               | a verified sender, for example `BravyNix School ERP <no-reply@<domain>>`      |
+| `R2_ENDPOINT`              | `https://<account-id>.r2.cloudflarestorage.com`                               |
+| `R2_BUCKET`                | `bravynix-school-erp-prod-private`, for every file that needs a signed link   |
+| `R2_PUBLIC_BUCKET`         | `bravynix-school-erp-prod-public`, for pictures anyone may see, such as logos |
+| `R2_PUBLIC_BASE_URL`       | `https://school-files.bravynix.com`, the custom domain of the public bucket   |
+| `API_BEHIND_LOAD_BALANCER` | leave unset until step 7; `true` once `api.<domain>` serves the API           |
 
 These are variables, not secrets: none of them is a key or password.
 
@@ -189,18 +190,67 @@ In each of the three repositories (backend, app, console), Settings:
 Run the Deploy workflow. When it finishes, `gcloud run services describe api --format='value(status.url)'` prints
 the API's address.
 
-To serve it at `api.<domain>`, which the console needs (step 8), put a global external Application Load Balancer in
-front of the service and point the domain's DNS record at it. Cloud Run's own domain mappings are not offered in
-`asia-south1`. Then, in this order:
+The console needs the API at `api.<domain>` (step 8). Cloud Run's own domain mappings are not offered in
+`asia-south1`, so a global external Application Load Balancer sits in front of the service. Its forwarding rule costs
+about US$0.025 an hour (about US$18 a month) plus a small charge per GB the load balancer handles; the certificate, the
+serverless endpoint group and the address while it is in use cost nothing. Firebase Hosting rewrites are not a cheaper
+substitute: they pass on only a cookie named `__session`, so the console's refresh cookie would never reach the API.
 
-1. Build the mobile app and the console with `https://api.<domain>/v1`.
-2. In `.github/workflows/deploy.yml`, set `TRUST_PROXY` to `"2"` and run the Deploy workflow. The load balancer adds
-   its own address to `X-Forwarded-For`, so with `"1"` every caller would look like the load balancer: everyone would
-   share one rate limit and the audit log would hold the wrong address.
-3. Close the direct route, or a caller of the `run.app` address could fake their own:
-   `gcloud run services update api --region=asia-south1 --ingress=internal-and-cloud-load-balancing`. Builds that still
-   use the `run.app` address stop working.
-4. Sign in through `api.<domain>` and check that the audit log shows your own address.
+Create the load balancer, with a Google-managed certificate and TLS 1.2 or newer:
+
+```bash
+gcloud services enable compute.googleapis.com
+gcloud compute addresses create api-ip --global --ip-version=IPV4
+gcloud compute network-endpoint-groups create api-neg --region=asia-south1 \
+  --network-endpoint-type=serverless --cloud-run-service=api
+gcloud compute backend-services create api-backend --global --load-balancing-scheme=EXTERNAL_MANAGED
+gcloud compute backend-services add-backend api-backend --global \
+  --network-endpoint-group=api-neg --network-endpoint-group-region=asia-south1
+gcloud compute url-maps create api-lb --default-service=api-backend
+gcloud compute ssl-certificates create api-cert --global --domains=api.<domain>
+gcloud compute ssl-policies create api-tls --global --profile=MODERN --min-tls-version=1.2
+gcloud compute target-https-proxies create api-https --url-map=api-lb --ssl-certificates=api-cert \
+  --ssl-policy=api-tls
+gcloud compute forwarding-rules create api-https --global --load-balancing-scheme=EXTERNAL_MANAGED \
+  --address=api-ip --target-https-proxy=api-https --ports=443
+gcloud compute addresses describe api-ip --global --format='value(address)'
+```
+
+In the domain's DNS (Cloudflare, DNS, Records), add an `A` record `api` with the address the last command printed, and
+set it to **DNS only** (grey cloud). Proxied through Cloudflare, Google could not issue the certificate and the API would
+see Cloudflare's addresses instead of the callers'. If the domain has CAA records, one must allow `pki.goog`. The
+certificate turns `ACTIVE` within about an hour
+(`gcloud compute ssl-certificates describe api-cert --global --format='value(managed.status)'`), and the load balancer
+may take up to 30 minutes more to use it. Then `curl -i https://api.<domain>/health/ready` answers 200. Requests may
+last up to the service's 300 seconds, as before: a serverless backend has no load balancer timeout of its own.
+
+Until the switch in step 4 below, the API trusts one proxy hop, so everyone who comes through `api.<domain>` looks like
+the load balancer and shares one rate limit (20 sign-in code requests and 300 refreshes a minute for all of them).
+Keep that gap short and outside school hours. Then, in this order:
+
+1. Build the mobile app and the console with `https://api.<domain>/v1`, and get the new app onto every phone in use:
+   the switch cuts off builds that still use the `run.app` address at once.
+2. Prove the hop count. Do section 8 first, so the console can sign in, then sign in to the console. The screens do not
+   show the caller's address, but the sign-in session keeps it: in Cloud SQL Studio, on the app's database as
+   `erp_migrator`, run
+
+   ```sql
+   select created_at, host(ip_address) from auth_sessions order by created_at desc limit 5;
+   ```
+
+   Your new sign-in must show the load balancer's address (the one `api-ip` printed above). If it shows anything else,
+   stop here, because `TRUST_PROXY` 2 would then pick the wrong address.
+
+3. Move the uptime check to the new address (`OPERATIONS.md`, section 1) and delete the old one, before the next step
+   closes the `run.app` address it calls.
+4. In the `production` environment, set `API_BEHIND_LOAD_BALANCER` to `true` and run the Deploy workflow. It sets
+   `TRUST_PROXY` to `2`, because the load balancer adds its own address to `X-Forwarded-For` (with `1` every caller
+   looks like the load balancer, as in step 2), and it closes the direct route
+   (`--ingress=internal-and-cloud-load-balancing`), or a caller of the `run.app` address could fake their own.
+5. Sign in again and run the same query: the newest row now shows your own address.
+
+To go back, set `API_BEHIND_LOAD_BALANCER` to `false` and run the Deploy workflow: the `run.app` address opens again and
+`TRUST_PROXY` returns to 1.
 
 ### 8. Let the console use the API and upload files
 
@@ -209,7 +259,8 @@ sign-in fails, or a logo upload stops with `NETWORK_ERROR`. The mobile app needs
 
 The console and the API must also share one domain, for example `admin.<domain>` and `api.<domain>`. The session
 cookie is `SameSite=Strict`, so a console that calls the `run.app` address signs in but cannot renew its session: a
-page reload signs the user out. Set up `api.<domain>` (step 7) and build the console with that address.
+page reload signs the user out. Set up `api.<domain>` (step 7) and build the console with that address. The console
+is static files; how to host it at `admin.<domain>` is in the console repository's README, "Deploying".
 
 1. Set `CORS_ORIGINS` (step 6) to the console's address and run the Deploy workflow.
 2. In Cloudflare, for the public bucket, which holds the logos the console uploads: R2, the bucket, Settings, CORS

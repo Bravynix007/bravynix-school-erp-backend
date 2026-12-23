@@ -13,3 +13,6 @@ policies.json
 .vscode/*
 !.vscode/extensions.json
 .local-storage/
+load/data.json
+load/results/*
+!load/results/.gitkeep

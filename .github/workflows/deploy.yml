@@ -24,6 +24,10 @@ jobs:
     env:
       REGION: ${{ vars.GCP_REGION }}
       IMAGE: ${{ vars.GCP_REGION }}-docker.pkg.dev/${{ vars.GCP_PROJECT_ID }}/backend/api:${{ github.sha }}
+      # Behind the load balancer (DEPLOY_GCP.md step 7) the API trusts one more proxy hop and accepts traffic only
+      # through it; the two go together, or a caller of the run.app address could fake their own address.
+      TRUST_PROXY: ${{ vars.API_BEHIND_LOAD_BALANCER == 'true' && '2' || '1' }}
+      API_INGRESS: ${{ vars.API_BEHIND_LOAD_BALANCER == 'true' && 'internal-and-cloud-load-balancing' || 'all' }}
       CLOUDSQL_INSTANCE: ${{ vars.CLOUDSQL_INSTANCE }}
       # Secret Manager secret names; Cloud Run reads them at start, so they never pass through GitHub.
       APP_SECRETS: >-
@@ -65,7 +69,7 @@ jobs:
           jq -n '{
             NODE_ENV: "production",
             LOG_LEVEL: "info",
-            TRUST_PROXY: "1",
+            TRUST_PROXY: env.TRUST_PROXY,
             DATABASE_POOL_MAX: "10",
             CORS_ORIGINS: env.CORS_ORIGINS,
             EMAIL_DRIVER: "smtp",
@@ -114,6 +118,7 @@ jobs:
             --min-instances=1 \
             --max-instances="${{ vars.API_MAX_INSTANCES }}" \
             --timeout=300 \
+            --ingress="$API_INGRESS" \
             --startup-probe=httpGet.path=/health/ready,periodSeconds=5,timeoutSeconds=3,failureThreshold=24 \
             --liveness-probe=httpGet.path=/health/live,periodSeconds=15,timeoutSeconds=3,failureThreshold=3 \
             --allow-unauthenticated

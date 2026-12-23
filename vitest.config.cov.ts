@@ -8,7 +8,14 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**/*.ts'],
-      exclude: ['src/**/*.spec.ts', 'src/main.ts', 'src/cli/**', 'src/**/migrations/**'],
+      // The load test's data writer is a tool that needs a database: test/integration/load-seed.int-spec.ts runs it.
+      exclude: [
+        'src/**/*.spec.ts',
+        'src/main.ts',
+        'src/cli/**',
+        'src/**/migrations/**',
+        'src/seeds/load*.ts',
+      ],
       reporter: ['text-summary', 'lcov'],
       // The floor the QA strategy sets (section 10), so a new module cannot
       // pull the total down unnoticed. Per-folder branch thresholds are added
