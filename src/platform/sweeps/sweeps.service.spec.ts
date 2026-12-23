@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { ObjectStorage } from '../files/index.js';
 import type { IdempotencyService } from '../idempotency/index.js';
 import type { DueFile, SweepsRepository } from './sweeps.repository.js';
@@ -12,6 +13,7 @@ import {
   INBOX_KEEP_DAYS,
   MAX_FILE_BATCHES,
   PARTITIONS_AHEAD,
+  SWEEP_DONE_MESSAGE,
 } from './sweeps.rules.js';
 import { SweepsService } from './sweeps.service.js';
 
@@ -57,6 +59,13 @@ function build(batches: DueFile[][] = []) {
 }
 
 describe('SweepsService.sweep', () => {
+  it('logs the report under the message the worker alert counts', async () => {
+    const log = vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    const report = await build().service.sweep();
+    expect(log).toHaveBeenCalledWith(report, SWEEP_DONE_MESSAGE);
+    log.mockRestore();
+  });
+
   it('reports what each part did', async () => {
     const { service } = build([[due('f1'), due('f2')]]);
     expect(await service.sweep()).toEqual({
