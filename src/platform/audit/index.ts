@@ -11,4 +11,8 @@ export {
 } from './audit-log.repository.js';
 export { auditLogResource, type AuditLogResource } from './audit-log.resource.js';
 export { AuditLogReader, type AuditLogNarrowing } from './audit-log.reader.js';
-export { PLATFORM_ONLY_FIELDS, withoutPlatformOnly } from './platform-only-fields.js';
+export {
+  PLATFORM_ONLY_ENTITY_TYPES,
+  PLATFORM_ONLY_FIELDS,
+  withoutPlatformOnly,
+} from './platform-only-fields.js';

@@ -12,8 +12,8 @@ import { platformTenant } from '../../platform/database/index.js';
 /**
  * PLT-37 (API design 9.2, PRD 7.16): the audit search of the Super Admin, newest first. It reaches every Society and
  * the entries that have no Society (a login, a platform action), narrowed by Society, Institution, person, the role
- * of the person, action, record and days. The entry is the one the Owner reads in AUD-01. A Society or Institution
- * that does not exist narrows to nothing: a search is not a lookup.
+ * of the person, action, record and days. The entry has the shape the Owner reads in AUD-01, with every value the log
+ * holds. A Society or Institution that does not exist narrows to nothing: a search is not a lookup.
  */
 @Injectable()
 export class PlatformAuditLogService {

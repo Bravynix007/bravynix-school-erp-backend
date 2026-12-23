@@ -67,7 +67,8 @@ project's `docs/DEMO_RUNBOOK.md`.
 Production runs on Google Cloud Run in Mumbai with Cloud SQL for PostgreSQL: the `api` service, the `worker` pool
 and a `migrate` job, all from the one image. The Deploy workflow (Actions, Deploy, Run workflow) builds, migrates and
 rolls out. The one-time Google Cloud setup, the GitHub variables and the scaling rules are in
-[`docs/DEPLOY_GCP.md`](docs/DEPLOY_GCP.md).
+[`docs/DEPLOY_GCP.md`](docs/DEPLOY_GCP.md). Alerts, what to do when one fires and restoring the database are in
+[`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 
 ## Layout
 

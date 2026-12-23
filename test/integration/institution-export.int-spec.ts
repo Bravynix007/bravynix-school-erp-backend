@@ -488,9 +488,10 @@ describe('full Institution export', () => {
                 action, entity_type, entity_id, outcome, new_values)
               values (${randomUUID()}, now(), ${societyId}, ${first}, ${superAdmin.id}, 1, 'platform_due.cancel',
                 'platform_due', ${randomUUID()}, 1,
-                ${JSON.stringify({ cancel_reason: marker, student_count_note: marker, due_status: 3 })}::jsonb)`.execute(
-              tx,
-            ),
+                ${JSON.stringify({ cancel_reason: marker, student_count_note: marker, due_status: 3 })}::jsonb),
+                -- An entry about no record (a sign-in, say) is the school's history too.
+                (${randomUUID()}, now(), ${societyId}, ${first}, ${superAdmin.id}, 2, 'entry.without.record',
+                null, null, 1, null)`.execute(tx),
         );
       const files = await unzip(
         (
@@ -508,6 +509,7 @@ describe('full Institution export', () => {
       expect(trail).toContain('platform_due.cancel');
       expect(trail).toContain('due_status');
       expect(trail).not.toContain(marker);
+      expect(trail).toContain('entry.without.record');
       expect(table(files, 'ai_usage_daily').header).not.toContain('estimated_cost_inr');
     });
 
@@ -659,6 +661,10 @@ describe('full Institution export', () => {
         reason: LEGAL_REASON,
         after: { includesSensitive: true },
       });
+      // That entry is BravyNix's own record: the trail in the file the school may be given says nothing of it.
+      const trail = Buffer.from(files['audit_logs.csv']!).toString('utf8');
+      expect(trail).not.toContain('export_run');
+      expect(trail).not.toContain(LEGAL_REASON);
     });
   });
 

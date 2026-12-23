@@ -1,6 +1,6 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { sql, type RawBuilder, type SqlBool } from 'kysely';
-import { withoutPlatformOnly } from '../audit/index.js';
+import { PLATFORM_ONLY_ENTITY_TYPES, withoutPlatformOnly } from '../audit/index.js';
 import { ExportRegistry } from './export-registry.js';
 
 /** Reference lists of the whole platform that the Institution's rows point at (DDD 8, masters). */
@@ -46,8 +46,10 @@ export class PlatformExportTables implements OnModuleInit {
         },
         {
           table: 'audit_logs',
+          // As a school reads its audit log: not the platform's own records, nor the billing notes in the changes.
+          rows: (scope) => sql<boolean>`institution_id = ${scope.institutionId}
+            and (entity_type is null or entity_type not in (${sql.join(PLATFORM_ONLY_ENTITY_TYPES)}))`,
           omit: ['ip_address', 'user_agent'],
-          // The billing notes only the Super Admin reads stay out of the changes the trail records.
           clean: (row) => ({
             ...row,
             old_values: withoutPlatformOnly(row.entity_type as string | null, row.old_values),
