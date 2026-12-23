@@ -21,3 +21,10 @@ export function rateInForce<R extends DatedRate>(rates: readonly R[], day: strin
   }
   return found;
 }
+
+/** The rates that start after `day`, the soonest first: what is scheduled but not yet charged. */
+export function upcomingRates<R extends DatedRate>(rates: readonly R[], day: string): R[] {
+  return rates
+    .filter((rate) => rate.effective_from_date > day)
+    .toSorted((a, b) => a.effective_from_date.localeCompare(b.effective_from_date));
+}

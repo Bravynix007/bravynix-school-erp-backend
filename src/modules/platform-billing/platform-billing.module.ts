@@ -8,6 +8,8 @@ import { DueRepository } from './due.repository.js';
 import { DueService } from './due.service.js';
 import { OwnerDueController } from './owner-due.controller.js';
 import { OwnerDueService } from './owner-due.service.js';
+import { OwnerPriceRateController } from './owner-price-rate.controller.js';
+import { OwnerPriceRateService } from './owner-price-rate.service.js';
 import { PlatformDueController } from './platform-due.controller.js';
 import { PlatformPriceRateController } from './platform-price-rate.controller.js';
 import { PriceRateRepository } from './price-rate.repository.js';
@@ -20,13 +22,19 @@ import { PriceRateService } from './price-rate.service.js';
 @Global()
 @Module({
   imports: [IdempotencyModule, NotificationsModule, NumberingModule],
-  controllers: [PlatformPriceRateController, PlatformDueController, OwnerDueController],
+  controllers: [
+    PlatformPriceRateController,
+    PlatformDueController,
+    OwnerDueController,
+    OwnerPriceRateController,
+  ],
   providers: [
     PriceRateRepository,
     PriceRateService,
     DueRepository,
     DueService,
     OwnerDueService,
+    OwnerPriceRateService,
     DueFigures,
     { provide: SocietyDues, useExisting: DueFigures },
   ],

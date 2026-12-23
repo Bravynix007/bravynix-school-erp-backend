@@ -1,5 +1,5 @@
 import { authorOf, type AuthorRef } from '../../common/http/author-stamps.js';
-import { rateInForce } from './price-rate.rules.js';
+import { rateInForce, upcomingRates } from './price-rate.rules.js';
 import type { PriceRateRow } from './price-rate.repository.js';
 
 /** One rate of an Institution (PLT-22, PLT-23). */
@@ -45,4 +45,40 @@ export function priceRateResources(
 /** Everyone a set of rates names, for one lookup. */
 export function peopleOfRates(rows: readonly PriceRateRow[]): string[] {
   return [...new Set(rows.map((row) => row.created_by))];
+}
+
+/** A rate as a Society Owner reads it: the amount and the day it starts. BravyNix's note and stamps stay out. */
+export interface OwnerRate {
+  ratePerStudentAmount: string;
+  effectiveFromDate: string;
+}
+
+/** What BravyNix charges one Institution of the Owner's Society per student (BIL-03). */
+export interface OwnerInstitutionRates {
+  institution: { id: string; name: string };
+  /** The rate that applies today; `null` before the first rate starts, or when none is set. */
+  rateInForce: OwnerRate | null;
+  /** Rates set to start later, the soonest first. */
+  upcomingRates: OwnerRate[];
+}
+
+function ownerRate(row: PriceRateRow): OwnerRate {
+  return {
+    ratePerStudentAmount: row.rate_per_student_amount,
+    effectiveFromDate: row.effective_from_date,
+  };
+}
+
+/** The Owner's view of one Institution's rates on `today`. */
+export function ownerInstitutionRates(
+  institution: { id: string; name: string },
+  rows: readonly PriceRateRow[],
+  today: string,
+): OwnerInstitutionRates {
+  const inForce = rateInForce(rows, today);
+  return {
+    institution,
+    rateInForce: inForce ? ownerRate(inForce) : null,
+    upcomingRates: upcomingRates(rows, today).map(ownerRate),
+  };
 }

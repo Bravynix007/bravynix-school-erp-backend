@@ -131,14 +131,22 @@ describe('PLT-22 and PLT-23 per-student rates (PRD 9.2, API design 10.22)', () =
       expect((await request(t.app.getHttpServer()).get(ratesPath(inst.id))).status).toBe(401);
     });
 
-    it('hides the rate rows from an Owner at the database as well', async () => {
+    it('lets only the Owners of the same Society read the rate rows at the database (BIL-03)', async () => {
       const societyId = await society();
+      const other = await society();
       const inst = await institution(societyId);
       await setRate(inst.id, rate('50.00', '2026-04-01'));
-      const seen = await database.transaction({ societyId, roleCode: 2 }, (tx) =>
-        sql`select id from institution_price_rates`.execute(tx),
-      );
-      expect(seen.rows).toEqual([]);
+      const seen = (tenant: object) =>
+        database.transaction(tenant, (tx) =>
+          sql<{
+            institution_id: string;
+          }>`select institution_id from institution_price_rates where institution_id = ${inst.id}`.execute(
+            tx,
+          ),
+        );
+      expect((await seen({ societyId, roleCode: 2 })).rows).toEqual([{ institution_id: inst.id }]);
+      expect((await seen({ societyId: other, roleCode: 2 })).rows).toEqual([]);
+      expect((await seen({ societyId, roleCode: 3, institutionIds: [inst.id] })).rows).toEqual([]);
     });
   });
 

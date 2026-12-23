@@ -26,4 +26,14 @@ export class PriceRateRepository {
       .orderBy('effective_from_date', 'desc')
       .execute();
   }
+
+  /** Every rate of these Institutions that the caller may read; none for no Institutions. */
+  ofInstitutions(tx: Tx, institutionIds: readonly string[]): Promise<PriceRateRow[]> {
+    if (institutionIds.length === 0) return Promise.resolve([]);
+    return tx
+      .selectFrom('institution_price_rates')
+      .selectAll()
+      .where('institution_id', 'in', institutionIds)
+      .execute();
+  }
 }
