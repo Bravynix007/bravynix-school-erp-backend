@@ -376,7 +376,9 @@ describe('PLT-12 to PLT-18 and PLT-41 accounts', () => {
   describe('PLT-53 change an Owner’s name', () => {
     it('writes and clears the name, shows it to the Owner and the list, and keeps them signed in', async () => {
       const owner = await newOwner();
-      const named = await rename(owner.id, {
+      // Another Super Admin than the one who added the Owner, so the record shows who renamed.
+      const renamer = await newAdmin();
+      const named = await api('put', `/v1/platform/users/${owner.id}/name`, renamer.token, {
         firstName: 'Asha',
         lastName: 'Rao',
         version: await versionOf(owner.id),
@@ -390,7 +392,7 @@ describe('PLT-12 to PLT-18 and PLT-41 accounts', () => {
       });
       const stamped = await sql<{ updated_by: string }>`
         select updated_by from users where id = ${owner.id}`.execute(ownerDb);
-      expect(stamped.rows).toEqual([{ updated_by: superAdmin.id }]);
+      expect(stamped.rows).toEqual([{ updated_by: renamer.id }]);
       const me = await api('get', '/v1/me', owner.token);
       expect(me.status).toBe(200);
       expect(me.body.data).toMatchObject({ person: { firstName: 'Asha', lastName: 'Rao' } });
