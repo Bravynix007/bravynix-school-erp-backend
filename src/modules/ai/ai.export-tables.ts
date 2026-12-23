@@ -14,7 +14,8 @@ export class AiExportTables implements OnModuleInit {
       'ai',
       [
         { table: 'ai_institution_settings' },
-        { table: 'ai_usage_daily' },
+        // What the questions cost BravyNix is the Super Admin's to read (PLT-46).
+        { table: 'ai_usage_daily', omit: ['estimated_cost_inr'] },
         { table: 'ai_reports', sensitive: ['reported_answer', 'chat_copy'] },
       ],
       {

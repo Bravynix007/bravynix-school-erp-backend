@@ -51,17 +51,23 @@ describe('legalReason', () => {
 });
 
 describe('exportFileName', () => {
+  it('says legal in the name of a legal export', () => {
+    expect(exportFileName('SVHS-01', '2026-12-23', true)).toBe(
+      'institution-export-legal-SVHS-01-2026-12-23.zip',
+    );
+  });
+
   it('names the ZIP after the Institution code and the day', () => {
-    expect(exportFileName('SVHS-01', '2026-12-23')).toBe(
+    expect(exportFileName('SVHS-01', '2026-12-23', false)).toBe(
       'institution-export-SVHS-01-2026-12-23.zip',
     );
   });
 
   it('keeps only letters, digits and dashes of the code', () => {
-    expect(exportFileName(' Sri Vidya/HS ', '2026-12-23')).toBe(
+    expect(exportFileName(' Sri Vidya/HS ', '2026-12-23', false)).toBe(
       'institution-export-Sri-Vidya-HS-2026-12-23.zip',
     );
-    expect(exportFileName('***', '2026-12-23')).toBe(
+    expect(exportFileName('***', '2026-12-23', false)).toBe(
       'institution-export-institution-2026-12-23.zip',
     );
   });

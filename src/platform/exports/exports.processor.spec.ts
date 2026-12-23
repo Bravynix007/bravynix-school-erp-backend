@@ -1,8 +1,10 @@
+import { unzipSync } from 'fflate';
 import type { Clock } from '../../common/time/clock.js';
 import type { DatabaseService } from '../database/index.js';
 import { FilePurpose, type FileDirectory } from '../files/index.js';
 import type { ClaimedJob, JobLease, JobRegistry } from '../jobs/index.js';
 import type { InstitutionDirectory, InstitutionRef } from '../tenancy/index.js';
+import { ExportArchive } from './export-archive.js';
 import type { ExportReader } from './export-reader.js';
 import { InstitutionExportProcessor } from './exports.processor.js';
 import type { ExportRunRow, ExportsRepository } from './exports.repository.js';
@@ -10,6 +12,9 @@ import { EXPORT_FAILED, INSTITUTION_EXPORT_JOB, RunStatus } from './exports.rule
 
 const RUN = '22222222-2222-4222-8222-222222222222';
 const NOW = new Date('2026-12-23T04:30:00.000Z');
+/** The clock after the read, which takes minutes for a large school. */
+const LATER = new Date('2026-12-23T04:34:00.000Z');
+let current = NOW;
 const job: ClaimedJob = {
   id: 'job-1',
   kind: INSTITUTION_EXPORT_JOB,
@@ -37,6 +42,7 @@ const run = (changes: Partial<ExportRunRow> = {}) =>
   }) as ExportRunRow;
 
 function build(found: ExportRunRow | undefined, school: InstitutionRef | null = institution) {
+  current = NOW;
   const runs = {
     find: vi.fn<ExportsRepository['find']>().mockResolvedValue(found),
     start: vi.fn<ExportsRepository['start']>(),
@@ -44,9 +50,16 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
     fail: vi.fn<ExportsRepository['fail']>(),
   };
   const reader = {
-    read: vi
-      .fn<ExportReader['read']>()
-      .mockResolvedValue([{ name: 'students', rows: 1, csv: 'id\r\n1\r\n' }]),
+    write: vi
+      .fn<ExportReader['write']>()
+      .mockImplementation(async (_tx, _scope, _sensitive, archive, keep) => {
+        const file = archive.file('students.csv');
+        file.write('id\r\n1\r\n');
+        file.end();
+        await keep();
+        current = LATER;
+        return [{ name: 'students', rows: 1 }];
+      }),
   };
   const files = { storeMade: vi.fn<FileDirectory['storeMade']>().mockResolvedValue('file-1') };
   const institutions = {
@@ -65,7 +78,7 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
     files as unknown as FileDirectory,
     institutions as unknown as InstitutionDirectory,
     registry as unknown as JobRegistry,
-    { now: () => NOW, todayIst: () => '2026-12-23' } as unknown as Clock,
+    { now: () => current, todayIst: () => '2026-12-23' } as unknown as Clock,
   );
   return { processor, runs, reader, files, database, registry, lease };
 }
@@ -89,25 +102,38 @@ describe('InstitutionExportProcessor', () => {
       600_000,
       expect.any(Function),
     );
-    expect(reader.read).toHaveBeenCalledWith(
+    expect(reader.write).toHaveBeenCalledWith(
       {},
       { societyId: 'society-1', institutionId: 'institution-1' },
       true,
+      expect.any(ExportArchive),
+      expect.any(Function),
     );
-    expect(lease.keep).toHaveBeenCalled();
+    // Once from the reader's batch and once before the file is stored.
+    expect(lease.keep).toHaveBeenCalledTimes(2);
+    const { bytes } = files.storeMade.mock.calls[0]![1];
+    const zip = unzipSync(bytes);
+    expect(Object.keys(zip)).toEqual(['students.csv', 'manifest.json']);
+    expect(JSON.parse(Buffer.from(zip['manifest.json']!).toString('utf8'))).toMatchObject({
+      exportId: RUN,
+      exportedAt: NOW.toISOString(),
+      includesSensitive: true,
+      files: [{ file: 'students.csv', table: 'students', rows: 1 }],
+    });
     expect(files.storeMade).toHaveBeenCalledWith(
       {},
       expect.objectContaining({
         purpose: FilePurpose.ExportCsv,
         token: RUN,
-        fileName: 'institution-export-GVS-2026-12-23.zip',
+        fileName: 'institution-export-legal-GVS-2026-12-23.zip',
       }),
     );
     expect(runs.complete).toHaveBeenCalledWith(
       {},
       RUN,
       { fileId: 'file-1', tables: [{ name: 'students', rows: 1 }] },
-      NOW,
+      // Finished when the file is stored, not when the read began.
+      LATER,
     );
     expect(database.transaction).toHaveBeenLastCalledWith(
       expect.objectContaining({ roleCode: 1, institutionIds: ['institution-1'] }),
@@ -123,7 +149,7 @@ describe('InstitutionExportProcessor', () => {
     const { processor, runs, reader } = build(found);
     await processor.run(job, { keep: () => Promise.resolve() });
     expect(runs.start).not.toHaveBeenCalled();
-    expect(reader.read).not.toHaveBeenCalled();
+    expect(reader.write).not.toHaveBeenCalled();
   });
 
   it('throws, so the job is tried again, when the Institution is gone', async () => {

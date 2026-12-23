@@ -1,15 +1,29 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
-import { sql } from 'kysely';
+import { sql, type RawBuilder, type SqlBool } from 'kysely';
 import { PLATFORM_ONLY_ENTITY_TYPES, withoutPlatformOnly } from '../audit/index.js';
 import { ExportRegistry } from './export-registry.js';
+
+/** Reference lists of the whole platform that the Institution's rows point at (DDD 8, masters). */
+const MASTER_TABLES = [
+  'countries',
+  'states',
+  'cities',
+  'class_categories',
+  'predefined_classes',
+  'predefined_sections',
+  'designations',
+] as const;
+
+const everyRow = (): RawBuilder<SqlBool> => sql<boolean>`true`;
 
 /**
  * The platform's own tables in the full Institution export. Tenancy, Identity, Files and Audit sit below Exports and
  * cannot register themselves without a cycle, so Exports names their tables: the Institution's row and its classes on
- * offer, the role grants, the list of its files (by name; the objects stay out, plan decision 2) and its audit trail
- * (without the caller's address and browser, which no endpoint returns either, API design 20.3, and without the
- * billing notes only the Super Admin reads). The job queue, stored
- * answers, counters, inboxes, access blocks and the export runs themselves are the platform's machinery.
+ * offer, the platform's reference lists its rows point at (classes, places, designations), the role grants, the list
+ * of its files (by name; the objects stay out, plan decision 2) and its audit trail (without the caller's address and
+ * browser, which no endpoint returns either, API design 20.3, and without the billing notes only the Super Admin
+ * reads). The job queue, stored answers, counters, inboxes, access blocks and the export runs themselves are the
+ * platform's machinery.
  */
 @Injectable()
 export class PlatformExportTables implements OnModuleInit {
@@ -20,6 +34,8 @@ export class PlatformExportTables implements OnModuleInit {
       'platform',
       [
         { table: 'institutions', rows: (scope) => sql<boolean>`id = ${scope.institutionId}` },
+        // The platform's short reference lists, whole, so the IDs of a class, a place or a designation can be read.
+        ...MASTER_TABLES.map((table) => ({ table, rows: everyRow })),
         { table: 'institution_class_categories' },
         { table: 'role_assignments' },
         {
