@@ -29,11 +29,14 @@ export interface ExportedTable {
   rows: number;
 }
 
-/** The name the ZIP downloads under: the Institution's code and the day it was made (India time). */
-export function exportFileName(institutionCode: string, day: string): string {
+/**
+ * The name the ZIP downloads under: the Institution's code, the day it was made (India time) and, for a legal export,
+ * the word legal, so it is never mistaken for an ordinary export of the same day.
+ */
+export function exportFileName(institutionCode: string, day: string, legal: boolean): string {
   const code =
     institutionCode.replace(/[^A-Za-z0-9-]+/g, '-').replace(/^-+|-+$/g, '') || 'institution';
-  return `institution-export-${code}-${day}.zip`;
+  return `institution-export-${legal ? 'legal-' : ''}${code}-${day}.zip`;
 }
 
 /**

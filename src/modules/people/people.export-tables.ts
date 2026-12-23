@@ -18,6 +18,16 @@ const ofStaffAt = (scope: ExportScope): RawBuilder<SqlBool> => sql<boolean>`
   staff_member_id in (select id from staff_members where ${staffAt(scope)})
 `;
 
+/** The accounts of the Institution's staff, its students' guardians and the people it gave a role. */
+const accountsAt = (scope: ExportScope): RawBuilder<SqlBool> => sql<boolean>`
+  id in (select user_id from staff_members where ${staffAt(scope)})
+  or id in (
+    select user_id from student_guardians
+     where student_id in (select id from students where institution_id = ${scope.institutionId})
+  )
+  or id in (select user_id from role_assignments where institution_id = ${scope.institutionId})
+`;
+
 /**
  * People's tables in Super Admin's full Institution export (PLT-38, plan decision 2): the students and everything
  * about them, and the staff who work at the Institution, whose rows are kept for the whole Society. The sealed Aadhaar
@@ -58,6 +68,21 @@ export class PeopleExportTables implements OnModuleInit {
         { table: 'staff_educations', rows: ofStaffAt },
         { table: 'staff_emergency_contacts', rows: ofStaffAt },
         { table: 'staff_subjects', rows: ofStaffAt },
+        {
+          // The accounts of those people, so a staff member's or a guardian's login email can be read; the sign-in
+          // counters and a block's reason are the platform's.
+          table: 'users',
+          rows: accountsAt,
+          omit: [
+            'failed_login_count',
+            'locked_until',
+            'first_login_at',
+            'last_login_at',
+            'blocked_at',
+            'blocked_by',
+            'block_reason',
+          ],
+        },
         { table: 'class_teacher_assignments' },
         { table: 'teaching_assignments' },
       ],

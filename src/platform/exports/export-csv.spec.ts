@@ -1,4 +1,7 @@
-import { cellText, csvOf } from './export-csv.js';
+import { cellText, csvHeader, csvLines } from './export-csv.js';
+
+const csvOf = (header: string[], rows: Record<string, unknown>[]) =>
+  csvHeader(header) + csvLines(header, rows);
 
 describe('cellText', () => {
   it('writes nothing for an empty value and ISO 8601 in UTC for a moment', () => {
@@ -31,7 +34,7 @@ describe('cellText', () => {
   });
 });
 
-describe('csvOf', () => {
+describe('csvHeader and csvLines', () => {
   it('writes a byte order mark, the header and one CRLF line per row, in header order', () => {
     const csv = csvOf(
       ['id', 'first_name', 'amount'],
@@ -59,5 +62,10 @@ describe('csvOf', () => {
 
   it('writes only the header for a table with no row', () => {
     expect(csvOf(['id', 'name'], [])).toBe('\uFEFFid,name\r\n');
+    expect(csvLines(['id'], [])).toBe('');
+  });
+
+  it('quotes a header name that needs it', () => {
+    expect(csvHeader(['a,b'])).toBe('\uFEFF"a,b"\r\n');
   });
 });

@@ -24,12 +24,18 @@ function quoted(text: string): string {
   return NEEDS_QUOTES.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
-/** An RFC 4180 CSV file: the header, then one line per row, each cell in header order. */
-export function csvOf(
+/** The start of an RFC 4180 CSV file: the byte order mark and the header line. */
+export function csvHeader(header: readonly string[]): string {
+  return `${BOM}${header.map(quoted).join(',')}\r\n`;
+}
+
+/** The lines of some rows, each cell in header order and each line ended, to follow `csvHeader`. */
+export function csvLines(
   header: readonly string[],
   rows: readonly Readonly<Record<string, unknown>>[],
 ): string {
-  const lines = [header.map(quoted).join(',')];
-  for (const row of rows) lines.push(header.map((name) => quoted(cellText(row[name]))).join(','));
-  return `${BOM}${lines.join('\r\n')}\r\n`;
+  let text = '';
+  for (const row of rows)
+    text += `${header.map((name) => quoted(cellText(row[name]))).join(',')}\r\n`;
+  return text;
 }

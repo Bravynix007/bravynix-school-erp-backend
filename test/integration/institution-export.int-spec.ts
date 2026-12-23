@@ -8,7 +8,8 @@ import { runMigrations } from '../../src/platform/database/migrator.js';
 import { ExportRegistry } from '../../src/platform/exports/index.js';
 import { JobRunner } from '../../src/platform/jobs/index.js';
 import { MAX_ATTEMPTS } from '../../src/platform/jobs/jobs.rules.js';
-import { ExportReader } from '../../src/platform/exports/export-reader.js';
+import { ExportArchive } from '../../src/platform/exports/export-archive.js';
+import { EXPORT_BATCH_ROWS, ExportReader } from '../../src/platform/exports/export-reader.js';
 import { writeIdentitySeed } from '../../src/seeds/identity-seed.js';
 import { personaByKey } from '../../src/seeds/two-worlds.js';
 import { apiCaller } from '../support/api.js';
@@ -30,6 +31,8 @@ const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
 const superAdmin = personaByKey('SA1');
 // A synthetic number that passes the check digit; it belongs to no one.
 const AADHAAR = '2345 6789 0124';
+const STAFF_AADHAAR = '2345 6789 0124';
+const OTHER_STAFF_AADHAAR = '9876 5432 1096';
 const LEGAL_REASON = 'Court order 41/2026 asks for the full student records';
 
 interface RunBody {
@@ -43,6 +46,13 @@ interface RunBody {
   result: { fileId: string; tables: { name: string; rows: number }[] } | null;
   error: { code: string; message: string } | null;
 }
+
+/** A staff member's one emergency contact, as STF-02 takes it. */
+const contact = (name: string) => ({
+  emergencyContacts: [
+    { contactName: name, isPrimary: true, phone: { countryCode: '91', number: '9876500002' } },
+  ],
+});
 
 /** A CSV file of the ZIP as a header and rows of cells (the cells in these tests hold no comma or quote). */
 function table(files: Record<string, Uint8Array>, name: string) {
@@ -213,12 +223,13 @@ describe('full Institution export', () => {
   });
 
   describe('what the export covers', () => {
-    it('has a decision, written or left out, for every table that holds an Institution’s rows', async () => {
+    it('has a decision, written or left out, for every table that holds an Institution’s or a Society’s rows', async () => {
       const { rows } = await sql<{ table_name: string }>`
-        select c.relname as table_name
+        select distinct c.relname as table_name
           from pg_class c
           join pg_namespace n on n.oid = c.relnamespace
-          join pg_attribute a on a.attrelid = c.oid and a.attname = 'institution_id' and not a.attisdropped
+          join pg_attribute a on a.attrelid = c.oid and a.attname in ('institution_id', 'society_id')
+               and not a.attisdropped
          where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
          order by 1
       `.execute(ownerDb);
@@ -233,7 +244,14 @@ describe('full Institution export', () => {
       const files = await database.snapshot(
         { personId: superAdmin.id, roleCode: 2, societyId, institutionIds: [first] },
         60_000,
-        (tx) => reader.read(tx, { societyId, institutionId: first }, true),
+        (tx) =>
+          reader.write(
+            tx,
+            { societyId, institutionId: first },
+            true,
+            new ExportArchive(new Date()),
+            () => Promise.resolve(),
+          ),
       );
       expect(files.map((f) => f.name)).toEqual(
         t.app
@@ -340,7 +358,7 @@ describe('full Institution export', () => {
     });
 
     it('fails the run when the worker gives up, leaving no file, so the Institution can be exported again', async () => {
-      vi.spyOn(t.app.get(ExportReader), 'read').mockRejectedValue(new Error('connection lost'));
+      vi.spyOn(t.app.get(ExportReader), 'write').mockRejectedValue(new Error('connection lost'));
       const res = await start(first);
       const id = res.body.data.exportId as string;
       await changeJobs(ownerDb, societyId, sql`attempts = ${MAX_ATTEMPTS - 1}`);
@@ -381,6 +399,49 @@ describe('full Institution export', () => {
         JSON.stringify(Object.values(files).map((f) => Buffer.from(f).toString('utf8'))),
       ).not.toContain(ravi.id);
       expect(table(files, 'institutions').rows.map((r) => r['id'])).toEqual([first]);
+    });
+
+    it('can be read on its own: the reference lists, the people’s accounts and the Society’s holidays', async () => {
+      const categoryId = (await kit.masters(admin, 'class-categories')).find(
+        (c) => c.code === 'HIGH_SCHOOL',
+      )!.id;
+      const here = await kit.staff(owner.token, first, categoryId, { firstName: 'Meena' });
+      const there = await kit.staff(owner.token, second, categoryId, { firstName: 'Kiran' });
+      const holiday = (fields: object) =>
+        api('post', '/v1/events', owner.token, {
+          title: 'Founders Day',
+          startDate: '2026-12-22',
+          endDate: '2026-12-22',
+          durationLabel: '1 Day',
+          isHoliday: true,
+          holidayType: 1,
+          holidayForStudents: true,
+          holidayForStaff: true,
+          ...fields,
+        });
+      const society = succeeded(await holiday({ scope: 1 }), 201, 'event');
+      const elsewhere = succeeded(await holiday({ scope: 2, institutionId: second }), 201, 'event');
+
+      const files = await unzip((await exported(first)).id);
+      const ids = (name: string) => table(files, name).rows.map((r) => r['id']);
+      expect(ids('class_categories')).toContain(categoryId);
+      for (const master of [
+        'countries',
+        'states',
+        'cities',
+        'predefined_classes',
+        'predefined_sections',
+        'designations',
+      ]) {
+        expect(table(files, master).rows.length).toBeGreaterThan(0);
+      }
+      const accounts = table(files, 'users');
+      expect(accounts.rows.map((r) => r['email'])).toContain(here.person.email);
+      expect(accounts.rows.map((r) => r['email'])).not.toContain(there.person.email);
+      expect(accounts.header).not.toContain('block_reason');
+      expect(accounts.header).not.toContain('failed_login_count');
+      expect(ids('events')).toContain(society.body.data.id);
+      expect(ids('events')).not.toContain(elsewhere.body.data.id);
     });
 
     it('keeps the sealed Aadhaar out and shows the last four digits, as every screen does', async () => {
@@ -447,18 +508,120 @@ describe('full Institution export', () => {
       expect(trail).toContain('platform_due.cancel');
       expect(trail).toContain('due_status');
       expect(trail).not.toContain(marker);
+      expect(table(files, 'ai_usage_daily').header).not.toContain('estimated_cost_inr');
     });
 
     it('writes the staff who work at the Institution, whose rows are the Society’s', async () => {
       const categoryId = (await kit.masters(admin, 'class-categories')).find(
         (c) => c.code === 'HIGH_SCHOOL',
       )!.id;
+      const here = await kit.staff(owner.token, first, categoryId, {
+        firstName: 'Meena',
+        ...contact('Here Contact'),
+      });
+      const listed = await kit.staff(owner.token, second, categoryId, {
+        firstName: 'Lata',
+        ...contact('Listed Contact'),
+      });
+      const there = await kit.staff(owner.token, second, categoryId, {
+        firstName: 'Kiran',
+        ...contact('There Contact'),
+      });
+      succeeded(
+        await api('put', `/v1/staff/${listed.id}/institutions`, owner.token, {
+          institutionIds: [first],
+        }),
+        200,
+        'staff member',
+      );
+      for (const [person, aadhaar] of [
+        [here, STAFF_AADHAAR],
+        [there, OTHER_STAFF_AADHAAR],
+      ] as const) {
+        succeeded(
+          await api('put', `/v1/staff/${person.id}/identity`, owner.token, { aadhaar }),
+          200,
+          'identity',
+        );
+      }
+
+      const files = await unzip((await exported(first)).id);
+      const ids = (name: string, column: string) =>
+        table(files, name)
+          .rows.map((r) => r[column])
+          .toSorted();
+      // The staff the Institution is home to and the staff it lists from another school, and no one else.
+      expect(ids('staff_members', 'id')).toEqual([here.id, listed.id].toSorted());
+      expect(ids('staff_emergency_contacts', 'staff_member_id')).toEqual(
+        [here.id, listed.id].toSorted(),
+      );
+      expect(ids('staff_identities', 'staff_member_id')).toEqual([here.id]);
+      expect(table(files, 'staff_identities').header).not.toContain('aadhaar_number');
+      const contacts = Buffer.from(files['staff_emergency_contacts.csv']!).toString('utf8');
+      expect(contacts).not.toContain('There Contact');
+    });
+
+    it('adds the full Aadhaar number of the staff to a legal export, and only theirs', async () => {
+      const categoryId = (await kit.masters(admin, 'class-categories')).find(
+        (c) => c.code === 'HIGH_SCHOOL',
+      )!.id;
       const here = await kit.staff(owner.token, first, categoryId, { firstName: 'Meena' });
       const there = await kit.staff(owner.token, second, categoryId, { firstName: 'Kiran' });
+      for (const [person, aadhaar] of [
+        [here, STAFF_AADHAAR],
+        [there, OTHER_STAFF_AADHAAR],
+      ] as const) {
+        succeeded(
+          await api('put', `/v1/staff/${person.id}/identity`, owner.token, { aadhaar }),
+          200,
+          'identity',
+        );
+      }
+      const files = await unzip(
+        (await exported(first, { includesSensitive: true, reason: LEGAL_REASON })).id,
+      );
+      expect(table(files, 'staff_identities').rows).toEqual([
+        expect.objectContaining({ staff_member_id: here.id, aadhaar_number: '234567890124' }),
+      ]);
+    });
+
+    it('leaves the files of earlier exports out of the list of files', async () => {
+      const earlier = await exported(first);
       const files = await unzip((await exported(first)).id);
-      const staff = table(files, 'staff_members').rows.map((r) => r['id']);
-      expect(staff).toContain(here.id);
-      expect(staff).not.toContain(there.id);
+      const listed = table(files, 'files').rows.map((r) => r['id']);
+      expect(listed).not.toContain(earlier.result!.fileId);
+    });
+
+    it('reads a table in batches, keeping the job lease after each', async () => {
+      const database = t.app.get(DatabaseService);
+      const tenant = { personId: superAdmin.id, roleCode: 2, societyId, institutionIds: [first] };
+      await database.transaction(tenant, (tx) =>
+        sql`
+        insert into audit_logs (id, created_at, society_id, institution_id, actor_user_id, actor_role_code, action,
+            entity_type, entity_id, outcome)
+        select gen_random_uuid(), now(), ${societyId}, ${first}, ${superAdmin.id}, 2, 'batch.test', 'student',
+            gen_random_uuid(), 1
+          from generate_series(1, ${EXPORT_BATCH_ROWS + 1})
+      `.execute(tx),
+      );
+      const keep = vi.fn<() => Promise<void>>().mockResolvedValue();
+      const written = await database.snapshot(tenant, 60_000, (tx) =>
+        t.app
+          .get(ExportReader)
+          .write(
+            tx,
+            { societyId, institutionId: first },
+            false,
+            new ExportArchive(new Date()),
+            keep,
+          ),
+      );
+      const trail = written.find((w) => w.name === 'audit_logs')!;
+      expect(trail.rows).toBeGreaterThan(EXPORT_BATCH_ROWS);
+      // Every batch of every table keeps the lease; the trail alone needs two.
+      const batches = written.reduce((sum, w) => sum + Math.ceil(w.rows / EXPORT_BATCH_ROWS), 0);
+      expect(keep).toHaveBeenCalledTimes(batches);
+      expect(batches).toBeGreaterThan(written.filter((w) => w.rows > 0).length);
     });
   });
 

@@ -7,7 +7,7 @@ import { DatabaseService, type TenantContext } from '../database/index.js';
 import { FileDirectory, FilePurpose } from '../files/index.js';
 import { JobRegistry, type ClaimedJob, type JobHandler, type JobLease } from '../jobs/index.js';
 import { InstitutionDirectory } from '../tenancy/index.js';
-import { zipOf } from './export-archive.js';
+import { ExportArchive } from './export-archive.js';
 import { ExportReader } from './export-reader.js';
 import { ExportsRepository, type ExportRunRow } from './exports.repository.js';
 import {
@@ -111,40 +111,37 @@ export class InstitutionExportProcessor implements JobHandler, OnModuleInit {
     );
     if (!institution) throw new Error('The Institution of an export run is gone');
     const scope = { societyId: work.societyId, institutionId: work.institutionId };
+    const now = this.clock.now();
+    const archive = new ExportArchive(now);
     const tables = await this.database.snapshot(
       this.ownerTenant(work),
       EXPORT_STATEMENT_TIMEOUT_MS,
-      (tx) => this.reader.read(tx, scope, run.includes_sensitive),
+      (tx) => this.reader.write(tx, scope, run.includes_sensitive, archive, () => lease.keep()),
     );
-    await lease.keep();
-    const now = this.clock.now();
-    const summary = tables.map(({ name, rows }) => ({ name, rows }));
     const manifest = {
       exportId: run.id,
       exportedAt: now.toISOString(),
       institution: { id: institution.id, code: institution.code, name: institution.name },
       societyId: institution.societyId,
       includesSensitive: run.includes_sensitive,
-      files: summary.map(({ name, rows }) => ({ file: `${name}.csv`, table: name, rows })),
-      note: 'Photos and documents are listed in files.csv by name; the files themselves are not in this export.',
+      files: tables.map(({ name, rows }) => ({ file: `${name}.csv`, table: name, rows })),
+      note: 'Photos and documents of the Institution are listed in files.csv by name; the files themselves are not in this export, nor are files kept for the whole Society.',
     };
-    const bytes = zipOf(
-      [
-        { name: MANIFEST_FILE, text: `${JSON.stringify(manifest, null, 2)}\n` },
-        ...tables.map(({ name, csv }) => ({ name: `${name}.csv`, text: csv })),
-      ],
-      now,
-    );
+    const file = archive.file(MANIFEST_FILE);
+    file.write(`${JSON.stringify(manifest, null, 2)}\n`);
+    file.end();
+    const bytes = archive.finish();
+    await lease.keep();
     await this.database.transaction(admin, async (tx) => {
       const fileId = await this.files.storeMade(tx, {
         societyId: work.societyId,
         institutionId: work.institutionId,
         purpose: FilePurpose.ExportCsv,
         token: run.id,
-        fileName: exportFileName(institution.code, this.clock.todayIst()),
+        fileName: exportFileName(institution.code, this.clock.todayIst(), run.includes_sensitive),
         bytes,
       });
-      await this.runs.complete(tx, run.id, { fileId, tables: summary }, now);
+      await this.runs.complete(tx, run.id, { fileId, tables }, now);
     });
   }
 
