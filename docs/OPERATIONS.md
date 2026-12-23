@@ -201,12 +201,8 @@ are sent again.
 
 ### Then, either way
 
-Run the Deploy workflow, which also sets the worker back to one instance. Then open the API again, sign in, and check
-a few records:
-
-```bash
-gcloud run services update api --ingress=all   # internal-and-cloud-load-balancing behind the load balancer
-```
+Run the Deploy workflow. It sets the worker back to one instance and opens the API again, through the load balancer
+when `API_BEHIND_LOAD_BALANCER` is `true`. Then sign in and check a few records.
 
 If the app now runs on the new instance, run `DB_INSTANCE=school-erp-restored bash ops/monitoring/setup.sh <email>` so
 the database alerts watch it.
