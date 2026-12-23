@@ -496,6 +496,10 @@ describe('full Institution export', () => {
         reason: LEGAL_REASON,
         after: { includesSensitive: true },
       });
+      // That entry is BravyNix's own record: the trail in the file the school may be given says nothing of it.
+      const trail = Buffer.from(files['audit_logs.csv']!).toString('utf8');
+      expect(trail).not.toContain('export_run');
+      expect(trail).not.toContain(LEGAL_REASON);
     });
   });
 
