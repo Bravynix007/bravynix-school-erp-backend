@@ -3,6 +3,7 @@ import { LoggerModule } from 'nestjs-pino';
 import type { Options } from 'pino-http';
 import { CommonModule } from './common/common.module.js';
 import { JsonBodyModule } from './common/http/json-body.module.js';
+import { serializeError } from './common/logging/error-log.js';
 import { LogDestination, LogDestinationModule } from './common/logging/log-destination.js';
 import { requestLogProps, serializeRequest } from './common/logging/request-log.js';
 import { AppConfig, AppConfigModule } from './config/app-config.js';
@@ -54,6 +55,8 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
           serializers: {
             req: serializeRequest,
             res: (res: { statusCode: number }) => ({ statusCode: res.statusCode }),
+            // A database error's `detail` can name a value; only the fields that say what failed are kept.
+            err: serializeError,
           },
           customProps: requestLogProps,
           // A 5xx is an error to look at; the exception filter has already

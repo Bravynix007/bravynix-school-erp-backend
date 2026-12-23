@@ -117,6 +117,18 @@ describe('request log line (API design 20.2)', () => {
     });
   });
 
+  it('logs which constraint a database error broke, never the value it names', async () => {
+    const res = await request(http).get('/v1/fixtures/database-boom').expect(500);
+    await lineFor(res.body.requestId);
+    const cause = t.logs.find((entry) => entry['requestId'] === res.body.requestId);
+    expect(cause).toMatchObject({
+      msg: 'Unhandled error',
+      err: { code: '23505', constraint: 'uq_users_email', table: 'users' },
+    });
+    const leaks = t.logs.filter((entry) => JSON.stringify(entry).includes('asha.rao'));
+    expect(leaks).toEqual([]);
+  });
+
   it('writes each request field once, on the completion line only', async () => {
     const res = await request(http).get('/v1/fixtures/plain').expect(200);
     const line = await lineFor(res.body.requestId);

@@ -135,6 +135,21 @@ class FixtureController {
   }
 
   @Public()
+  @Get('database-boom')
+  databaseBoom(): never {
+    // The shape `pg` gives a unique violation: `detail` names the value.
+    throw Object.assign(
+      new Error('duplicate key value violates unique constraint "uq_users_email"'),
+      {
+        code: '23505',
+        constraint: 'uq_users_email',
+        table: 'users',
+        detail: 'Key (email_lower)=(asha.rao@example.in) already exists.',
+      },
+    );
+  }
+
+  @Public()
   @Get('limited')
   limited(): never {
     throw new AppException(HttpStatus.TOO_MANY_REQUESTS, 'OTP_RESEND_TOO_SOON', {
