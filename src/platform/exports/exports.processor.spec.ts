@@ -26,6 +26,8 @@ const institution: InstitutionRef = {
   code: 'GVS',
   active: true,
 };
+// Runs a transaction's or a snapshot's work (always the last argument) on a stand-in transaction.
+const inTx = (_tenant: unknown, ...rest: unknown[]) => (rest.at(-1) as (tx: object) => unknown)({});
 const run = (changes: Partial<ExportRunRow> = {}) =>
   ({
     id: RUN,
@@ -51,9 +53,10 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
     find: vi.fn<InstitutionDirectory['find']>().mockResolvedValue(school ?? undefined),
   };
   const registry = { register: vi.fn<JobRegistry['register']>() };
-  const work = (_tenant: unknown, ...rest: unknown[]) =>
-    (rest.at(-1) as (tx: object) => unknown)({});
-  const database = { transaction: vi.fn(work), snapshot: vi.fn(work) };
+  const database = {
+    transaction: vi.fn<typeof inTx>(inTx),
+    snapshot: vi.fn<typeof inTx>(inTx),
+  };
   const lease: JobLease = { keep: vi.fn<JobLease['keep']>().mockResolvedValue() };
   const processor = new InstitutionExportProcessor(
     database as unknown as DatabaseService,

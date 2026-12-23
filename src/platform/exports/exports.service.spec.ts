@@ -74,13 +74,14 @@ function build(options: { school?: InstitutionRef | null; found?: ExportRunRow |
   const queue = { enqueue: vi.fn<JobQueue['enqueue']>() };
   const audit = { record: vi.fn<AuditService['record']>() };
   const database = {
-    transaction: vi.fn((_tenant: unknown, work: (tx: object) => unknown) => work({})),
+    transaction: vi.fn<(tenant: unknown, work: (tx: object) => unknown) => unknown>(
+      (_tenant, work) => work({}),
+    ),
   };
   const idempotency = {
-    run: vi.fn(
-      async (_request: unknown, work: (tx: object) => Promise<{ result: unknown }>) =>
-        (await work({})).result,
-    ),
+    run: vi.fn<
+      (request: unknown, work: (tx: object) => Promise<{ result: unknown }>) => Promise<unknown>
+    >(async (_request, work) => (await work({})).result),
   };
   const service = new ExportsService(
     database as unknown as DatabaseService,
@@ -99,7 +100,7 @@ describe('ExportsService.start (PLT-38)', () => {
     const { service, runs, queue, audit, idempotency } = build();
     const answer = await service.start(principal, 'institution-1', 'key-1', {});
 
-    const id = runs.insert.mock.calls[0][1].id!;
+    const id = runs.insert.mock.calls[0]?.[1].id;
     expect(runs.insert).toHaveBeenCalledWith(
       {},
       expect.objectContaining({
