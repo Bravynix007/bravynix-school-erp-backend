@@ -4,9 +4,6 @@ import { AppConfig } from '../../config/app-config.js';
 import { BackgroundMailer } from './background-mailer.js';
 import { AccountDirectory } from './account-directory.js';
 import { AccountRepository } from './account.repository.js';
-import { BootstrapController } from './bootstrap.controller.js';
-import { BootstrapGuard } from './bootstrap.guard.js';
-import { BootstrapService } from './bootstrap.service.js';
 import { PlatformAccountController } from './platform-account.controller.js';
 import { PlatformAccountService } from './platform-account.service.js';
 import { GrantDirectory } from './grant-directory.js';
@@ -30,11 +27,9 @@ import { TokenService } from './token.service.js';
 /** Global so the policy guard in the common module finds the real access token check. */
 @Global()
 @Module({
-  controllers: [AuthController, MeController, PlatformAccountController, BootstrapController],
+  controllers: [AuthController, MeController, PlatformAccountController],
   providers: [
     IdentityRepository,
-    BootstrapService,
-    BootstrapGuard,
     SessionRepository,
     LoginService,
     MfaRepository,

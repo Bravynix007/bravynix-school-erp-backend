@@ -88,31 +88,8 @@ be changed later without losing every stored Aadhaar number: keep a copy with th
 
 #### The first Super Admin
 
-A new platform has no Super Admin, and only a Super Admin can add one. `POST /v1/platform/super-admins/bootstrap`
-makes the first, once. It is shut (404) unless the setting `BOOTSTRAP_TOKEN` is set, and refuses (409) as soon as any
-Super Admin exists. Make the token only when you need it, and take it away afterwards:
-
-```bash
-add bootstrap-token "$(openssl rand -base64 48)"   # 32 or more characters; never write it in a file or a chat
-gcloud secrets add-iam-policy-binding bootstrap-token \
-  --member=serviceAccount:erp-api@bravynix-school-erp.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
-gcloud run services update api --region=asia-south1 --update-secrets=BOOTSTRAP_TOKEN=bootstrap-token:latest
-# Make the Super Admin. In Cloud Shell the token goes straight from Secret Manager into the request, never on screen:
-curl -sS -X POST "$(gcloud run services describe api --region=asia-south1 --format='value(status.url)')/v1/platform/super-admins/bootstrap" \
-  -H 'Content-Type: application/json' \
-  -H "X-Bootstrap-Token: $(gcloud secrets versions access latest --secret=bootstrap-token)" \
-  -d '{"email":"<email>","firstName":"<first name>","lastName":"<last name>"}'
-# Or use the Postman collection in docs/postman, with the token pasted into its bootstrapToken variable.
-# They sign in with an emailed code and set up an authenticator. Then shut the route again:
-gcloud run services update api --region=asia-south1 --remove-secrets=BOOTSTRAP_TOKEN
-gcloud secrets delete bootstrap-token
-```
-
-**Check the email address before you send it.** A mistyped one still creates the Super Admin: nobody can sign in as
-them, and the route is shut (409) from then on, so only a change in the database puts it right.
-
-The route is then 404 again (a later deploy also drops the setting, since the workflow sets its own list of secrets);
-with a Super Admin present it would answer 409 anyway.
+Production's first Super Admin was made on 22 Dec 2026 through a one-time route, which has since been removed from the
+code. Further Super Admins are added by an existing one in the console (PLT-13).
 
 ### 4. Service accounts
 

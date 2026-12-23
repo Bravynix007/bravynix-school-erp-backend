@@ -38,12 +38,6 @@ describe('parseEnv', () => {
     );
   });
 
-  it('leaves the first-Super-Admin token unset by default, and refuses a short one', () => {
-    expect(parseEnv({ ...base }).BOOTSTRAP_TOKEN).toBeUndefined();
-    expect(parseEnv({ ...base, BOOTSTRAP_TOKEN: SECRET }).BOOTSTRAP_TOKEN).toBe(SECRET);
-    expect(() => parseEnv({ ...base, BOOTSTRAP_TOKEN: 'short' })).toThrow(/BOOTSTRAP_TOKEN/);
-  });
-
   it('splits CORS origins', () => {
     const env = parseEnv({ ...base, CORS_ORIGINS: 'https://a.test, https://b.test,' });
     expect(env.CORS_ORIGINS).toEqual(['https://a.test', 'https://b.test']);
