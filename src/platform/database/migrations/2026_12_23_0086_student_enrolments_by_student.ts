@@ -1,0 +1,16 @@
+import { sql, type Kysely } from 'kysely';
+
+/**
+ * An index on a student's enrolments, found by the load test (slice L1). The student list reads each student's latest
+ * placement of a year whatever the enrolment's status, so it cannot use `uq_student_enrolments_student_year`, which
+ * holds active enrolments only. Without this index every student on the list cost a read of the whole table.
+ */
+export async function up(db: Kysely<unknown>): Promise<void> {
+  await sql`create index ix_student_enrolments_student on student_enrolments (student_id)`.execute(
+    db,
+  );
+}
+
+export async function down(db: Kysely<unknown>): Promise<void> {
+  await sql`drop index ix_student_enrolments_student`.execute(db);
+}

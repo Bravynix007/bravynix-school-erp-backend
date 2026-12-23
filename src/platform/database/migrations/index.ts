@@ -84,6 +84,7 @@ import * as m0082 from './2026_12_14_0082_ai_cap_notices.js';
 import * as m0083 from './2026_12_15_0083_tenant_logos.js';
 import * as m0084 from './2026_12_23_0084_billing_price_rates_owner_read.js';
 import * as m0085 from './2026_12_23_0085_institution_exports.js';
+import * as m0086 from './2026_12_23_0086_student_enrolments_by_student.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -179,6 +180,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_15_0083_tenant_logos': m0083,
   '2026_12_23_0084_billing_price_rates_owner_read': m0084,
   '2026_12_23_0085_institution_exports': m0085,
+  '2026_12_23_0086_student_enrolments_by_student': m0086,
 };
 
 export const migrationProvider: MigrationProvider = {
