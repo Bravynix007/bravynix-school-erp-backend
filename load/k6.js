@@ -247,15 +247,16 @@ export function marks({ institutions }) {
   const i = next();
   const institution = pick(institutions, i);
   const { token, paperId } = pick(institution.teachers, Math.floor(i / institutions.length));
-  const sheet = get('marks sheet', `/v1/exam-papers/${paperId}/marks-sheet`, token);
-  if (!sheet) return;
+  const shown = get('marks sheet', `/v1/exam-papers/${paperId}/marks-sheet`, token);
+  if (!shown) return;
   send(
     'PUT',
     'save marks',
     `/v1/exam-papers/${paperId}/marks-sheet`,
     {
-      ...(sheet.marksSheet ? { version: sheet.marksSheet.version } : {}),
-      lines: sheet.roster.map((student, k) => ({
+      // A paper that has been saved once is saved again on the version that was read.
+      ...(shown.sheet ? { version: shown.sheet.version } : {}),
+      lines: shown.roster.map((student, k) => ({
         studentEnrolmentId: student.studentEnrolmentId,
         isAbsent: false,
         obtainedMarks: 40 + ((i + k) % 60),

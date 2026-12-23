@@ -14,4 +14,3 @@ policies.json
 !.vscode/extensions.json
 .local-storage/
 load/data.json
-load/results/

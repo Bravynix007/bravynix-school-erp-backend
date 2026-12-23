@@ -1,0 +1,3 @@
+# k6 writes its report here and does not make the folder itself.
+*
+!.gitignore
