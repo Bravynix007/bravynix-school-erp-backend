@@ -45,8 +45,13 @@ describe('per-user rate limit (API design 18.1)', () => {
   const adminOnly = (token: string) =>
     request(http).get('/v1/fixtures/admin-only').set('Authorization', `Bearer ${token}`);
 
-  it('answers the 4th call of a person in one second with 429 RATE_LIMITED and Retry-After', async () => {
-    for (let i = 0; i < 3; i++) await adminOnly('person-1').expect(200);
+  it('lets a screen opening with 25 calls at once through', async () => {
+    const answers = await Promise.all(Array.from({ length: 25 }, () => adminOnly('person-4')));
+    expect(answers.map((answer) => answer.status)).toEqual(Array.from({ length: 25 }, () => 200));
+  });
+
+  it('answers the 41st call of a person in one second with 429 RATE_LIMITED and Retry-After', async () => {
+    for (let i = 0; i < 40; i++) await adminOnly('person-1').expect(200);
     const refused = await adminOnly('person-1').expect(429);
     expect(refused.body).toMatchObject({ success: false, code: 'RATE_LIMITED' });
     expect(refused.headers['retry-after']).toBe('1');
@@ -62,6 +67,6 @@ describe('per-user rate limit (API design 18.1)', () => {
     for (let i = 0; i < 10; i++) await request(http).get('/v1/fixtures/plain').expect(200);
     for (let i = 0; i < 5; i++) await adminOnly('not-a-person').expect(401);
     t.clock.advance(1000);
-    for (let i = 0; i < 3; i++) await adminOnly('person-3').expect(200);
+    for (let i = 0; i < 40; i++) await adminOnly('person-3').expect(200);
   });
 });

@@ -26,53 +26,59 @@ function calls(
 }
 
 describe('PersonRateLimiter (API design 18.1)', () => {
-  it('lets 3 calls through in a second and refuses the 4th for the rest of that second', () => {
+  it('lets 40 calls through in a second and refuses the 41st for the rest of that second', () => {
     const { clock, limiter } = setUp();
-    expect(calls(clock, limiter, 3, 100)).toEqual([null, null, null]);
-    clock.advance(100);
-    // The first call left the window at 1,000 ms; it is now 300 ms: 700 ms to wait, rounded up.
+    expect(calls(clock, limiter, 40, 10).every((answer) => answer === null)).toBe(true);
+    clock.advance(10);
+    // The first call leaves the window at 1,000 ms; it is now 400 ms: 600 ms to wait, rounded up.
     expect(limiter.take(ASHA)).toBe(1);
-    clock.advance(700);
+    clock.advance(600);
     expect(limiter.take(ASHA)).toBeNull();
+  });
+
+  it('lets a screen that opens with 25 calls at once through, as the section picker of a 23-class school does', () => {
+    const { limiter } = setUp();
+    const answers = Array.from({ length: 25 }, () => limiter.take(ASHA));
+    expect(answers.every((answer) => answer === null)).toBe(true);
   });
 
   it('does not count a refused call, so waiting the answered time is enough', () => {
     const { clock, limiter } = setUp();
-    calls(clock, limiter, 3, 0);
+    calls(clock, limiter, 40, 0);
     for (let i = 0; i < 10; i++) expect(limiter.take(ASHA)).toBe(1);
     clock.advance(1000);
-    expect(calls(clock, limiter, 3, 0)).toEqual([null, null, null]);
+    expect(calls(clock, limiter, 40, 0).every((answer) => answer === null)).toBe(true);
   });
 
-  it('refuses the 21st call in 10 seconds even when no second holds more than 3', () => {
+  it('refuses the 201st call in 10 seconds even when no second holds more than 40', () => {
     const { clock, limiter } = setUp();
-    // One call every 450 ms: never more than 3 in a second.
-    const answers = calls(clock, limiter, 20, 450);
+    // One call every 45 ms: never more than 23 in a second.
+    const answers = calls(clock, limiter, 200, 45);
     expect(answers.every((answer) => answer === null)).toBe(true);
-    clock.advance(450);
-    // The first of the 20 was at 0 and leaves the 10-second window at 10,000; it is now 9,000.
+    clock.advance(45);
+    // The first of the 200 was at 0 and leaves the 10-second window at 10,000; it is now 9,000.
     expect(limiter.take(ASHA)).toBe(1);
     clock.advance(1000);
     expect(limiter.take(ASHA)).toBeNull();
   });
 
-  it('refuses the 101st call in a minute and says when the oldest leaves it', () => {
+  it('refuses the 601st call in a minute and says when the oldest leaves it', () => {
     const { clock, limiter } = setUp();
-    // One call every 520 ms stays under 3 a second and 20 in 10 seconds (19.2).
-    const answers = calls(clock, limiter, 100, 520);
+    // One call every 85 ms stays under 40 a second and 200 in 10 seconds (118).
+    const answers = calls(clock, limiter, 600, 85);
     expect(answers.every((answer) => answer === null)).toBe(true);
-    clock.advance(520);
-    // 100 calls span 51,480 ms; now is 52,000; the first leaves the minute at 60,000.
-    expect(limiter.take(ASHA)).toBe(8);
-    clock.advance(8000);
+    clock.advance(85);
+    // 600 calls span 50,915 ms; now is 51,000; the first leaves the minute at 60,000.
+    expect(limiter.take(ASHA)).toBe(9);
+    clock.advance(9000);
     expect(limiter.take(ASHA)).toBeNull();
   });
 
   it('counts each person apart', () => {
     const { clock, limiter } = setUp();
-    calls(clock, limiter, 3, 0, ASHA);
+    calls(clock, limiter, 40, 0, ASHA);
     expect(limiter.take(ASHA)).toBe(1);
-    expect(calls(clock, limiter, 3, 0, RAVI)).toEqual([null, null, null]);
+    expect(calls(clock, limiter, 40, 0, RAVI).every((answer) => answer === null)).toBe(true);
   });
 
   it('limits nothing when it has no windows', () => {

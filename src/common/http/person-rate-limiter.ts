@@ -7,11 +7,15 @@ export interface RateWindow {
   limit: number;
 }
 
-/** The per-user limits of API design 18.1 (SDD NFR-06, 13.7): 3 a second, 20 per 10 seconds, 100 a minute. */
+/**
+ * The per-user limits of API design 18.1 (SDD NFR-06, 13.7): 40 a second, 200 per 10 seconds, 600 a minute. The short
+ * window is wide because the app opens some screens with a burst: the section picker reads the years, the classes and
+ * then every class's sections at once, and photo lists ask one link per face.
+ */
 export const PERSON_RATE_WINDOWS: readonly RateWindow[] = [
-  { windowMs: 1_000, limit: 3 },
-  { windowMs: 10_000, limit: 20 },
-  { windowMs: 60_000, limit: 100 },
+  { windowMs: 1_000, limit: 40 },
+  { windowMs: 10_000, limit: 200 },
+  { windowMs: 60_000, limit: 600 },
 ];
 
 /** The windows the limiter applies; tests of other features replace them with none. */
