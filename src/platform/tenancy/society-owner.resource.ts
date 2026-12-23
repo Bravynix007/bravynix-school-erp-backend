@@ -13,6 +13,8 @@ export interface SocietyOwnerResource {
 export interface SocietyOwnerSummary {
   id: string;
   email: string;
+  firstName: string | null;
+  lastName: string | null;
   displayName: string;
   accountStatus: number;
   blockedAt: string | null;
@@ -40,6 +42,8 @@ export function ownerSummary(
   return {
     id: grant.id,
     email: grant.email,
+    firstName: grant.firstName,
+    lastName: grant.lastName,
     displayName: grant.displayName,
     accountStatus: grant.accountStatus,
     blockedAt: grant.blockedAt?.toISOString() ?? null,

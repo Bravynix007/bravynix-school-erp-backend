@@ -17,11 +17,11 @@ import { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
 import { ReasonDto, VersionedReasonDto } from '../../common/validation/reason.dto.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
-import { ChangeEmailDto, NewPersonDto } from './account.dto.js';
+import { ChangeEmailDto, ChangeNameDto, NewPersonDto } from './account.dto.js';
 import type { AccountResource, SuperAdminResource } from './account.resource.js';
 import { PlatformAccountService } from './platform-account.service.js';
 
-/** PLT-12 to PLT-18 and PLT-41: Super Admin looks after the platform's accounts (API design 10.4d). */
+/** PLT-12 to PLT-18, PLT-41 and PLT-53: Super Admin looks after the platform's accounts (API design 10.4d). */
 @ApiTags('Platform: Accounts')
 @Controller('platform')
 export class PlatformAccountController {
@@ -84,6 +84,16 @@ export class PlatformAccountController {
     @Body() body: ChangeEmailDto,
   ): Promise<AccountResource> {
     return this.accounts.changeEmail(principal, userId, body);
+  }
+
+  @superAdminPolicy('PLT-53', 'Changes a Society Owner’s name')
+  @Put('users/:userId/name')
+  changeName(
+    @CurrentPrincipal() principal: Principal,
+    @Param('userId', UuidParamPipe) userId: string,
+    @Body() body: ChangeNameDto,
+  ): Promise<AccountResource> {
+    return this.accounts.changeName(principal, userId, body);
   }
 
   @superAdminPolicy(

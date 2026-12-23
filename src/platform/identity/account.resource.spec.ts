@@ -19,6 +19,8 @@ describe('accountResource', () => {
     expect(accountResource(user())).toEqual({
       id: 'u1',
       email: 'asha@example.com',
+      firstName: 'Asha',
+      lastName: 'Rao',
       displayName: 'Asha Rao',
       accountStatus: 1,
       blockedAt: null,
@@ -38,6 +40,8 @@ describe('accountResource', () => {
       }),
     );
     expect(blocked).toMatchObject({
+      firstName: null,
+      lastName: null,
       displayName: 'asha@example.com',
       accountStatus: 2,
       blockedAt: '2026-10-26T10:00:00.000Z',
