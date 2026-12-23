@@ -1,7 +1,7 @@
 /**
  * Made-up data at launch size for the load test (load/README.md): by default 20 Institutions of 750 students, each
  * section with its teacher, a parent login for every student, eight weeks of attendance, fees and diary entries.
- * Every email ends in `@load.test`. It writes only into a database named `school_erp_load`, once.
+ * Every email ends in `@load.test`. `npm run load:seed` writes it only into a database named `school_erp_load`, once.
  */
 import { sql, type Kysely, type Transaction } from 'kysely';
 import { newId } from '../common/ids/ids.js';
@@ -93,15 +93,19 @@ export function schoolDaysBefore(today: string, count: number, from: string): st
   return days;
 }
 
+/** The command writes into the load database and nothing else: the data is far too large to take back out of another. */
+export async function requireLoadDatabase(db: Kysely<unknown>): Promise<void> {
+  const { rows } = await sql<{ name: string }>`select current_database() as name`.execute(db);
+  if (rows[0]?.name !== LOAD_DATABASE) {
+    throw new Error(`Load data is written only into ${LOAD_DATABASE}, not ${rows[0]?.name}`);
+  }
+}
+
 export async function writeLoadSeed(
   db: Transaction<unknown>,
   size: LoadSize,
   today: string,
 ): Promise<LoadData> {
-  const { rows } = await sql<{ name: string }>`select current_database() as name`.execute(db);
-  if (rows[0]?.name !== LOAD_DATABASE) {
-    throw new Error(`Load data is written only into ${LOAD_DATABASE}, not ${rows[0]?.name}`);
-  }
   if (today < LOAD_YEAR.startDate || today > LOAD_YEAR.endDate) {
     throw new Error(`Today (${today}) is outside the load data's year: update LOAD_YEAR`);
   }

@@ -3,7 +3,7 @@ import { writeFileSync } from 'node:fs';
 import { Kysely, PostgresDialect } from 'kysely';
 import { SystemClock } from '../common/time/clock.js';
 import { createPool } from '../platform/database/database.service.js';
-import { writeLoadSeed } from '../seeds/load.js';
+import { requireLoadDatabase, writeLoadSeed } from '../seeds/load.js';
 import { writeLoadSessions } from '../seeds/load-sessions.js';
 import { assertSeedable } from './seed-guard.js';
 
@@ -27,6 +27,7 @@ async function main(): Promise<void> {
     dialect: new PostgresDialect({ pool: createPool(url, 1, 600_000) }),
   });
   try {
+    await requireLoadDatabase(db);
     const file = await db.transaction().execute(async (tx) => {
       const data = await writeLoadSeed(tx, size, clock.todayIst());
       return writeLoadSessions(tx, data, secret, clock.now());
