@@ -230,7 +230,7 @@ Keep that gap short and outside school hours. Then, in this order:
 
 1. Build the mobile app and the console with `https://api.<domain>/v1`, and get the new app onto every phone in use:
    the switch cuts off builds that still use the `run.app` address at once.
-2. Prove the hop count. Sign in to the console through `api.<domain>` and open the audit log: your sign-in must show
+2. Prove the hop count. Do section 8 first, so the console can sign in. Then sign in to the console through `api.<domain>` and open the audit log: your sign-in must show
    the load balancer's address (the one `api-ip` printed above). If it shows anything else, stop here, because
    `TRUST_PROXY` 2 would then pick the wrong address.
 3. In the `production` environment, set `API_BEHIND_LOAD_BALANCER` to `true` and run the Deploy workflow. It sets
