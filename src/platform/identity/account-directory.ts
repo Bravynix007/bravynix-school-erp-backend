@@ -156,7 +156,7 @@ export class AccountDirectory {
     tx: Tx,
     kind: SeatKind,
     person: NewPersonDto,
-    by: string | null,
+    by: string,
     now: Date,
   ): Promise<GrantedPerson> {
     await this.accounts.lockSeats(tx, kind.roleCode, kind.societyId);
@@ -489,7 +489,7 @@ export class AccountDirectory {
   private async findOrMake(
     tx: Tx,
     person: NewPersonDto,
-    by: string | null,
+    by: string,
     vet: (existing: AccountRow) => Promise<void>,
   ): Promise<LinkedPerson> {
     const email = person.email.toLowerCase();
