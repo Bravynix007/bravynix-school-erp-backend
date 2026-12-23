@@ -12,6 +12,9 @@ import { EXPORT_FAILED, INSTITUTION_EXPORT_JOB, RunStatus } from './exports.rule
 
 const RUN = '22222222-2222-4222-8222-222222222222';
 const NOW = new Date('2026-12-23T04:30:00.000Z');
+/** The clock after the read, which takes minutes for a large school. */
+const LATER = new Date('2026-12-23T04:34:00.000Z');
+let current = NOW;
 const job: ClaimedJob = {
   id: 'job-1',
   kind: INSTITUTION_EXPORT_JOB,
@@ -39,6 +42,7 @@ const run = (changes: Partial<ExportRunRow> = {}) =>
   }) as ExportRunRow;
 
 function build(found: ExportRunRow | undefined, school: InstitutionRef | null = institution) {
+  current = NOW;
   const runs = {
     find: vi.fn<ExportsRepository['find']>().mockResolvedValue(found),
     start: vi.fn<ExportsRepository['start']>(),
@@ -53,6 +57,7 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
         file.write('id\r\n1\r\n');
         file.end();
         await keep();
+        current = LATER;
         return [{ name: 'students', rows: 1 }];
       }),
   };
@@ -73,7 +78,7 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
     files as unknown as FileDirectory,
     institutions as unknown as InstitutionDirectory,
     registry as unknown as JobRegistry,
-    { now: () => NOW, todayIst: () => '2026-12-23' } as unknown as Clock,
+    { now: () => current, todayIst: () => '2026-12-23' } as unknown as Clock,
   );
   return { processor, runs, reader, files, database, registry, lease };
 }
@@ -111,6 +116,7 @@ describe('InstitutionExportProcessor', () => {
     expect(Object.keys(zip)).toEqual(['students.csv', 'manifest.json']);
     expect(JSON.parse(Buffer.from(zip['manifest.json']!).toString('utf8'))).toMatchObject({
       exportId: RUN,
+      exportedAt: NOW.toISOString(),
       includesSensitive: true,
       files: [{ file: 'students.csv', table: 'students', rows: 1 }],
     });
@@ -126,7 +132,8 @@ describe('InstitutionExportProcessor', () => {
       {},
       RUN,
       { fileId: 'file-1', tables: [{ name: 'students', rows: 1 }] },
-      NOW,
+      // Finished when the file is stored, not when the read began.
+      LATER,
     );
     expect(database.transaction).toHaveBeenLastCalledWith(
       expect.objectContaining({ roleCode: 1, institutionIds: ['institution-1'] }),

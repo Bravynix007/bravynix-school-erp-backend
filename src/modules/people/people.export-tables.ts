@@ -18,14 +18,16 @@ const ofStaffAt = (scope: ExportScope): RawBuilder<SqlBool> => sql<boolean>`
   staff_member_id in (select id from staff_members where ${staffAt(scope)})
 `;
 
-/** The accounts of the Institution's staff, its students' guardians and the people it gave a role. */
+/**
+ * The accounts of the Institution's staff and its students' guardians. An Institution Admin's role always names their
+ * staff record (ck_role_assignments_scope), so the staff cover the people the Institution gave a role.
+ */
 const accountsAt = (scope: ExportScope): RawBuilder<SqlBool> => sql<boolean>`
   id in (select user_id from staff_members where ${staffAt(scope)})
   or id in (
     select user_id from student_guardians
      where student_id in (select id from students where institution_id = ${scope.institutionId})
   )
-  or id in (select user_id from role_assignments where institution_id = ${scope.institutionId})
 `;
 
 /**

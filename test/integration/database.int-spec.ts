@@ -9,6 +9,7 @@ import {
 import request from 'supertest';
 import { Logger } from '@nestjs/common';
 import { createPool, DatabaseService } from '../../src/platform/database/database.service.js';
+import type { Tx } from '../../src/platform/database/index.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { createTestApp, type TestApp } from '../support/test-app.js';
 
@@ -215,6 +216,33 @@ describe('DatabaseService', () => {
       n: number;
     }>`select count(*)::int as n from it_scratch where id = ${id}`.execute(database.db);
     expect(rows[0]?.n).toBe(0);
+  });
+
+  it('reads one snapshot, read only, with the statement limit it is given (DDD 17.5)', async () => {
+    const id = '00000000-0000-7000-8000-00000000f002';
+    const count = async (tx: Tx) =>
+      (
+        await sql<{
+          n: number;
+        }>`select count(*)::int as n from it_scratch where id = ${id}`.execute(tx)
+      ).rows[0]?.n;
+    try {
+      await database.snapshot({}, 123_000, async (tx) => {
+        expect(await count(tx)).toBe(0);
+        // A row another connection commits while the snapshot reads stays unseen.
+        await sql`insert into it_scratch (id, created_at) values (${id}, now())`.execute(
+          database.db,
+        );
+        expect(await count(tx)).toBe(0);
+        const { rows } = await sql<{ timeout: string; readOnly: string }>`
+          select current_setting('statement_timeout') as timeout,
+                 current_setting('transaction_read_only') as "readOnly"
+        `.execute(tx);
+        expect(rows[0]).toEqual({ timeout: '123s', readOnly: 'on' });
+      });
+    } finally {
+      await sql`delete from it_scratch where id = ${id}`.execute(database.db);
+    }
   });
 
   it('pages a cursor list without skipping rows that share a millisecond (API design 13.2)', async () => {

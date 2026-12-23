@@ -111,6 +111,7 @@ export class InstitutionExportProcessor implements JobHandler, OnModuleInit {
     );
     if (!institution) throw new Error('The Institution of an export run is gone');
     const scope = { societyId: work.societyId, institutionId: work.institutionId };
+    // The moment the export reads its snapshot; the run finishes once its file is stored.
     const now = this.clock.now();
     const archive = new ExportArchive(now);
     const tables = await this.database.snapshot(
@@ -141,7 +142,7 @@ export class InstitutionExportProcessor implements JobHandler, OnModuleInit {
         fileName: exportFileName(institution.code, this.clock.todayIst(), run.includes_sensitive),
         bytes,
       });
-      await this.runs.complete(tx, run.id, { fileId, tables }, now);
+      await this.runs.complete(tx, run.id, { fileId, tables }, this.clock.now());
     });
   }
 
