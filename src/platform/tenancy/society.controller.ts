@@ -1,4 +1,16 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
@@ -75,5 +87,15 @@ export class SocietyController {
     @Param('societyId', UuidParamPipe) societyId: string,
   ): Promise<{ id: string; status: 0 }> {
     return this.societies.deactivate(principal, societyId);
+  }
+
+  @superAdminPolicy('PLT-54', 'Reactivates a Society; the access its deactivation took comes back')
+  @Post(':societyId/reactivate')
+  @HttpCode(HttpStatus.OK)
+  reactivate(
+    @CurrentPrincipal() principal: Principal,
+    @Param('societyId', UuidParamPipe) societyId: string,
+  ): Promise<{ id: string; status: 1 }> {
+    return this.societies.reactivate(principal, societyId);
   }
 }

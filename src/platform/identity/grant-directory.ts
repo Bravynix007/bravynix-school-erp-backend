@@ -328,6 +328,34 @@ export class GrantDirectory {
       sessionsEnded: Number(sessions.numUpdatedRows),
     };
   }
+
+  /**
+   * A Society was reactivated: the grants `endAccessInSociety` revoked count again, so their
+   * holders can sign in (API design 10.4b). Ended sessions stay ended. A grant at an Institution
+   * that is not active stays revoked. Runs in the caller's transaction. Returns how many came back.
+   */
+  async restoreAccessInSociety(
+    tx: Tx,
+    societyId: string,
+    reason: string,
+    closedInstitutionIds: readonly string[],
+  ): Promise<number> {
+    let restore = tx
+      .updateTable('role_assignments')
+      .set({ revoked_at: null, revoked_by: null, revoke_reason: null })
+      .where('society_id', '=', societyId)
+      .where('revoke_reason', '=', reason);
+    if (closedInstitutionIds.length > 0) {
+      restore = restore.where((eb) =>
+        eb.or([
+          eb('institution_id', 'is', null),
+          eb('institution_id', 'not in', closedInstitutionIds),
+        ]),
+      );
+    }
+    const restored = await restore.executeTakeFirst();
+    return Number(restored.numUpdatedRows);
+  }
 }
 
 /** The person's name as lists show it: first and last name, else the email. */

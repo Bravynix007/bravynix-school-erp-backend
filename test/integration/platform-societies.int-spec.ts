@@ -65,6 +65,27 @@ describe('PLT-02 to PLT-08 Societies', () => {
       sql`society_id = ${societyId} and action like 'society.%' or action like 'access.%' and society_id = ${societyId}`,
     );
 
+  const reactivate = (societyId: string, token = admin) =>
+    call('post', `/v1/platform/societies/${societyId}/reactivate`, {}, token);
+
+  const institutionIn = async (societyId: string, status: 0 | 1) => {
+    const id = newId();
+    await ownerDb.transaction().execute(async (tx) => {
+      await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+      await sql`insert into institutions (id, society_id, name, code, address_line_1, status)
+        values (${id}, ${societyId}, 'School', ${id.slice(-8)}, 'Road 1', ${status})`.execute(tx);
+    });
+    return id;
+  };
+
+  const grantsOf = async (userId: string) => {
+    const { rows } = await sql<{ institution_id: string | null; revoke_reason: string | null }>`
+      select institution_id, revoke_reason from role_assignments where user_id = ${userId}`.execute(
+      ownerDb,
+    );
+    return rows;
+  };
+
   beforeAll(async () => {
     await runMigrations(migrationUrl, 'latest');
     ownerDb = new Kysely({
@@ -517,6 +538,72 @@ describe('PLT-02 to PLT-08 Societies', () => {
       expect([again.status, again.body.code]).toEqual([409, 'INVALID_STATE']);
       expect((await call('delete', `/v1/platform/societies/${missing}`)).status).toBe(404);
       expect((await call('delete', '/v1/platform/societies/nope')).status).toBe(404);
+    });
+  });
+
+  describe('PLT-54 reactivate', () => {
+    it('gives the Owners and Admins their access back; ended sessions stay ended', async () => {
+      const society = await create();
+      const school = await institutionIn(society.id, 1);
+      const owner = await ownerOf(society.id);
+      const principal = await fixtures.institutionAdmin(society.id, [school]);
+      expect((await call('delete', `/v1/platform/societies/${society.id}`)).status).toBe(200);
+
+      const res = await reactivate(society.id);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual({ id: society.id, status: 1 });
+
+      expect((await call('get', '/v1/me', {}, owner.token)).status).toBe(401);
+      expect((await signInMobile(t, owner.email)).contexts).toMatchObject([
+        { roleCode: 2, societyId: society.id },
+      ]);
+      expect((await signInMobile(t, principal.email)).contexts).toMatchObject([
+        { roleCode: 3, societyId: society.id },
+      ]);
+      const detail = await call('get', `/v1/platform/societies/${society.id}`);
+      expect(detail.body.data).toMatchObject({ status: 1, owners: [{ id: owner.person }] });
+      const entry = (await audit(society.id)).find((row) => row.action === 'society.reactivate')!;
+      expect(entry.new_values!).toEqual({ status: 1, grantsRestored: 2 });
+    });
+
+    it('leaves alone access that ended for another reason, or at a deactivated Institution', async () => {
+      const society = await create();
+      const open = await institutionIn(society.id, 1);
+      const closed = await institutionIn(society.id, 0);
+      const removed = await ownerOf(society.id);
+      await sql`update role_assignments set revoked_at = now(), revoke_reason = 'revoked_by_owner'
+        where user_id = ${removed.person}`.execute(ownerDb);
+      const principal = await fixtures.institutionAdmin(society.id, [open, closed]);
+      expect((await call('delete', `/v1/platform/societies/${society.id}`)).status).toBe(200);
+
+      expect((await reactivate(society.id)).status).toBe(200);
+
+      expect(await grantsOf(removed.person)).toEqual([
+        { institution_id: null, revoke_reason: 'revoked_by_owner' },
+      ]);
+      expect(await grantsOf(principal.person)).toEqual(
+        expect.arrayContaining([
+          { institution_id: open, revoke_reason: null },
+          { institution_id: closed, revoke_reason: 'society_deactivated' },
+        ]),
+      );
+    });
+
+    it('keeps an Owner whose access is only dormant from becoming Super Admin', async () => {
+      const society = await create();
+      const owner = await ownerOf(society.id);
+      expect((await call('delete', `/v1/platform/societies/${society.id}`)).status).toBe(200);
+      const res = await call('post', '/v1/platform/super-admins', { email: owner.email });
+      expect([res.status, res.body.code]).toEqual([409, 'ROLE_CONFLICT']);
+    });
+
+    it('answers 409 INVALID_STATE for an active Society, 404 for an unknown one, 403 for an Owner', async () => {
+      const society = await create();
+      const owner = await ownerOf(society.id);
+      const active = await reactivate(society.id);
+      expect([active.status, active.body.code]).toEqual([409, 'INVALID_STATE']);
+      expect((await reactivate(missing)).status).toBe(404);
+      expect((await reactivate(society.id, owner.token)).status).toBe(403);
     });
   });
 });

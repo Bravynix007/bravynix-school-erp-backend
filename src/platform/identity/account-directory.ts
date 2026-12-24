@@ -712,8 +712,14 @@ export class AccountDirectory {
   private async requireSeparateRoles(tx: Tx, userId: string, roleCode: RoleCode): Promise<void> {
     await this.accounts.lockRoleSeparation(tx);
     const other = roleCode === RoleCode.SuperAdmin ? RoleCode.SocietyOwner : RoleCode.SuperAdmin;
+    // A dormant Owner grant counts: reactivating its Society would give it back.
     if (
-      (await this.accounts.holdsActiveGrant(tx, userId, [other])) ||
+      (await this.accounts.holdsGrantOrRestorable(
+        tx,
+        userId,
+        [other],
+        RESTORABLE_REVOKE_REASONS,
+      )) ||
       (roleCode === RoleCode.SuperAdmin && (await this.holdsSchoolRole(tx, userId)))
     ) {
       throw AppException.conflict(ErrorCode.ROLE_CONFLICT);
