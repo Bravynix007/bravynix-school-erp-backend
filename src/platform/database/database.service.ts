@@ -59,6 +59,9 @@ export function createPool(
     statement_timeout: statementTimeoutMs,
     idle_in_transaction_session_timeout: statementTimeoutMs * 2,
     application_name: 'bravynix-school-erp-api',
+    // The queries here are short, but the row-level rules raise their estimated cost past `jit_above_cost`, and
+    // PostgreSQL then spends far longer compiling one than running it (DDD 17.3).
+    options: '-c jit=off',
   });
   // An idle connection dies for ordinary reasons: a failover, a restart, a proxy timeout. The pool reports it as
   // 'error', and with no listener Node ends the process. The pool drops the dead client and the next query opens

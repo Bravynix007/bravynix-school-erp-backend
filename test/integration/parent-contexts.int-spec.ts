@@ -539,6 +539,14 @@ describe('the parent signs in and reads their own child', () => {
       ).toEqual([stranger.id]);
     });
 
+    it('looks a child’s rows up one at a time: staff queries would pay for a listed sub-query on every row', async () => {
+      const { rows } = await sql<{ policyname: string }>`
+        select policyname from pg_policies
+        where qual ~ '(IN|ARRAY)\\s*\\(\\s*SELECT' order by 1
+      `.execute(ownerDb);
+      expect(rows).toEqual([]);
+    });
+
     it('gives a parent no write on any of them', async () => {
       await expect(
         readAs(parentTenant([diya.id]), (tx) =>
