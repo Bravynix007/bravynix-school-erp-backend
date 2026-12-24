@@ -76,6 +76,11 @@ export class InstitutionDirectory {
     return [...found.values()].filter((row) => row.status === 0).map((row) => row.id);
   }
 
+  /** Every active Society with its active Institutions, which may be none: what a platform-wide send walks. */
+  activeSocieties(tx: Tx): Promise<{ societyId: string; institutionIds: string[] }[]> {
+    return this.societies.activeWithInstitutions(tx);
+  }
+
   /** How many Societies, and how many Institutions in them, are active: the dashboard's figures. */
   async activeCounts(tx: Tx): Promise<{ societies: number; institutions: number }> {
     return {

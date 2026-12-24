@@ -27,6 +27,9 @@ export interface AnnouncementStaff {
  * row-level security.
  */
 export abstract class AnnouncementPeople {
+  /** The Society's Owners who can use the app, each once; none while its Owners section is blocked. */
+  abstract ownerUserIds(tx: Tx, societyId: string): Promise<readonly string[]>;
+
   /** The Teachers and Staff with a login who work at the Institution, each once. */
   abstract teacherUserIds(tx: Tx, institutionId: string): Promise<readonly string[]>;
 
