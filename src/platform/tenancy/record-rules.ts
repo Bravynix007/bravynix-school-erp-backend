@@ -11,3 +11,8 @@ export interface TenantRootRow {
 export function requireActive(row: TenantRootRow): void {
   if (row.status !== 1) throw AppException.conflict(ErrorCode.INVALID_STATE);
 }
+
+/** Only a deactivated record can be reactivated. */
+export function requireDeactivated(row: TenantRootRow): void {
+  if (row.status !== 0) throw AppException.conflict(ErrorCode.INVALID_STATE);
+}

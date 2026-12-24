@@ -7,6 +7,14 @@ import type { SessionRepository } from './session.repository.js';
 
 const tx = {} as Tx;
 const now = new Date('2026-10-26T10:00:00.000Z');
+
+const RESTORABLE = ['society_deactivated', 'institution_deactivated'];
+
+/** A person who holds, actively or dormant, a grant of this one role. */
+const holdsRole =
+  (role: number): AccountRepository['holdsGrantOrRestorable'] =>
+  (_db, _userId, roleCodes) =>
+    Promise.resolve(roleCodes.includes(role));
 const owner: SeatKind = { roleCode: 2, societyId: 'society-1' };
 const superAdmin: SeatKind = { roleCode: 1, societyId: null };
 
@@ -23,7 +31,6 @@ const user = (overrides: Partial<AccountRow> = {}): AccountRow =>
 function build(existing?: AccountRow, taken: number[] = []) {
   const lockSeats = vi.fn<AccountRepository['lockSeats']>().mockResolvedValue();
   const lockRoleSeparation = vi.fn<AccountRepository['lockRoleSeparation']>().mockResolvedValue();
-  const holdsActiveGrant = vi.fn<AccountRepository['holdsActiveGrant']>().mockResolvedValue(false);
   const holdsGrantOrRestorable = vi
     .fn<AccountRepository['holdsGrantOrRestorable']>()
     .mockResolvedValue(false);
@@ -45,7 +52,6 @@ function build(existing?: AccountRow, taken: number[] = []) {
     {
       lockSeats,
       lockRoleSeparation,
-      holdsActiveGrant,
       holdsGrantOrRestorable,
       findByEmail,
       insertPending,
@@ -63,7 +69,6 @@ function build(existing?: AccountRow, taken: number[] = []) {
     directory,
     lockSeats,
     lockRoleSeparation,
-    holdsActiveGrant,
     holdsGrantOrRestorable,
     holdsStaffRecord,
     holdsGuardianRecord,
@@ -128,11 +133,12 @@ describe('AccountDirectory.grant', () => {
     ['a Super Admin as Society Owner', owner, 1],
   ])('refuses %s: the two roles are never one person', async (_name, kind, held) => {
     const t = build(user());
-    t.holdsActiveGrant.mockResolvedValue(true);
+    t.holdsGrantOrRestorable.mockImplementation(holdsRole(held));
     await expect(
       t.directory.grant(tx, kind, { email: 'asha@example.com' }, 'admin-1', now),
     ).rejects.toMatchObject({ status: 409, code: 'ROLE_CONFLICT' });
-    expect(t.holdsActiveGrant).toHaveBeenCalledWith(tx, 'user-1', [held]);
+    // A dormant Owner grant counts too: reactivating its Society would give it back.
+    expect(t.holdsGrantOrRestorable).toHaveBeenCalledWith(tx, 'user-1', [held], RESTORABLE);
     expect(t.insertGrant).not.toHaveBeenCalled();
   });
 
@@ -144,27 +150,23 @@ describe('AccountDirectory.grant', () => {
     'refuses %s as Super Admin: the platform team holds no school role',
     async (_name, which) => {
       const t = build(user());
-      t[which].mockResolvedValue(true);
+      if (which === 'holdsGrantOrRestorable') t[which].mockImplementation(holdsRole(3));
+      else t[which].mockResolvedValue(true);
       await expect(
         t.directory.grant(tx, superAdmin, { email: 'asha@example.com' }, 'admin-1', now),
       ).rejects.toMatchObject({ status: 409, code: 'ROLE_CONFLICT' });
-      expect(t.holdsGrantOrRestorable).toHaveBeenCalledWith(
-        tx,
-        'user-1',
-        [3],
-        ['society_deactivated', 'institution_deactivated'],
-      );
+      expect(t.holdsGrantOrRestorable).toHaveBeenCalledWith(tx, 'user-1', [3], RESTORABLE);
       expect(t.insertGrant).not.toHaveBeenCalled();
     },
   );
 
   it('lets an Owner or a teacher hold the other school roles: only a Super Admin is kept apart from them', async () => {
     const t = build(user());
-    t.holdsGrantOrRestorable.mockResolvedValue(true);
+    t.holdsGrantOrRestorable.mockImplementation(holdsRole(3));
     t.holdsStaffRecord.mockResolvedValue(true);
     await t.directory.grant(tx, owner, { email: 'asha@example.com' }, 'admin-1', now);
     expect(t.insertGrant).toHaveBeenCalledTimes(1);
-    expect(t.holdsGrantOrRestorable).not.toHaveBeenCalled();
+    expect(t.holdsGrantOrRestorable).toHaveBeenCalledTimes(1);
     expect(t.holdsStaffRecord).not.toHaveBeenCalled();
   });
 
@@ -176,7 +178,7 @@ describe('AccountDirectory.grant', () => {
       t.lockRoleSeparation.mock.invocationCallOrder[0] ?? 0,
     );
     expect(t.lockRoleSeparation.mock.invocationCallOrder[0]).toBeLessThan(
-      t.holdsActiveGrant.mock.invocationCallOrder[0] ?? 0,
+      t.holdsGrantOrRestorable.mock.invocationCallOrder[0] ?? 0,
     );
   });
 
@@ -333,12 +335,12 @@ describe('AccountDirectory.linkStaff', () => {
 
   it('refuses a Super Admin, under the separation lock', async () => {
     const t = build(user());
-    t.holdsActiveGrant.mockResolvedValue(true);
+    t.holdsGrantOrRestorable.mockImplementation(holdsRole(1));
     await expect(
       t.directory.linkStaff(tx, { email: 'asha@example.com' }, 'admin-1'),
     ).rejects.toMatchObject({ status: 409, code: 'ROLE_CONFLICT' });
     expect(t.lockRoleSeparation).toHaveBeenCalled();
-    expect(t.holdsActiveGrant).toHaveBeenCalledWith(tx, 'user-1', [1]);
+    expect(t.holdsGrantOrRestorable).toHaveBeenCalledWith(tx, 'user-1', [1], RESTORABLE);
   });
 
   it.each([
@@ -395,12 +397,12 @@ describe('AccountDirectory.linkGuardian', () => {
 
   it('refuses a Super Admin, under the separation lock', async () => {
     const t = build(user());
-    t.holdsActiveGrant.mockResolvedValue(true);
+    t.holdsGrantOrRestorable.mockImplementation(holdsRole(1));
     await expect(
       t.directory.linkGuardian(tx, { email: 'asha@example.com' }, 'admin-1'),
     ).rejects.toMatchObject({ status: 409, code: 'ROLE_CONFLICT' });
     expect(t.lockRoleSeparation).toHaveBeenCalled();
-    expect(t.holdsActiveGrant).toHaveBeenCalledWith(tx, 'user-1', [1]);
+    expect(t.holdsGrantOrRestorable).toHaveBeenCalledWith(tx, 'user-1', [1], RESTORABLE);
   });
 
   it('links a teacher or an Owner: a parent may hold any role but Super Admin', async () => {
@@ -466,7 +468,6 @@ function change(
   const insertPending = vi
     .fn<AccountRepository['insertPending']>()
     .mockResolvedValue(user({ id: 'new-1', email: 'new@example.com', first_name: 'Asha' }));
-  const holdsActiveGrant = vi.fn<AccountRepository['holdsActiveGrant']>().mockResolvedValue(false);
   const holdsGrantOrRestorable = vi
     .fn<AccountRepository['holdsGrantOrRestorable']>()
     .mockResolvedValue(options.grant ?? false);
@@ -493,7 +494,6 @@ function change(
       findByEmail,
       update,
       insertPending,
-      holdsActiveGrant,
       holdsGrantOrRestorable,
       endRoleSessions,
       lockRoleSeparation,
@@ -518,7 +518,6 @@ function change(
     update,
     insertPending,
     lockRoleSeparation,
-    holdsActiveGrant,
     holdsGrantOrRestorable,
     hasStaffElsewhere,
     holdsStaffRecord,
@@ -594,7 +593,7 @@ describe('AccountDirectory.changeStaffEmail', () => {
 
   it('refuses to move the record to a Super Admin', async () => {
     const t = change({ existing: user({ id: 'user-2' }) });
-    t.holdsActiveGrant.mockResolvedValue(true);
+    t.holdsGrantOrRestorable.mockImplementation(holdsRole(1));
     await expect(t.directory.changeStaffEmail(tx, request())).rejects.toMatchObject({
       status: 409,
       code: 'ROLE_CONFLICT',
@@ -873,7 +872,7 @@ describe('AccountDirectory.changeGuardianEmail', () => {
 
   it('refuses to move the link to a Super Admin', async () => {
     const t = change({ existing: user({ id: 'user-2' }) });
-    t.holdsActiveGrant.mockResolvedValue(true);
+    t.holdsGrantOrRestorable.mockImplementation(holdsRole(1));
     await expect(t.directory.changeGuardianEmail(tx, guardianRequest())).rejects.toMatchObject({
       status: 409,
       code: 'ROLE_CONFLICT',
@@ -1030,18 +1029,20 @@ function admin(
     .mockResolvedValue(grants.map((grant) => ({ revoked_at: null, ...grant })) as never);
   const revokeGrant = vi.fn<AccountRepository['revokeGrant']>().mockResolvedValue();
   const restampRevokeReason = vi.fn<AccountRepository['restampRevokeReason']>().mockResolvedValue();
-  const holdsActiveGrant = vi.fn<AccountRepository['holdsActiveGrant']>().mockResolvedValue(false);
   const lockRoleSeparation = vi.fn<AccountRepository['lockRoleSeparation']>().mockResolvedValue();
+  const holdsGrantOrRestorable = vi
+    .fn<AccountRepository['holdsGrantOrRestorable']>()
+    .mockResolvedValue(false);
   const endRoleSessions = vi.fn<AccountRepository['endRoleSessions']>().mockResolvedValue(2);
   const send = vi.fn<BackgroundMailer['send']>();
   const directory = new AccountDirectory(
     {
+      holdsGrantOrRestorable,
       findById,
       insertAdminGrant,
       adminGrantsOfStaff,
       revokeGrant,
       restampRevokeReason,
-      holdsActiveGrant,
       lockRoleSeparation,
       endRoleSessions,
     } as unknown as AccountRepository,
@@ -1056,8 +1057,8 @@ function admin(
     adminGrantsOfStaff,
     revokeGrant,
     restampRevokeReason,
-    holdsActiveGrant,
     lockRoleSeparation,
+    holdsGrantOrRestorable,
     endRoleSessions,
     send,
   };
@@ -1117,12 +1118,12 @@ describe('AccountDirectory, Institution Admin access', () => {
 
     it('refuses a Super Admin with 409 ROLE_CONFLICT, before it locks the person', async () => {
       const t = admin();
-      t.holdsActiveGrant.mockResolvedValue(true);
+      t.holdsGrantOrRestorable.mockImplementation(holdsRole(1));
       await expect(t.directory.grantInstitutionAdmin(tx, grantRequest)).rejects.toMatchObject({
         status: 409,
         code: 'ROLE_CONFLICT',
       });
-      expect(t.holdsActiveGrant).toHaveBeenCalledWith(tx, 'user-1', [1]);
+      expect(t.holdsGrantOrRestorable).toHaveBeenCalledWith(tx, 'user-1', [1], RESTORABLE);
       expect(t.insertAdminGrant).not.toHaveBeenCalled();
       expect(t.findById).not.toHaveBeenCalled();
     });

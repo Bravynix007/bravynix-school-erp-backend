@@ -50,6 +50,30 @@ describe('GrantDirectory.adminsOf', () => {
   });
 });
 
+const restore = async (closed: readonly string[]) => {
+  const { directory } = build();
+  const { tx, queries } = sqlRecorder();
+  expect(await directory.restoreAccessInSociety(tx, 'society-1', 'why', closed)).toBe(0);
+  return queries[0]!;
+};
+
+describe('GrantDirectory.restoreAccessInSociety', () => {
+  it('clears the revocation of only the grants revoked for this reason in the Society', async () => {
+    const { sql, parameters } = await restore([]);
+    expect(sql).toBe(
+      'update "role_assignments" set "revoked_at" = $1, "revoked_by" = $2, "revoke_reason" = $3 ' +
+        'where "society_id" = $4 and "revoke_reason" = $5',
+    );
+    expect(parameters).toEqual([null, null, null, 'society-1', 'why']);
+  });
+
+  it('leaves the grants at the closed Institutions revoked, and still restores Owner grants', async () => {
+    const { sql, parameters } = await restore(['inst-1']);
+    expect(sql).toContain('("institution_id" is null or "institution_id" not in ($6))');
+    expect(parameters.at(-1)).toBe('inst-1');
+  });
+});
+
 describe('GrantDirectory.adminIdsOf', () => {
   it('is the people of adminsOf, as ids', async () => {
     const { directory } = build([

@@ -167,7 +167,7 @@ describe('QA: Super Admin and Society Owner separation', () => {
     await sql`delete from role_assignments where user_id = ${id}`.execute(ownerDb);
   });
 
-  it('Q5 the Owner of a deactivated Society has no seat left, so can become a Super Admin', async () => {
+  it('Q5 the Owner of a deactivated Society cannot become a Super Admin, because a reactivation gives the seat back', async () => {
     const person = email();
     const society = (await onboard([{ email: person }])).body.data.id as string;
     expect((await api('delete', `/v1/platform/societies/${society}`, admin)).status).toBe(200);
@@ -175,10 +175,11 @@ describe('QA: Super Admin and Society Owner separation', () => {
       ownerDb,
     );
     expect(await rolesOf(user.rows[0]!.id)).toEqual([]);
-    expect((await addSuperAdmin({ email: person })).status).toBe(201);
-    await sql`delete from role_assignments where user_id = ${user.rows[0]!.id} and role_code = 1`.execute(
-      ownerDb,
+    expect((await addSuperAdmin({ email: person })).body.code).toBe('ROLE_CONFLICT');
+    expect((await api('post', `/v1/platform/societies/${society}/reactivate`, admin)).status).toBe(
+      200,
     );
+    expect(await rolesOf(user.rows[0]!.id)).toEqual([2]);
   });
 
   it('Q6 one person sent as Owner of two Societies and as Super Admin, all at once: Owner wins or Admin wins, never both', async () => {

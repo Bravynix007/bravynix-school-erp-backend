@@ -47,6 +47,15 @@ const society = (overrides: Partial<SocietyRow> = {}): SocietyRow => ({
   ...overrides,
 });
 
+const institution = (id: string, status: number) => ({
+  id,
+  code: id,
+  name: id,
+  status,
+  staff_blocked: false,
+  students_blocked: false,
+});
+
 function build(current: SocietyRow | null = society()) {
   const tx = {} as Tx;
   const transaction = vi.fn<DatabaseService['transaction']>((_tenant, work) => work(tx));
@@ -59,6 +68,9 @@ function build(current: SocietyRow | null = society()) {
   const endAccessInSociety = vi
     .fn<GrantDirectory['endAccessInSociety']>()
     .mockResolvedValue({ grantsRevoked: 2, sessionsEnded: 1 });
+  const restoreAccessInSociety = vi
+    .fn<GrantDirectory['restoreAccessInSociety']>()
+    .mockResolvedValue(2);
   const granted: GrantedPerson = {
     id: 'owner-1',
     email: 'asha@example.com',
@@ -84,7 +96,7 @@ function build(current: SocietyRow | null = society()) {
     {
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
     } as unknown as PersonDirectory,
-    { endAccessInSociety, societyOwners } as unknown as GrantDirectory,
+    { endAccessInSociety, restoreAccessInSociety, societyOwners } as unknown as GrantDirectory,
     { addIn, welcome } as unknown as SocietyOwnerService,
     { outstanding } as unknown as SocietyDues,
     { requireLogo, logoUrls } as unknown as LogoFiles,
@@ -103,6 +115,7 @@ function build(current: SocietyRow | null = society()) {
     outstanding,
     record,
     endAccessInSociety,
+    restoreAccessInSociety,
     addIn,
     welcome,
     granted,
@@ -406,6 +419,54 @@ describe('SocietyService', () => {
       const error = await refusal(t.service.deactivate(principal, 'society-1'));
       expect(error.code).toBe('INVALID_STATE');
       expect(t.endAccessInSociety).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reactivate', () => {
+    it('gives the access back in the same transaction, except at deactivated Institutions', async () => {
+      const t = build(society({ status: 0 }));
+      t.institutions.mockResolvedValue([institution('open', 1), institution('closed', 0)]);
+      await expect(t.service.reactivate(principal, 'society-1')).resolves.toEqual({
+        id: 'society-1',
+        status: 1,
+      });
+      expect(t.transaction).toHaveBeenCalledWith(
+        { personId: 'admin-1', roleCode: 1, societyId: 'society-1' },
+        expect.any(Function),
+      );
+      expect(t.find).toHaveBeenCalledWith(t.tx, 'society-1', true);
+      expect(t.update).toHaveBeenCalledWith(t.tx, 'society-1', {
+        status: 1,
+        updated_by: 'admin-1',
+      });
+      expect(t.restoreAccessInSociety).toHaveBeenCalledWith(
+        t.tx,
+        'society-1',
+        SOCIETY_DEACTIVATED,
+        ['closed'],
+      );
+      expect(t.record).toHaveBeenCalledWith(
+        t.tx,
+        expect.objectContaining({
+          action: 'society.reactivate',
+          before: { status: 0 },
+          after: { status: 1, grantsRestored: 2 },
+        }),
+      );
+    });
+
+    it('refuses an active Society, without touching access', async () => {
+      const t = build();
+      const error = await refusal(t.service.reactivate(principal, 'society-1'));
+      expect(error).toMatchObject({ status: 409, code: 'INVALID_STATE' });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.restoreAccessInSociety).not.toHaveBeenCalled();
+    });
+
+    it('answers 404 for a Society that is not there', async () => {
+      const t = build(null);
+      const error = await refusal(t.service.reactivate(principal, 'society-1'));
+      expect(error.status).toBe(404);
     });
   });
 

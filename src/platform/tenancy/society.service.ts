@@ -24,7 +24,7 @@ import { GrantDirectory, PersonDirectory } from '../identity/index.js';
 import { LogoFiles } from './logo-files.js';
 import type { SetLogoDto } from './logo.dto.js';
 import { addressColumns, contactColumns } from './profile-columns.js';
-import { requireActive } from './record-rules.js';
+import { requireActive, requireDeactivated } from './record-rules.js';
 import {
   SOCIETY_SORT_FIELDS,
   type CreateSocietyDto,
@@ -288,6 +288,31 @@ export class SocietyService {
       });
     });
     return { id, status: 0 };
+  }
+
+  /**
+   * Reactivates; the access the deactivation took comes back (see
+   * `GrantDirectory.restoreAccessInSociety`). Access given up for any other reason stays gone.
+   */
+  async reactivate(principal: Principal, id: string): Promise<{ id: string; status: 1 }> {
+    await this.database.transaction(platformTenant(principal, id), async (tx) => {
+      const current = await this.societies.find(tx, id, true);
+      if (!current) throw AppException.notFound();
+      requireDeactivated(current);
+      await this.societies.update(tx, id, { status: 1, ...updateStamp(principal.personId) });
+      const institutions = await this.societies.institutions(tx, id);
+      const grantsRestored = await this.grants.restoreAccessInSociety(
+        tx,
+        id,
+        SOCIETY_DEACTIVATED,
+        institutions.filter(({ status }) => status !== 1).map((institution) => institution.id),
+      );
+      await this.record(tx, 'society.reactivate', current, {
+        before: { status: 0 },
+        after: { status: 1, grantsRestored },
+      });
+    });
+    return { id, status: 1 };
   }
 
   /** The row, locked, for a change that names the `version` the client read. */
