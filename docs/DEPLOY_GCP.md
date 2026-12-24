@@ -15,6 +15,18 @@ The backend runs in the Google Cloud project `bravynix-school-erp` (the one Fire
 `.github/workflows/deploy.yml` builds the image, runs the migrations, then rolls out the API and the worker. Start it
 from the Actions tab (Deploy, Run workflow) on a commit of `main` that passed CI.
 
+## Where production stands (24 December 2026)
+
+The rest of this guide is the full setup. This table says what is in use; update it when that changes.
+
+| Part                                                | State                                                                                                                                                  |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| API, worker, database, secrets, Deploy workflow     | Live. The newest successful Deploy run in the Actions tab shows which commit is running.                                                               |
+| First Super Admin                                   | Made (step 3).                                                                                                                                         |
+| Files                                               | Cloudflare R2, a public and a private bucket; public pictures come from `school-files.bravynix.com`. The worker's hourly sweep removes replaced files. |
+| Mobile app                                          | An Android APK installed by hand, calling the API's `run.app` address. Not on the Play Store; iOS is paused.                                           |
+| `api.<domain>` and a hosted console (steps 7 and 8) | On hold since 23 December 2026: no load balancer, no DNS record, `API_BEHIND_LOAD_BALANCER` unset.                                                     |
+
 ## One-time setup
 
 Run these once, in Cloud Shell or a terminal signed in with `gcloud auth login` as a project owner. Values in
