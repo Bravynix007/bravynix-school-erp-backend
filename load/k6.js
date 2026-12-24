@@ -20,13 +20,14 @@ const LEVELS = (__ENV.LEVELS || '8:3m,25:4m,100:2m').split(',').map((part) => {
 
 /** The mix of the busiest hour: each flow's share of all requests, and the requests one run of it makes. */
 const FLOWS = {
-  parent: { share: 0.78, calls: 5 },
+  parent: { share: 0.76, calls: 5 },
   teacher: { share: 0.07, calls: 2 },
   attendance: { share: 0.04, calls: 2 },
   marks: { share: 0.04, calls: 2 },
   fees: { share: 0.03, calls: 2 },
   chat: { share: 0.02, calls: 1 },
   signIn: { share: 0.02, calls: 1 },
+  office: { share: 0.02, calls: 2 },
 };
 
 const seconds = (duration) =>
@@ -67,19 +68,28 @@ const NAMES = [
   'ask Chat Buddy',
   'refresh sign-in',
   'request code',
+  'student list',
+  'student search',
 ];
 
-// A threshold is what makes k6 keep a figure for one level or one call: NFR-05 asks 95% of calls under 500 ms.
+// A threshold is what makes k6 keep a figure for one level or one call. NFR-05 asks 95% of calls under 500 ms, and a
+// model's answer may take longer. Each call is judged as well as each level: a slow call that is a small share of the
+// requests disappears in its level's figure.
 const thresholds = { checks: ['rate>0.99'] };
 for (const { rps } of LEVELS) {
-  thresholds[`http_req_duration{level:${rps}}`] = [rps > 25 ? 'max>=0' : 'p(95)<500'];
-  thresholds[`http_req_failed{level:${rps}}`] = [rps > 25 ? 'rate>=0' : 'rate<0.01'];
+  const judged = rps <= 25;
+  thresholds[`http_req_duration{level:${rps}}`] = [judged ? 'p(95)<500' : 'max>=0'];
+  thresholds[`http_req_failed{level:${rps}}`] = [judged ? 'rate<0.01' : 'rate>=0'];
   thresholds[`http_reqs{level:${rps}}`] = ['count>=0'];
+  for (const name of judged ? NAMES : []) {
+    thresholds[`http_req_duration{name:${name},level:${rps}}`] = [
+      name === 'ask Chat Buddy' ? 'p(95)<15000' : 'p(95)<500',
+    ];
+    thresholds[`http_req_failed{name:${name},level:${rps}}`] = ['rate<0.01'];
+  }
 }
 for (const name of NAMES) {
-  thresholds[`http_req_duration{name:${name}}`] = [
-    name === 'ask Chat Buddy' ? 'p(95)<15000' : 'max>=0',
-  ];
+  thresholds[`http_req_duration{name:${name}}`] = ['max>=0'];
   thresholds[`http_req_failed{name:${name}}`] = ['rate>=0'];
 }
 
@@ -165,6 +175,9 @@ export function setup() {
       headers: { 'Content-Type': 'application/json' },
       tags: { name: 'setup' },
     });
+    if (response.status === 0) {
+      throw new Error(`No answer from ${BASE}: wait until GET /health/ready answers`);
+    }
     if (response.status !== 200) {
       throw new Error(
         `Sign-in failed (${response.status} ${response.body}): seed again before each run`,
@@ -180,6 +193,7 @@ export function setup() {
     })),
     institutions: data.institutions.map((institution) => ({
       id: institution.id,
+      owner: access(institution.owner),
       admin: access(institution.admin),
       teachers: institution.teachers.map(({ refreshToken, paperId }) => ({
         token: access(refreshToken),
@@ -284,6 +298,20 @@ export function fees({ institutions }) {
     'fee summary',
     `/v1/fees/summary?institutionId=${institution.id}&classId=${classId}`,
     institution.admin,
+  );
+}
+
+/** The office opens a school's student list and looks a student up, as the Owner or as the Institution's admin. */
+export function office({ institutions }) {
+  const i = next();
+  const institution = pick(institutions, i);
+  const round = Math.floor(i / institutions.length);
+  const token = round % 2 === 0 ? institution.owner : institution.admin;
+  get('student list', `/v1/students?institutionId=${institution.id}`, token);
+  get(
+    'student search',
+    `/v1/students?institutionId=${institution.id}&q=student%20${(round % 100) + 1}`,
+    token,
   );
 }
 

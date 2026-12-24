@@ -18,6 +18,7 @@ export interface LoadFile {
   parents: { refreshToken: string; studentId: string }[];
   institutions: {
     id: string;
+    owner: string;
     admin: string;
     /** A teacher's token, with the paper they teach. */
     teachers: { refreshToken: string; paperId: string }[];
@@ -68,6 +69,7 @@ export async function writeLoadSessions(
       .map((parent) => ({ refreshToken: signIn(parent, 5), studentId: parent.studentId })),
     institutions: data.institutions.map((institution) => ({
       id: institution.id,
+      owner: signIn(institution.owner, 2),
       admin: signIn(institution.admin, 3),
       teachers: institution.teachers.slice(0, TEACHERS_PER_INSTITUTION).map((teacher, s) => ({
         refreshToken: signIn(teacher, 4),
