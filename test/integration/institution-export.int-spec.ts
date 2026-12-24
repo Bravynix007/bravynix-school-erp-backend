@@ -513,16 +513,25 @@ describe('full Institution export', () => {
       expect(table(files, 'ai_usage_daily').header).not.toContain('estimated_cost_inr');
     });
 
-    it('writes the rates that stand and nothing of a deleted one', async () => {
-      const rates = `/v1/platform/institutions/${first}/price-rates`;
-      const set = async (ratePerStudentAmount: string, effectiveFromDate: string) => {
-        const res = await api('post', rates, admin, { ratePerStudentAmount, effectiveFromDate });
+    it('writes this Institution’s standing rates, not a deleted one or another Institution’s', async () => {
+      const set = async (institutionId: string, effectiveFromDate: string) => {
+        const res = await api(
+          'post',
+          `/v1/platform/institutions/${institutionId}/price-rates`,
+          admin,
+          {
+            ratePerStudentAmount: '41.00',
+            effectiveFromDate,
+          },
+        );
         expect(res.status).toBe(201);
         return res.body.data.id as unknown as string;
       };
-      const kept = await set('41.00', '2098-01-01');
-      const deleted = await set('42.00', '2098-02-01');
-      expect((await api('delete', `${rates}/${deleted}`, admin)).status).toBe(200);
+      const kept = await set(first, '2098-01-01');
+      const deleted = await set(first, '2098-02-01');
+      const elsewhere = await set(second, '2098-01-01');
+      const removal = `/v1/platform/institutions/${first}/price-rates/${deleted}`;
+      expect((await api('delete', removal, admin)).status).toBe(200);
 
       const files = await unzip((await exported(first)).id);
 
@@ -532,6 +541,7 @@ describe('full Institution export', () => {
       const ids = written.rows.map((row) => row['id']);
       expect(ids).toContain(kept);
       expect(ids).not.toContain(deleted);
+      expect(ids).not.toContain(elsewhere);
     });
 
     it('writes the staff who work at the Institution, whose rows are the Society’s', async () => {
