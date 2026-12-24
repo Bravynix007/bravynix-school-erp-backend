@@ -55,7 +55,7 @@ interface SocietyReceivers {
 }
 
 /**
- * PLT-55 and PLT-56 (API design 10.4h): a Super Admin's one-way message to the people of every active school. The
+ * PLT-55 and PLT-56 (API design 10.4k): a Super Admin's one-way message to the people of every active school. The
  * message is recorded once, then the notice of each Society is queued in that Society's own transaction. Should
  * that stop part way, a retry with the same `Idempotency-Key` queues them again and nobody is told twice, because
  * every notice of a message has the same key and time.

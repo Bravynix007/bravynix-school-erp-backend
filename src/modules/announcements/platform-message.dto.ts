@@ -4,7 +4,7 @@ import { PageQueryDto } from '../../common/pagination/pagination.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
 import { PLATFORM_AUDIENCES } from './platform-message.rules.js';
 
-/** PLT-55 body (API design 10.4h). */
+/** PLT-55 body (API design 10.4k). */
 export class SendPlatformMessageDto {
   @ApiProperty({
     enum: PLATFORM_AUDIENCES,

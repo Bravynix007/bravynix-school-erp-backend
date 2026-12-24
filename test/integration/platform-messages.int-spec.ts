@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
-import { createPool } from '../../src/platform/database/database.service.js';
+import {
+  createPool,
+  DatabaseService,
+  type Tx,
+} from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { JobRunner } from '../../src/platform/jobs/index.js';
 import { PushSender, type PushMessage } from '../../src/platform/notifications/index.js';
@@ -34,7 +38,7 @@ const guardian = (email: string) => ({
 });
 
 /**
- * PLT-55 and PLT-56 (API design 10.4h): a Super Admin's message reaches the Owners, the staff or everyone of every
+ * PLT-55 and PLT-56 (API design 10.4k): a Super Admin's message reaches the Owners, the staff or everyone of every
  * active Society, each person once.
  */
 describe('platform messages', () => {
@@ -55,6 +59,11 @@ describe('platform messages', () => {
   let teacher: SchoolStaff;
   let otherOwner: SignedInPerson;
   let closedOwner: SignedInPerson;
+  /** A teacher and a parent of a deactivated Society, and of a deactivated Institution of an active one. */
+  let closedTeacher: SchoolStaff;
+  let closedParent: string;
+  let shutTeacher: SchoolStaff;
+  let shutParent: string;
   /** A parent with a child in one school, and one with a child in each of two Societies. */
   let parent: string;
   let parentOfTwo: string;
@@ -106,6 +115,10 @@ describe('platform messages', () => {
       teacher: teacher.person.id,
       otherOwner: otherOwner.person,
       closedOwner: closedOwner.person,
+      closedTeacher: closedTeacher.person.id,
+      closedParent: await userId(closedParent),
+      shutTeacher: shutTeacher.person.id,
+      shutParent: await userId(shutParent),
       parent: await userId(parent),
       parentOfTwo: await userId(parentOfTwo),
     };
@@ -188,8 +201,19 @@ describe('platform messages', () => {
     otherOwner = await fixtures.owner(await kit.society(admin));
     await school(otherOwner, [parentOfTwo]);
 
+    shutParent = mail();
+    const shut = await school(owner, [shutParent]);
+    shutTeacher = await kit.staff(owner.token, shut, categoryId);
+    succeeded(await api('delete', `/v1/institutions/${shut}`, owner.token), 200, 'shut school');
+
     const closed = await kit.society(admin);
     closedOwner = await fixtures.owner(closed);
+    closedParent = mail();
+    closedTeacher = await kit.staff(
+      closedOwner.token,
+      await school(closedOwner, [closedParent]),
+      categoryId,
+    );
     succeeded(await api('delete', `/v1/platform/societies/${closed}`, admin), 200, 'deactivate');
   });
 
@@ -291,6 +315,8 @@ describe('platform messages', () => {
       },
       { id: first.id, audienceType: OWNERS, title: 'Price change' },
     ]);
+    const next = await api('get', '/v1/platform/messages?limit=1&page=2', admin);
+    expect(next.body.data).toMatchObject([{ id: first.id }]);
     const [entry] = await readAuditRows<{ society_id: string | null; new_values: object }>(
       ownerDb,
       sql`action = 'platform_message.send' and entity_id = ${first.id}`,
@@ -303,6 +329,32 @@ describe('platform messages', () => {
         recipientCount: first.recipientCount,
       },
     });
+  });
+
+  it('keeps its rows for Super Admin alone, and never changed or removed by the app', async () => {
+    await sent({ audienceType: OWNERS });
+    // The app's own database user, acting as a Super Admin (1) or as an Owner (2).
+    const database = t.app.get(DatabaseService);
+    const as = <T>(roleCode: number, work: (tx: Tx) => Promise<T>) =>
+      database.transaction({ personId: superAdmin.id, roleCode, societyId }, work);
+    const read = (roleCode: number) =>
+      as(roleCode, async (tx) => (await sql`select id from platform_messages`.execute(tx)).rows);
+
+    expect((await read(1)).length).toBeGreaterThan(0);
+    expect(await read(2)).toEqual([]);
+    await expect(
+      as(2, (tx) =>
+        sql`insert into platform_messages (id, created_by, audience_type, title, body, recipient_count)
+          values (${randomUUID()}, ${superAdmin.id}, 1, 'x', 'x', 0)`.execute(tx),
+      ),
+    ).rejects.toThrow(/row-level security/);
+    for (const statement of [
+      sql`update platform_messages set title = 'y'`,
+      sql`delete from platform_messages`,
+      sql`truncate platform_messages`,
+    ]) {
+      await expect(as(1, (tx) => statement.execute(tx))).rejects.toThrow(/permission denied/);
+    }
   });
 
   it('refuses a bad request and anyone who is not a Super Admin', async () => {

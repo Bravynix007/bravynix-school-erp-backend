@@ -12,7 +12,7 @@ import {
   type SentPlatformMessage,
 } from './platform-message.service.js';
 
-/** PLT-55 and PLT-56 (API design 10.4h): Super Admin's messages to every school. */
+/** PLT-55 and PLT-56 (API design 10.4k): Super Admin's messages to every school. */
 @ApiTags('Platform: Messages')
 @Controller('platform/messages')
 export class PlatformMessageController {
