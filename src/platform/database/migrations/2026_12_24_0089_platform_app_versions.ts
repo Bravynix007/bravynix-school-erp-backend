@@ -1,7 +1,7 @@
 import { sql, type Kysely } from 'kysely';
 
 /**
- * The oldest mobile app version that may still call the API, one row for each phone platform (DDD 9.x
+ * The oldest mobile app version that may still call the API, one row for each phone platform (DDD 9.2
  * `app_versions`; API design 5.2, PLT-57, PLT-58). The two rows are made here with no forced update; Super Admin
  * changes them and nobody adds or removes one. Every request of a phone reads them before anyone is signed in, and
  * the values are what a 426 answer tells, so everyone may read them.

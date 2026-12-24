@@ -20,6 +20,8 @@ const ANDROID = 1;
 const IOS = 2;
 const APK = 'https://downloads.example/bravynix-erp.apk';
 
+const linkOf = (length: number) => 'https://downloads.example/'.padEnd(length, 'a');
+
 interface Version {
   platform: 1 | 2;
   minimumVersion: string | null;
@@ -61,6 +63,26 @@ describe('forced app update', () => {
       .set('X-App-Platform', platform)
       .set('X-App-Version', version)
       .send({});
+  /**
+   * Sends two saves made from the same screen while the table is locked against writers, and lets them go once
+   * both are waiting. A plain read passes the lock, so only the row lock makes the second see what the first did.
+   */
+  const savedTogether = async (platform: 1 | 2, minimums: [string, string]) => {
+    const { version } = await rowOf(platform);
+    let saves: Promise<{ status: number }[]> | undefined;
+    await ownerDb.transaction().execute(async (tx) => {
+      await sql`lock table app_versions in exclusive mode`.execute(tx);
+      saves = Promise.all(minimums.map((minimum) => set(platform, minimum, APK, version)));
+      for (let tries = 0; tries < 100; tries += 1) {
+        const { rows } = await sql<{ waiting: number }>`
+          select count(*)::int as waiting from pg_locks where not granted`.execute(ownerDb);
+        if (rows[0]!.waiting === 2) return;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      throw new Error('the two saves never waited on the lock');
+    });
+    return (await saves!).map((res) => res.status).toSorted();
+  };
   const liftAll = async () => {
     for (const row of (await list()).rows) {
       if (row.minimumVersion !== null) await set(row.platform, null, row.updateUrl);
@@ -157,6 +179,24 @@ describe('forced app update', () => {
     expect(missing.status).toBe(400);
     expect((await set(3, '2.0.0', APK)).status).toBe(404);
     expect(await rowOf(IOS)).toMatchObject({ minimumVersion: null, version: row.version });
+  });
+
+  it('takes one of two saves made from the same screen', async () => {
+    const { version } = await rowOf(IOS);
+    expect((await set(IOS, '2.0.0', APK, version)).body.data).toMatchObject({
+      version: version + 1,
+    });
+    expect((await set(IOS, '2.1.0', APK, version)).body.code).toBe('VERSION_CONFLICT');
+
+    expect(await savedTogether(IOS, ['3.0.0', '3.1.0'])).toEqual([200, 409]);
+    await liftAll();
+  });
+
+  it('takes a link of up to 500 characters', async () => {
+    expect((await set(IOS, null, linkOf(501))).body.errors).toMatchObject([
+      { field: 'updateUrl', code: 'TOO_LONG' },
+    ]);
+    expect((await set(IOS, null, linkOf(500))).status).toBe(200);
   });
 
   it('is for Super Admin only, in the API and in the database', async () => {

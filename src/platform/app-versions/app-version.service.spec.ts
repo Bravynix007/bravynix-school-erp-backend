@@ -26,6 +26,17 @@ function row(platform: 1 | 2, minimum: string | null = null, url: string | null 
   } satisfies AppVersionRow;
 }
 
+/** A read of the table that the test ends when it chooses. */
+function pendingRead() {
+  let resolve!: (rows: AppVersionRow[]) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<AppVersionRow[]>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+}
+
 function build(rows: AppVersionRow[] = [row(1), row(2)]) {
   const transaction = vi.fn<(tenant: unknown, work: (tx: object) => unknown) => unknown>(
     (_tenant, work) => work({}),
@@ -72,6 +83,48 @@ describe('AppVersionService.find (the version gate)', () => {
     await service.update(superAdmin, 1, { version: 1, minimumVersion: '1.2.0', updateUrl: APK });
     list.mockResolvedValue([row(1, '1.2.0', APK), row(2)]);
     await expect(service.find(1)).resolves.toEqual({ minimumVersion: '1.2.0', updateUrl: APK });
+  });
+
+  it('does not keep what a read found if a change was saved while it ran', async () => {
+    const { service, list } = build();
+    const before = pendingRead();
+    list.mockReturnValueOnce(before.promise);
+    const waiting = service.find(1);
+    await service.update(superAdmin, 1, { version: 1, minimumVersion: '1.2.0', updateUrl: APK });
+    before.resolve([row(1), row(2)]);
+    await expect(waiting).resolves.toBeNull();
+    list.mockResolvedValue([row(1, '1.2.0', APK), row(2)]);
+    await expect(service.find(1)).resolves.toEqual({ minimumVersion: '1.2.0', updateUrl: APK });
+  });
+
+  it('reads once however many calls arrive while the answer is stale', async () => {
+    const { service, clock, list } = build();
+    await service.find(1);
+    clock.advance(GATE_CACHE_MS);
+    await Promise.all(Array.from({ length: 100 }, () => service.find(1)));
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops a read that failed, so that the next call tries again', async () => {
+    const { service, list } = build([row(1, '1.2.0', APK), row(2)]);
+    list.mockRejectedValueOnce(new Error('database down'));
+    const calls = await Promise.allSettled([service.find(1), service.find(1)]);
+    expect(calls.map((call) => call.status)).toEqual(['rejected', 'rejected']);
+    await expect(service.find(1)).resolves.toEqual({ minimumVersion: '1.2.0', updateUrl: APK });
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the newer read when an older one fails after it began', async () => {
+    const { service, list } = build();
+    const older = pendingRead();
+    list.mockReturnValueOnce(older.promise);
+    const waiting = service.find(1);
+    await service.update(superAdmin, 1, { version: 1, minimumVersion: '1.2.0', updateUrl: APK });
+    await service.find(1);
+    older.reject(new Error('database down'));
+    await expect(waiting).rejects.toThrow('database down');
+    await service.find(1);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });
 

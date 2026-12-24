@@ -1,7 +1,7 @@
 import type { ColumnType, Generated } from 'kysely';
 import type { AppPlatform } from '../../common/http/minimum-app-versions.js';
 
-/** Kysely type of `app_versions` (DDD 9.x): two rows, made by the migration. */
+/** Kysely type of `app_versions` (DDD 9.2): two rows, made by the migration. */
 export interface AppVersionsTable {
   id: Generated<string>;
   created_at: ColumnType<Date, never, never>;

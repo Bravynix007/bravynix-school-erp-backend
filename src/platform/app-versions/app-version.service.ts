@@ -48,7 +48,8 @@ function auditView(row: AppVersionRow): AuditValues {
  */
 @Injectable()
 export class AppVersionService implements MinimumAppVersions {
-  private cache: { forced: Forced; readAt: number } | null = null;
+  /** The read itself is kept, not its answer: the calls that arrive while it runs share it. */
+  private cache: { forced: Promise<Forced>; readAt: number } | null = null;
 
   constructor(
     private readonly database: DatabaseService,
@@ -61,10 +62,14 @@ export class AppVersionService implements MinimumAppVersions {
   async find(platform: AppPlatform): Promise<MinimumAppVersion | null> {
     const now = this.clock.now().getTime();
     if (!this.cache || now - this.cache.readAt >= GATE_CACHE_MS) {
-      const rows = await this.versions.list(this.database.db);
-      this.cache = { forced: forcedBy(rows), readAt: now };
+      const entry = { forced: this.versions.list(this.database.db).then(forcedBy), readAt: now };
+      this.cache = entry;
+      // A read that failed is not kept, so the next call tries again. Its callers get the error below.
+      entry.forced.catch(() => {
+        if (this.cache === entry) this.cache = null;
+      });
     }
-    return this.cache.forced.get(platform) ?? null;
+    return (await this.cache.forced).get(platform) ?? null;
   }
 
   /** PLT-57: both platforms, Android first. */
