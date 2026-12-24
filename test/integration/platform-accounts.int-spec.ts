@@ -70,6 +70,9 @@ describe('PLT-12 to PLT-18 and PLT-41 accounts', () => {
     return { id: added.body.data.id, email: address, token: login.accessToken };
   };
 
+  const rename = (userId: string, value: object) =>
+    api('put', `/v1/platform/users/${userId}/name`, admin, value);
+
   const giveAuthenticator = (userId: string, lockedUntil: string | null = null) =>
     sql`insert into user_totp_factors (user_id, secret_ciphertext, secret_key_version, confirmed_at, locked_until)
       values (${userId}, decode('00', 'hex'), 1, now(), ${lockedUntil})`.execute(ownerDb);
@@ -161,6 +164,7 @@ describe('PLT-12 to PLT-18 and PLT-41 accounts', () => {
         ['post', `/v1/platform/users/${otherAdmin.id}/block`],
         ['post', `/v1/platform/users/${otherAdmin.id}/unblock`],
         ['put', `/v1/platform/users/${otherAdmin.id}/email`],
+        ['put', `/v1/platform/users/${otherAdmin.id}/name`],
         ['delete', `/v1/platform/users/${otherAdmin.id}/mfa`],
         ['post', `/v1/platform/users/${otherAdmin.id}/unlock`],
       ] as const;
@@ -366,6 +370,69 @@ describe('PLT-12 to PLT-18 and PLT-41 accounts', () => {
         version: neverRow.version,
       });
       expect(await accountStatus(neverRow.id)).toBe(3);
+    });
+  });
+
+  describe('PLT-53 change an Owner’s name', () => {
+    it('writes and clears the name, shows it to the Owner and the list, and keeps them signed in', async () => {
+      const owner = await newOwner();
+      // Another Super Admin than the one who added the Owner, so the record shows who renamed.
+      const renamer = await newAdmin();
+      const named = await api('put', `/v1/platform/users/${owner.id}/name`, renamer.token, {
+        firstName: 'Asha',
+        lastName: 'Rao',
+        version: await versionOf(owner.id),
+      });
+      expect(named.status).toBe(200);
+      expect(named.body.data).toMatchObject({
+        id: owner.id,
+        firstName: 'Asha',
+        lastName: 'Rao',
+        displayName: 'Asha Rao',
+      });
+      const stamped = await sql<{ updated_by: string }>`
+        select updated_by from users where id = ${owner.id}`.execute(ownerDb);
+      expect(stamped.rows).toEqual([{ updated_by: renamer.id }]);
+      const me = await api('get', '/v1/me', owner.token);
+      expect(me.status).toBe(200);
+      expect(me.body.data).toMatchObject({ person: { firstName: 'Asha', lastName: 'Rao' } });
+      const listed = await api('get', `/v1/platform/society-owners?q=${owner.email}`, admin);
+      expect(listed.body.data).toMatchObject([{ firstName: 'Asha', lastName: 'Rao' }]);
+
+      const version = named.body.data.version;
+      const cleared = await rename(owner.id, { firstName: 'Asha', version });
+      expect(cleared.body.data).toMatchObject({ lastName: null, displayName: 'Asha' });
+      // The same name again writes nothing.
+      const same = await rename(owner.id, {
+        firstName: 'Asha',
+        lastName: null,
+        version: cleared.body.data.version,
+      });
+      expect(same.body.data).toMatchObject({ version: cleared.body.data.version });
+      const audit = await auditOf('account.name_change', owner.id);
+      expect(audit).toHaveLength(2);
+      expect(audit.map((row) => row.new_values)).toContainEqual({
+        first_name: 'Asha',
+        last_name: 'Rao',
+      });
+    });
+
+    it('refuses a person who owns no Society, a Super Admin included, a stale version and a blank name', async () => {
+      const owner = await newOwner();
+      const version = await versionOf(owner.id);
+      const superOnly = await rename(otherAdmin.id, {
+        firstName: 'Asha',
+        version: await versionOf(otherAdmin.id),
+      });
+      expect(superOnly.status).toBe(404);
+      const stale = await rename(owner.id, { firstName: 'Asha', version: version + 3 });
+      expect(stale.body).toMatchObject({
+        code: 'VERSION_CONFLICT',
+        data: { currentVersion: version },
+      });
+      const blank = await rename(owner.id, { firstName: '  ', version });
+      expect(blank.status).toBe(400);
+      expect(await versionOf(owner.id)).toBe(version);
     });
   });
 

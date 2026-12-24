@@ -12,7 +12,7 @@ import { accountBlockedEmail, authenticatorResetEmail } from './account-email.js
 import { AccountDirectory, type SeatKind } from './account-directory.js';
 import { requireNotSelf } from '../../common/auth/require-not-self.js';
 import { maskEmail } from './account-rules.js';
-import type { NewPersonDto, ChangeEmailDto } from './account.dto.js';
+import type { NewPersonDto, ChangeEmailDto, ChangeNameDto } from './account.dto.js';
 import { AccountRepository, type AccountRow } from './account.repository.js';
 import {
   accountResource,
@@ -40,7 +40,7 @@ function auditView(user: AccountRow): AuditValues {
 }
 
 /**
- * PLT-12 to PLT-18 and PLT-41 (API design 10.4d): Super Admin looks after the
+ * PLT-12 to PLT-18, PLT-41 and PLT-53 (API design 10.4d): Super Admin looks after the
  * platform's accounts. Every change runs in one transaction with its audit
  * entry; the person is locked for the check of `version` and state, so two
  * admins cannot both win. Mails go out after the commit.
@@ -232,6 +232,37 @@ export class PlatformAccountService {
       this.directory.announceEmailChange(result.previous, result.user.email);
     }
     return accountResource(result.user);
+  }
+
+  /**
+   * PLT-53, for a Society Owner added with a wrong or no name. A staff record keeps its own name (STF-04), and
+   * nobody is signed out or told: the person signs in as before.
+   */
+  async changeName(
+    principal: Principal,
+    userId: string,
+    body: ChangeNameDto,
+  ): Promise<AccountResource> {
+    const { firstName } = body;
+    const lastName = body.lastName ?? null;
+    const user = await this.database.transaction(platformTenant(principal), async (tx) => {
+      const current = await this.lockedAt(tx, userId, body.version);
+      if (!(await this.accounts.holdsActiveGrant(tx, userId, [RoleCode.SocietyOwner]))) {
+        throw AppException.notFound();
+      }
+      if (current.first_name === firstName && current.last_name === lastName) return current;
+      const updated = await this.accounts.update(tx, userId, {
+        first_name: firstName,
+        last_name: lastName,
+        updated_by: principal.personId,
+      });
+      await this.record(tx, 'account.name_change', userId, {
+        before: { first_name: current.first_name, last_name: current.last_name },
+        after: { first_name: firstName, last_name: lastName },
+      });
+      return updated;
+    });
+    return accountResource(user);
   }
 
   /**

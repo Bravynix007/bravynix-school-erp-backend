@@ -261,6 +261,8 @@ export class GrantDirectory {
         email: row.email,
         displayName: personName(row.first_name, row.last_name) ?? row.email,
         accountStatus: reportedStatus(row.account_status),
+        firstName: row.first_name,
+        lastName: row.last_name,
         blockedAt: row.blocked_at,
         blockReason: row.block_reason,
         version: row.version,
@@ -349,10 +351,13 @@ const OWNER_SORT_COLUMN = {
 
 /** One Owner seat, as PLT-11 lists it; the Society is named by its ID. */
 export interface OwnerGrant extends SocietyOwner {
-  /** What PLT-15 to PLT-17 need to act on the person: their account's block state and version. */
+  /** What PLT-15 to PLT-17 and PLT-53 need to act on the person: their account's block state and version. */
   blockedAt: Date | null;
   blockReason: string | null;
   version: number;
+  /** The two parts of the name as stored, for PLT-53's form. */
+  firstName: string | null;
+  lastName: string | null;
   societyId: string;
   seatNo: number;
   grantedAt: Date;

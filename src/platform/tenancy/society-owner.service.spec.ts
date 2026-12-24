@@ -135,6 +135,8 @@ describe('list (PLT-11)', () => {
   const grant: OwnerGrant = {
     id: 'owner-1',
     email: 'asha@example.com',
+    firstName: 'Asha',
+    lastName: null,
     displayName: 'Asha',
     accountStatus: 1,
     blockedAt: null,
@@ -159,6 +161,8 @@ describe('list (PLT-11)', () => {
     expect(result.options.meta).toEqual({ page: 2, limit: 20, totalItems: 41, totalPages: 3 });
     expect(result.data[0]).toMatchObject({
       id: 'owner-1',
+      firstName: 'Asha',
+      lastName: null,
       grantedAt: '2026-10-01T00:00:00.000Z',
       version: 4,
       blockedAt: null,
