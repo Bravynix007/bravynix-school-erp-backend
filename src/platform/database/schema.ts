@@ -1,3 +1,4 @@
+import type { AppVersionsTable } from '../app-versions/app-version.tables.js';
 import type { AuditLogsTable } from '../audit/audit.tables.js';
 import type {
   AuthSessionsTable,
@@ -43,6 +44,7 @@ import type {
  * its own tables (SDD 9.3 rule 1).
  */
 export interface Database {
+  app_versions: AppVersionsTable;
   audit_logs: AuditLogsTable;
   users: UsersTable;
   role_assignments: RoleAssignmentsTable;

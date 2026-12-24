@@ -6,6 +6,7 @@ import { Logger } from 'nestjs-pino';
 import { AppModule } from '../../src/app.module.js';
 import { configureApp } from '../../src/bootstrap/configure-app.js';
 import { EnvelopeExpressAdapter } from '../../src/bootstrap/http-adapter.js';
+import { MinimumAppVersions } from '../../src/common/http/minimum-app-versions.js';
 import { AccessTokenVerifier } from '../../src/common/auth/access-token-verifier.js';
 import { TenantAccessGate } from '../../src/common/auth/tenant-access-gate.js';
 import { PERSON_RATE_LIMITS, type RateWindow } from '../../src/common/http/person-rate-limiter.js';
@@ -77,6 +78,11 @@ export async function createTestApp(options: TestAppOptions = {}): Promise<TestA
         } as TenantAccessGate)
       : null);
   if (gate) builder = builder.overrideProvider(TenantAccessGate).useValue(gate);
+  // The same for the forced update: with a fake verifier no database is behind the app, so no update is forced.
+  if (options.verifier) {
+    const none: MinimumAppVersions = { find: () => Promise.resolve(null) };
+    builder = builder.overrideProvider(MinimumAppVersions).useValue(none);
+  }
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>(
     new EnvelopeExpressAdapter(),

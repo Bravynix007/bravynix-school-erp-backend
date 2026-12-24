@@ -1,11 +1,17 @@
 import { HttpStatus, Injectable, type CanActivate, type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
-import { AppConfig } from '../../config/app-config.js';
 import { AppException } from './app-exception.js';
 import { ErrorCode } from './error-codes.js';
+import { MinimumAppVersions, type AppPlatform } from './minimum-app-versions.js';
 
 /** 426 Upgrade Required; not in Nest's HttpStatus enum. */
 const UPGRADE_REQUIRED = 426 as HttpStatus;
+
+/** The names `X-App-Platform` sends. */
+const PLATFORMS = new Map<string, AppPlatform>([
+  ['android', 1],
+  ['ios', 2],
+]);
 
 function parseVersion(value: string): [number, number, number] | null {
   const match = /^(\d+)\.(\d+)\.(\d+)/.exec(value);
@@ -29,31 +35,25 @@ export function isOlderThan(version: string, minimum: string): boolean {
 
 /**
  * Mobile calls carry `X-App-Version` and `X-App-Platform`. Below the minimum
- * supported version the API answers 426 APP_UPDATE_REQUIRED with the store
- * link (API design 5.2).
+ * supported version the API answers 426 APP_UPDATE_REQUIRED with the link to
+ * the current build (API design 5.2).
  */
 @Injectable()
 export class AppVersionGuard implements CanActivate {
-  constructor(private readonly config: AppConfig) {}
+  constructor(private readonly versions: MinimumAppVersions) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     if (context.getType() !== 'http') return true;
     const request = context.switchToHttp().getRequest<Request>();
-    const platform = request.header('x-app-platform')?.toLowerCase();
+    const platform = PLATFORMS.get(request.header('x-app-platform')?.toLowerCase() ?? '');
     const version = request.header('x-app-version');
     if (!platform || !version) return true;
 
-    const { env } = this.config;
-    const [minimum, storeUrl] =
-      platform === 'android'
-        ? [env.MIN_APP_VERSION_ANDROID, env.PLAY_STORE_URL]
-        : platform === 'ios'
-          ? [env.MIN_APP_VERSION_IOS, env.APP_STORE_URL]
-          : [undefined, undefined];
+    const oldest = await this.versions.find(platform);
     // A version the API cannot read is treated as too old: it is not a store build.
-    if (minimum && (!isReadableVersion(version) || isOlderThan(version, minimum))) {
+    if (oldest && (!isReadableVersion(version) || isOlderThan(version, oldest.minimumVersion))) {
       throw new AppException(UPGRADE_REQUIRED, ErrorCode.APP_UPDATE_REQUIRED, {
-        details: { storeUrl: storeUrl ?? null, minimumVersion: minimum },
+        details: { storeUrl: oldest.updateUrl, minimumVersion: oldest.minimumVersion },
       });
     }
     return true;

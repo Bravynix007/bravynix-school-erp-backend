@@ -87,6 +87,7 @@ import * as m0085 from './2026_12_23_0085_institution_exports.js';
 import * as m0086 from './2026_12_23_0086_student_enrolments_by_student.js';
 import * as m0087 from './2026_12_23_0087_parent_read_rules.js';
 import * as m0088 from './2026_12_24_0088_announcements_platform_messages.js';
+import * as m0089 from './2026_12_24_0089_platform_app_versions.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -185,6 +186,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_23_0086_student_enrolments_by_student': m0086,
   '2026_12_23_0087_parent_read_rules': m0087,
   '2026_12_24_0088_announcements_platform_messages': m0088,
+  '2026_12_24_0089_platform_app_versions': m0089,
 };
 
 export const migrationProvider: MigrationProvider = {

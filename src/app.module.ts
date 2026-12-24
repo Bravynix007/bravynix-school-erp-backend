@@ -25,6 +25,7 @@ import { NotesModule } from './modules/notes/index.js';
 import { PeopleModule } from './modules/people/index.js';
 import { PlatformBillingModule } from './modules/platform-billing/index.js';
 import { PlatformDashboardModule } from './modules/platform-dashboard/index.js';
+import { AppVersionsModule } from './platform/app-versions/index.js';
 import { AuditModule } from './platform/audit/audit.module.js';
 import { DatabaseModule } from './platform/database/database.module.js';
 import { EmailModule } from './platform/email/email.module.js';
@@ -85,6 +86,7 @@ import { TenancyModule } from './platform/tenancy/tenancy.module.js';
       },
     }),
     CommonModule,
+    AppVersionsModule,
     JsonBodyModule,
     DatabaseModule,
     EmailModule,

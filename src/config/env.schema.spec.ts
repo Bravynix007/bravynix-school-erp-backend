@@ -289,11 +289,6 @@ describe('parseEnv', () => {
     },
   );
 
-  it('validates minimum app versions', () => {
-    expect(() => parseEnv({ ...base, MIN_APP_VERSION_IOS: '1.2' })).toThrow(/MIN_APP_VERSION_IOS/);
-    expect(parseEnv({ ...base, MIN_APP_VERSION_IOS: '1.2.0' }).MIN_APP_VERSION_IOS).toBe('1.2.0');
-  });
-
   describe('login code settings', () => {
     const deployed = {
       ...base,
