@@ -513,6 +513,27 @@ describe('full Institution export', () => {
       expect(table(files, 'ai_usage_daily').header).not.toContain('estimated_cost_inr');
     });
 
+    it('writes the rates that stand and nothing of a deleted one', async () => {
+      const rates = `/v1/platform/institutions/${first}/price-rates`;
+      const set = async (ratePerStudentAmount: string, effectiveFromDate: string) => {
+        const res = await api('post', rates, admin, { ratePerStudentAmount, effectiveFromDate });
+        expect(res.status).toBe(201);
+        return res.body.data.id as unknown as string;
+      };
+      const kept = await set('41.00', '2098-01-01');
+      const deleted = await set('42.00', '2098-02-01');
+      expect((await api('delete', `${rates}/${deleted}`, admin)).status).toBe(200);
+
+      const files = await unzip((await exported(first)).id);
+
+      const written = table(files, 'institution_price_rates');
+      expect(written.header).not.toContain('removed_at');
+      expect(written.header).not.toContain('removed_by');
+      const ids = written.rows.map((row) => row['id']);
+      expect(ids).toContain(kept);
+      expect(ids).not.toContain(deleted);
+    });
+
     it('writes the staff who work at the Institution, whose rows are the Society’s', async () => {
       const categoryId = (await kit.masters(admin, 'class-categories')).find(
         (c) => c.code === 'HIGH_SCHOOL',

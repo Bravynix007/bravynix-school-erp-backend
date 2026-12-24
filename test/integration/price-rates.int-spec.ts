@@ -574,6 +574,21 @@ describe('PLT-22, PLT-23, PLT-59 and PLT-60 per-student rates (PRD 9.2, API desi
       ]);
     });
 
+    it('stays locked once that due is paid', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const due = await raiseDue(institutionId);
+      const paid = await asAdmin('post', `/v1/platform/dues/${due.body.data.id}/mark-paid`, {
+        version: due.body.data.version,
+        paidDate: '2026-04-01',
+        paymentMode: 2,
+      });
+      expect(paid.status).toBe(200);
+
+      const res = await deleteRate(institutionId, rateId);
+
+      expect([res.status, res.body.code]).toEqual([409, 'RATE_IN_USE']);
+    });
+
     it('is not deleted while a due is being raised from it', async () => {
       const { institutionId, rateId } = await scheduledWorld();
       const [due, deleted] = await inTurn(institutionId, [
@@ -625,6 +640,18 @@ describe('PLT-22, PLT-23, PLT-59 and PLT-60 per-student rates (PRD 9.2, API desi
       expect((await remove(removal)).numAffectedRows).toBe(1n);
       // A removed row is out of the update policy's reach, so nothing changes it again.
       expect((await remove(sql`removed_at = null, removed_by = null`)).numAffectedRows).toBe(0n);
+    });
+
+    it('lets nobody but a Super Admin remove a rate, not even an Owner who reads it', async () => {
+      const { societyId, institutionId, rateId } = await scheduledWorld();
+      const owner = await ownerOf(societyId);
+      const asOwner = { personId: owner.person, roleCode: 2 as const, societyId };
+      const removed = await database.transaction(asOwner, (tx) =>
+        sql`update institution_price_rates set removed_at = now(), removed_by = ${owner.person}
+          where id = ${rateId}`.execute(tx),
+      );
+      expect(removed.numAffectedRows).toBe(0n);
+      expect(await listed(institutionId)).toHaveLength(2);
     });
 
     it('refuses a negative rate and a blank note even when written directly', async () => {
