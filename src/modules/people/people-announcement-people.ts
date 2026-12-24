@@ -27,6 +27,15 @@ export class PeopleAnnouncementPeople extends AnnouncementPeople {
     super();
   }
 
+  async ownerUserIds(tx: Tx, societyId: string): Promise<readonly string[]> {
+    if (await sectionBlocked(tx, { societyId, institutionId: null }, BlockSection.Owners))
+      return [];
+    const admins = await this.grants.adminsOf(societyId, null, tx);
+    return admins
+      .filter((admin) => admin.roleCode === RoleCode.SocietyOwner)
+      .map((admin) => admin.userId);
+  }
+
   async teacherUserIds(tx: Tx, institutionId: string): Promise<readonly string[]> {
     return this.staff.activeUserIds(tx, institutionId, true);
   }

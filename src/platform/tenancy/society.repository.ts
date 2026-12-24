@@ -129,6 +129,29 @@ export class SocietyRepository {
     return Number(total);
   }
 
+  /** Every active Society, oldest first, with the IDs of its active Institutions. */
+  async activeWithInstitutions(tx: Tx): Promise<{ societyId: string; institutionIds: string[] }[]> {
+    const rows = await tx
+      .selectFrom('societies')
+      .leftJoin('institutions', (join) =>
+        join
+          .onRef('institutions.society_id', '=', 'societies.id')
+          .on('institutions.status', '=', 1),
+      )
+      .select(['societies.id as society_id', 'institutions.id as institution_id'])
+      .where('societies.status', '=', 1)
+      .orderBy('societies.id')
+      .orderBy('institutions.id')
+      .execute();
+    const bySociety = new Map<string, string[]>();
+    for (const row of rows) {
+      const ids = bySociety.get(row.society_id) ?? [];
+      if (row.institution_id !== null) ids.push(row.institution_id);
+      bySociety.set(row.society_id, ids);
+    }
+    return [...bySociety].map(([societyId, institutionIds]) => ({ societyId, institutionIds }));
+  }
+
   async insert(tx: Tx, values: NewSociety): Promise<void> {
     await tx.insertInto('societies').values(values).execute();
   }

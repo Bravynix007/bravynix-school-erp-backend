@@ -4,6 +4,7 @@ import type { ColumnType } from 'kysely';
 declare module '../../platform/database/schema.js' {
   interface Database {
     announcements: AnnouncementsTable;
+    platform_messages: PlatformMessagesTable;
   }
 }
 
@@ -23,6 +24,18 @@ export interface AnnouncementsTable {
   target_section_id: string | null;
   target_student_id: string | null;
   target_staff_member_id: string | null;
+  title: string;
+  body: string;
+  recipient_count: number;
+}
+
+/** Kysely type of `platform_messages` (DDD 9.8): a Super Admin's message to every school, written once. */
+export interface PlatformMessagesTable {
+  id: string;
+  created_at: ColumnType<Date, Date | undefined, never>;
+  created_by: string;
+  /** 1 Society Owners, 2 all staff, 3 everyone including parents. */
+  audience_type: number;
   title: string;
   body: string;
   recipient_count: number;
