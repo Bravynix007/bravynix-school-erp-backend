@@ -304,3 +304,7 @@ newer schema.
 Migration 0087 rewrites the parents' read rules, and the application turns PostgreSQL's query compiler off from the
 same release. An older revision running on the migrated database (between the migration and the new revision taking
 traffic, or after rolling back past it) still works, but a parent's Home can take over a second on a large school.
+
+If the Deploy workflow's migrate step fails with "deadlock detected" or "lock timeout", nothing has changed: the pending
+migrations are one transaction, the workflow stops there and the old version keeps serving. Wait a minute and run Deploy
+again. Deploy a migration that locks many tables (0087 locks fifteen) at a quiet hour.
