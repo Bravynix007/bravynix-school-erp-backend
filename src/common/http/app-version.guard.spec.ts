@@ -1,6 +1,6 @@
 import type { ExecutionContext } from '@nestjs/common';
-import type { AppConfig } from '../../config/app-config.js';
 import { AppVersionGuard, isOlderThan, isReadableVersion } from './app-version.guard.js';
+import type { MinimumAppVersions } from './minimum-app-versions.js';
 
 describe('isOlderThan', () => {
   it.each([
@@ -32,10 +32,16 @@ describe('isReadableVersion', () => {
 });
 
 describe('AppVersionGuard', () => {
-  const config = {
-    env: { MIN_APP_VERSION_ANDROID: '1.4.0', PLAY_STORE_URL: 'https://play.example/app' },
-  } as unknown as AppConfig;
-  const guard = new AppVersionGuard(config);
+  const versions = {
+    find: vi.fn<MinimumAppVersions['find']>((platform) =>
+      Promise.resolve(
+        platform === 1
+          ? { minimumVersion: '1.4.0', updateUrl: 'https://downloads.example/app.apk' }
+          : null,
+      ),
+    ),
+  };
+  const guard = new AppVersionGuard(versions);
 
   function call(headers: Record<string, string>) {
     const request = { header: (name: string) => headers[name.toLowerCase()] };
@@ -43,20 +49,39 @@ describe('AppVersionGuard', () => {
       getType: () => 'http',
       switchToHttp: () => ({ getRequest: () => request }),
     } as unknown as ExecutionContext;
-    return () => guard.canActivate(context);
+    return guard.canActivate(context);
   }
 
-  it('lets a current build through', () => {
-    expect(call({ 'x-app-platform': 'android', 'x-app-version': '1.4.0+12' })()).toBe(true);
-  });
+  beforeEach(() => vi.clearAllMocks());
 
-  it.each(['1.3.9', '1.2', 'abc'])('answers 426 to version %s', (version) => {
-    expect(call({ 'x-app-platform': 'android', 'x-app-version': version })).toThrow(
-      expect.objectContaining({ status: 426, code: 'APP_UPDATE_REQUIRED' }),
+  it('lets a current build through', async () => {
+    await expect(call({ 'x-app-platform': 'android', 'x-app-version': '1.4.0+12' })).resolves.toBe(
+      true,
     );
   });
 
-  it('ignores calls without the mobile headers (the console)', () => {
-    expect(call({})()).toBe(true);
+  it.each(['1.3.9', '1.2', 'abc'])('answers 426 with the link to version %s', async (version) => {
+    await expect(
+      call({ 'x-app-platform': 'Android', 'x-app-version': version }),
+    ).rejects.toMatchObject({
+      status: 426,
+      code: 'APP_UPDATE_REQUIRED',
+      options: {
+        details: { storeUrl: 'https://downloads.example/app.apk', minimumVersion: '1.4.0' },
+      },
+    });
+  });
+
+  it('lets any version through a platform with no forced update', async () => {
+    await expect(call({ 'x-app-platform': 'ios', 'x-app-version': '0.0.1' })).resolves.toBe(true);
+    expect(versions.find).toHaveBeenCalledWith(2);
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['without the mobile headers (the console)', {}],
+    ['from a platform it does not know', { 'x-app-platform': 'web', 'x-app-version': '0.1.0' }],
+  ])('asks nothing of a call %s', async (_name, headers) => {
+    await expect(call(headers)).resolves.toBe(true);
+    expect(versions.find).not.toHaveBeenCalled();
   });
 });

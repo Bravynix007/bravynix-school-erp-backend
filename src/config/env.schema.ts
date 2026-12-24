@@ -13,11 +13,6 @@ const csv = z
 /** `no-reply@example.in` or `Display Name <no-reply@example.in>`. */
 const SENDER = /^(?:[^<>@]+ <[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>|[^\s<>@]+@[^\s<>@]+\.[a-z]{2,})$/i;
 
-const semver = z
-  .string()
-  .regex(/^\d+\.\d+\.\d+$/, 'must look like 1.4.2')
-  .optional();
-
 /** A 32-byte key, base64 encoded (`openssl rand -base64 32`). */
 const base64Key32 = z
   .string()
@@ -145,12 +140,6 @@ export const envSchema = z
     STORAGE_LOCAL_DIR: z.string().min(1).default('.local-storage'),
     /** The address clients reach this API at, for the upload and download links the local store hands out. */
     STORAGE_LOCAL_BASE_URL: z.url().optional(),
-
-    /** Below these app versions the API answers 426 APP_UPDATE_REQUIRED (API design 5.2). */
-    MIN_APP_VERSION_ANDROID: semver,
-    MIN_APP_VERSION_IOS: semver,
-    PLAY_STORE_URL: z.url().optional(),
-    APP_STORE_URL: z.url().optional(),
 
     /** Questions one parent account may ask the assistant about one child in an India day (PRD 7.15; API design 10.24). */
     AI_DAILY_QUESTION_LIMIT: z.coerce.number().int().min(1).max(1000).default(20),

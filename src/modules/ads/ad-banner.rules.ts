@@ -15,9 +15,6 @@ export const MAX_TITLE = 100;
 export const MAX_URL = 2048;
 export const MAX_DISPLAY_ORDER = 999;
 
-/** A banner's address (a link or the address a picture was copied from) is https and nothing else (DDD 9.8). */
-export const HTTPS_URL = /^https:\/\/\S+$/;
-
 /** A scope and its Institution go together: an Institution exactly when the scope is 2 (400 on `institutionId`). */
 export function checkScope(scope: number, institutionId: string | null | undefined): void {
   if (scope === AdScope.Institution && !institutionId) {

@@ -11,6 +11,7 @@ import {
   Min,
 } from 'class-validator';
 import { IsCalendarDate } from '../../common/validation/calendar-date.js';
+import { HTTPS_URL } from '../../common/validation/https-url.js';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
@@ -18,7 +19,6 @@ import { WhenPresent } from '../../common/validation/when-present.js';
 import {
   AD_AUDIENCES,
   AD_SCOPES,
-  HTTPS_URL,
   MAX_DISPLAY_ORDER,
   MAX_TITLE,
   MAX_URL,
