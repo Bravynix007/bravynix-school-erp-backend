@@ -21,6 +21,9 @@ const missing = '00000000-0000-7000-8000-00000000ffff';
 
 type Method = 'get' | 'post' | 'patch' | 'delete';
 
+/** What the concurrency tests read of a response, from either way of sending a request. */
+type Answer = Pick<request.Response, 'status' | 'body'>;
+
 const ratesPath = (institutionId: string) =>
   `/v1/platform/institutions/${institutionId}/price-rates`;
 
@@ -30,7 +33,7 @@ const rate = (amount: string, effectiveFromDate: string, note?: string) => ({
   ...(note === undefined ? {} : { note }),
 });
 
-describe('PLT-22 and PLT-23 per-student rates (PRD 9.2, API design 10.22)', () => {
+describe('PLT-22, PLT-23, PLT-59 and PLT-60 per-student rates (PRD 9.2, API design 10.22)', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let database: DatabaseService;
@@ -75,6 +78,80 @@ describe('PLT-22 and PLT-23 per-student rates (PRD 9.2, API design 10.22)', () =
 
   const setRate = (institutionId: string, body: object) =>
     asAdmin('post', ratesPath(institutionId), body);
+
+  const editRate = (institutionId: string, rateId: string, body: object) =>
+    asAdmin('post', `${ratesPath(institutionId)}/${rateId}/replace`, body);
+
+  const deleteRate = (institutionId: string, rateId: string) =>
+    asAdmin('delete', `${ratesPath(institutionId)}/${rateId}`);
+
+  /** An Institution with a rate in force since 2020 and one that starts in 2099. */
+  const scheduledWorld = async () => {
+    const societyId = await society();
+    const inst = await institution(societyId);
+    const started = await setRate(inst.id, rate('100.00', '2020-01-01'));
+    const scheduled = await setRate(inst.id, rate('90.00', '2099-01-01', 'First offer'));
+    return {
+      societyId,
+      institutionId: inst.id,
+      startedId: started.body.data.id as string,
+      rateId: scheduled.body.data.id as string,
+    };
+  };
+
+  const listed = async (institutionId: string) =>
+    (
+      (await asAdmin('get', ratesPath(institutionId))).body.data as unknown as {
+        id: string;
+        ratePerStudentAmount: string;
+        effectiveFromDate: string;
+      }[]
+    ).map((row) => [row.effectiveFromDate, row.ratePerStudentAmount]);
+
+  /** A due for a period that starts in 2099, so it is worked out from the scheduled rate. */
+  const raiseDue = (institutionId: string) =>
+    request(t.app.getHttpServer())
+      .post('/v1/platform/dues')
+      .set('Authorization', `Bearer ${admin}`)
+      .set('Idempotency-Key', newId())
+      .send({
+        institutionId,
+        periodStartDate: '2099-01-01',
+        periodEndDate: '2099-12-31',
+        studentCount: 10,
+        studentCountNote: 'Counted from the register',
+      });
+
+  /** How many requests are waiting for an advisory lock; polled until it reaches `count`. */
+  const advisoryWaiters = async (count: number) => {
+    await vi.waitFor(
+      async () => {
+        const { rows } = await sql<{ waiting: string }>`
+          select count(*) as waiting from pg_locks where locktype = 'advisory' and not granted
+        `.execute(ownerDb);
+        expect(Number(rows[0]!.waiting)).toBe(count);
+      },
+      { timeout: 5000, interval: 20 },
+    );
+  };
+
+  /** Holds the Institution's rates lock, lets the requests queue behind it in this order, then releases it. */
+  const inTurn = async (
+    institutionId: string,
+    requests: readonly (() => PromiseLike<Answer>)[],
+  ) => {
+    const answers: Promise<Answer>[] = [];
+    await ownerDb.transaction().execute(async (tx) => {
+      await sql`
+        select pg_advisory_xact_lock(hashtextextended(${`price_rates:${institutionId}`}, 0))
+      `.execute(tx);
+      for (const [index, send] of requests.entries()) {
+        answers.push(Promise.resolve(send()));
+        await advisoryWaiters(index + 1);
+      }
+    });
+    return Promise.all(answers);
+  };
 
   const audit = (entityId: string) =>
     readAuditRows<{
@@ -122,9 +199,15 @@ describe('PLT-22 and PLT-23 per-student rates (PRD 9.2, API design 10.22)', () =
       const adminOf = await fixtures.institutionAdmin(societyId, [inst.id]);
       await setRate(inst.id, rate('50.00', '2026-04-01'));
 
+      const rateUrl = `${ratesPath(inst.id)}/${missing}`;
       for (const token of [owner.token, adminOf.token]) {
-        for (const method of ['get', 'post'] as const) {
-          const res = await api(method, ratesPath(inst.id), token, rate('1.00', '2026-04-02'));
+        for (const [method, path] of [
+          ['get', ratesPath(inst.id)],
+          ['post', ratesPath(inst.id)],
+          ['post', `${rateUrl}/replace`],
+          ['delete', rateUrl],
+        ] as const) {
+          const res = await api(method, path, token, rate('1.00', '2026-04-02'));
           expect([res.status, res.body.code]).toEqual([403, 'FORBIDDEN']);
         }
       }
@@ -345,8 +428,175 @@ describe('PLT-22 and PLT-23 per-student rates (PRD 9.2, API design 10.22)', () =
     });
   });
 
+  describe('PLT-59 edit a scheduled rate', () => {
+    it('puts a new row in place of the old one, which is kept as removed, and audits the change', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+
+      const res = await editRate(institutionId, rateId, rate('80.00', '2099-04-01'));
+
+      expect([res.status, res.body.data.ratePerStudentAmount, res.body.data.note]).toEqual([
+        200,
+        '80.00',
+        null,
+      ]);
+      expect(res.body.data.id).not.toBe(rateId);
+      expect(await listed(institutionId)).toEqual([
+        ['2099-04-01', '80.00'],
+        ['2020-01-01', '100.00'],
+      ]);
+      const kept = await database.transaction({ personId: superAdmin.id, roleCode: 1 }, (tx) =>
+        sql<{ removed_by: string; rate: string }>`
+          select removed_by, rate_per_student_amount as rate from institution_price_rates
+          where id = ${rateId} and removed_at is not null
+        `.execute(tx),
+      );
+      expect(kept.rows).toEqual([{ removed_by: superAdmin.id, rate: '90.00' }]);
+      const [entry, ...rest] = await audit(res.body.data.id);
+      expect([entry!.action, entry!.actor_user_id, rest]).toEqual([
+        'price_rate.update',
+        superAdmin.id,
+        [],
+      ]);
+    });
+
+    it('edits the amount alone, keeping the date the old row held', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const res = await editRate(institutionId, rateId, rate('0.00', '2099-01-01', 'Free'));
+      expect(res.status).toBe(200);
+      expect((await listed(institutionId))[0]).toEqual(['2099-01-01', '0.00']);
+    });
+
+    it('writes nothing when nothing changes', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const res = await editRate(institutionId, rateId, rate('90.00', '2099-01-01', 'First offer'));
+      expect([res.status, res.body.data.id]).toEqual([200, rateId]);
+    });
+
+    it('refuses a date another rate holds, and leaves the rate as it was', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const res = await editRate(institutionId, rateId, rate('80.00', '2020-01-01'));
+      expect([res.status, res.body.errors]).toEqual([
+        409,
+        [expect.objectContaining({ field: 'effectiveFromDate', code: 'DUPLICATE' })],
+      ]);
+      expect((await listed(institutionId))[0]).toEqual(['2099-01-01', '90.00']);
+    });
+
+    it('checks the body as a new rate is checked', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const res = await editRate(institutionId, rateId, rate('80', '2099-02-30'));
+      expect(res.status).toBe(400);
+    });
+
+    it('answers 409 INVALID_STATE for a deactivated Society, and writes nothing', async () => {
+      const { societyId, institutionId, rateId } = await scheduledWorld();
+      await asAdmin('delete', `/v1/platform/societies/${societyId}`);
+      const res = await editRate(institutionId, rateId, rate('80.00', '2099-01-01'));
+      expect([res.status, res.body.code]).toEqual([409, 'INVALID_STATE']);
+      expect((await listed(institutionId))[0]).toEqual(['2099-01-01', '90.00']);
+    });
+  });
+
+  describe('PLT-60 delete a scheduled rate', () => {
+    it('takes it out of the history, audits it, and frees its date for a new rate', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+
+      const res = await deleteRate(institutionId, rateId);
+
+      expect([res.status, res.body.data]).toEqual([200, { id: rateId, status: 0 }]);
+      expect(await listed(institutionId)).toEqual([['2020-01-01', '100.00']]);
+      expect((await audit(rateId)).map((entry) => entry.action).toSorted()).toEqual([
+        'price_rate.delete',
+        'price_rate.set',
+      ]);
+      expect((await setRate(institutionId, rate('85.00', '2099-01-01'))).status).toBe(201);
+    });
+
+    it('answers 404 for a rate already deleted, one of another Institution, and one that never was', async () => {
+      const { societyId, institutionId, rateId } = await scheduledWorld();
+      const other = await institution(societyId);
+      expect((await deleteRate(other.id, rateId)).status).toBe(404);
+      expect((await deleteRate(institutionId, missing)).status).toBe(404);
+      expect((await deleteRate(institutionId, rateId)).status).toBe(200);
+      expect((await deleteRate(institutionId, rateId)).status).toBe(404);
+      expect((await editRate(institutionId, rateId, rate('1.00', '2099-01-01'))).status).toBe(404);
+    });
+
+    it('refuses a rate that has started, 409 RATE_STARTED, to edit as to delete', async () => {
+      const { institutionId, startedId } = await scheduledWorld();
+      for (const res of [
+        await deleteRate(institutionId, startedId),
+        await editRate(institutionId, startedId, rate('1.00', '2099-06-01')),
+      ]) {
+        expect([res.status, res.body.code]).toEqual([409, 'RATE_STARTED']);
+      }
+      expect(await listed(institutionId)).toHaveLength(2);
+    });
+
+    it('takes the price an Owner is shown with it (BIL-03)', async () => {
+      const { societyId, institutionId, rateId } = await scheduledWorld();
+      await deleteRate(institutionId, rateId);
+      const owner = await ownerOf(societyId);
+      const res = await api('get', '/v1/platform-price-rates', owner.token);
+      expect(res.status).toBe(200);
+      expect(res.body.data).toEqual([
+        expect.objectContaining({
+          rateInForce: { ratePerStudentAmount: '100.00', effectiveFromDate: '2020-01-01' },
+          upcomingRates: [],
+        }),
+      ]);
+    });
+  });
+
+  describe('a rate a due uses', () => {
+    it('cannot be edited or deleted until the due is cancelled, and the due keeps its rate', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const due = await raiseDue(institutionId);
+      expect(due.body.data.priceRateId).toBe(rateId);
+
+      for (const res of [
+        await deleteRate(institutionId, rateId),
+        await editRate(institutionId, rateId, rate('80.00', '2099-01-01')),
+      ]) {
+        expect([res.status, res.body.code]).toEqual([409, 'RATE_IN_USE']);
+      }
+
+      const cancelled = await asAdmin('post', `/v1/platform/dues/${due.body.data.id}/cancel`, {
+        version: due.body.data.version,
+        reason: 'Raised too early',
+      });
+      expect(cancelled.status).toBe(200);
+      expect((await editRate(institutionId, rateId, rate('80.00', '2099-01-01'))).status).toBe(200);
+      const after = await asAdmin('get', `/v1/platform/dues/${due.body.data.id}`);
+      expect([after.body.data.priceRateId, after.body.data.ratePerStudentAmount]).toEqual([
+        rateId,
+        '90.00',
+      ]);
+    });
+
+    it('is not deleted while a due is being raised from it', async () => {
+      const { institutionId, rateId } = await scheduledWorld();
+      const [due, deleted] = await inTurn(institutionId, [
+        () => raiseDue(institutionId),
+        () => deleteRate(institutionId, rateId),
+      ]);
+      expect([due!.status, due!.body.data.priceRateId]).toEqual([201, rateId]);
+      expect([deleted!.status, deleted!.body.code]).toEqual([409, 'RATE_IN_USE']);
+    });
+
+    it('is not used by a due raised while it is being deleted', async () => {
+      const { institutionId, rateId, startedId } = await scheduledWorld();
+      const [deleted, due] = await inTurn(institutionId, [
+        () => deleteRate(institutionId, rateId),
+        () => raiseDue(institutionId),
+      ]);
+      expect(deleted!.status).toBe(200);
+      expect([due!.status, due!.body.data.priceRateId]).toEqual([201, startedId]);
+    });
+  });
+
   describe('the table', () => {
-    it('keeps every rate: the app role can neither change nor delete one', async () => {
+    it('lets the app role remove a rate once, and never rewrite, restore or delete one', async () => {
       const societyId = await society();
       const inst = await institution(societyId);
       const created = await setRate(inst.id, rate('50.00', '2020-01-01'));
@@ -364,6 +614,17 @@ describe('PLT-22 and PLT-23 per-student rates (PRD 9.2, API design 10.22)', () =
           sql`delete from institution_price_rates where id = ${id}`.execute(tx),
         ),
       ).rejects.toThrow(/permission denied/);
+      const remove = (values: ReturnType<typeof sql>) =>
+        database.transaction(tenant, (tx) =>
+          sql`update institution_price_rates set ${values} where id = ${id}`.execute(tx),
+        );
+      await expect(remove(sql`removed_at = null, removed_by = null`)).rejects.toThrow(
+        /row-level security/,
+      );
+      const removal = sql`removed_at = now(), removed_by = ${superAdmin.id}`;
+      expect((await remove(removal)).numAffectedRows).toBe(1n);
+      // A removed row is out of the update policy's reach, so nothing changes it again.
+      expect((await remove(sql`removed_at = null, removed_by = null`)).numAffectedRows).toBe(0n);
     });
 
     it('refuses a negative rate and a blank note even when written directly', async () => {

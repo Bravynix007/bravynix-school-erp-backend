@@ -13,9 +13,10 @@ declare module '../../platform/database/schema.js' {
 }
 
 /**
- * One rate of an Institution, effective from a date. Insert-only: a mistake is
- * corrected by a newer row. `rate_per_student_amount` is numeric(10,2), kept as
- * an exact decimal string.
+ * One rate of an Institution, effective from a date. Its values are never
+ * rewritten: a rate that has not started may be removed, and an edit adds a new
+ * row. `rate_per_student_amount` is numeric(10,2), kept as an exact decimal
+ * string.
  */
 export interface InstitutionPriceRatesTable {
   id: Generated<string>;
@@ -27,6 +28,9 @@ export interface InstitutionPriceRatesTable {
   /** A calendar date, `YYYY-MM-DD`. */
   effective_from_date: string;
   note: string | null;
+  /** Set once, when the rate is deleted or replaced by an edit. */
+  removed_at: ColumnType<Date | null, never, Date>;
+  removed_by: ColumnType<string | null, never, string>;
 }
 
 /**

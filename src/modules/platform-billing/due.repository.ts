@@ -57,6 +57,18 @@ export class DueRepository {
     return query.executeTakeFirst();
   }
 
+  /** Whether a due that is not cancelled was worked out from this rate. */
+  async usesRate(tx: Tx, priceRateId: string): Promise<boolean> {
+    const due = await tx
+      .selectFrom('platform_dues')
+      .select('id')
+      .where('price_rate_id', '=', priceRateId)
+      .where('due_status', '!=', DueStatus.Cancelled)
+      .limit(1)
+      .executeTakeFirst();
+    return due !== undefined;
+  }
+
   /** Every due the transaction's tenant can read, newest first. An Owner's tenant reads their own Society's only. */
   all(tx: Tx): Promise<DueRow[]> {
     return tx

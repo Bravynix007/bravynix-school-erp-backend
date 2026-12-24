@@ -265,7 +265,7 @@ describe('QA: PLT-22 and PLT-23 per-student rates', () => {
     expect(anon.rows).toEqual([]);
   });
 
-  it('R8 no route edits or deletes a rate', async () => {
+  it('R8 a rate that has started is neither edited nor deleted, by any route', async () => {
     const societyId = await society();
     const inst = await institution(societyId);
     const created = await setRate(inst.id, rate('5.00', '2007-01-01'));
@@ -279,6 +279,12 @@ describe('QA: PLT-22 and PLT-23 per-student rates', () => {
     ] as const) {
       answers.push((await asAdmin(method, path, { ratePerStudentAmount: '1.00' })).status);
     }
-    expect(answers.every((s) => s === 404 || s === 405)).toBe(true);
+    expect(answers).toEqual([404, 409, 404, 404]);
+    const edited = await asAdmin(
+      'post',
+      `${ratesPath(inst.id)}/${id}/replace`,
+      rate('1.00', '2099-01-01'),
+    );
+    expect([edited.status, edited.body.code]).toEqual([409, 'RATE_STARTED']);
   });
 });
