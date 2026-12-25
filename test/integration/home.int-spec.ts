@@ -375,6 +375,22 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         201,
         'event',
       );
+      succeeded(
+        await api('post', '/v1/events', owner.token, {
+          title: 'Winter break',
+          startDate: '2026-11-24',
+          endDate: '2026-11-24',
+          durationLabel: '1 Day',
+          scope: 2,
+          institutionId: first,
+          isHoliday: true,
+          holidayType: 1,
+          holidayForStudents: false,
+          holidayForStaff: true,
+        }),
+        201,
+        'holiday',
+      );
       await banner();
       for (const token of [owner.token, firstAdmin.token]) {
         const { data, meta } = await home(`?institutionId=${first}`, token);
@@ -395,6 +411,7 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
           (data.recentAdmissions as { studentName: string }[]).map((e) => e.studentName),
         ).toEqual(['Done', 'Later', 'Due']);
         expect(data.upcomingEvents).toEqual([
+          expect.objectContaining({ title: 'Winter break', isHoliday: true }),
           expect.objectContaining({ title: 'Annual Day', startDate: '2026-11-25' }),
         ]);
         expect(data.banners).toEqual([
@@ -826,6 +843,34 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
         }),
       ]);
       expect(data).not.toHaveProperty('tiles');
+    });
+
+    it('sees a coming holiday for students among the events, and none for staff alone', async () => {
+      for (const [title, holidayForStudents] of [
+        ['Staff training', false],
+        ['Winter break', true],
+      ] as const) {
+        succeeded(
+          await api('post', '/v1/events', owner.token, {
+            title,
+            startDate: '2026-11-24',
+            endDate: '2026-11-24',
+            durationLabel: '1 Day',
+            scope: 2,
+            institutionId: first,
+            isHoliday: true,
+            holidayType: 1,
+            holidayForStudents,
+            holidayForStaff: !holidayForStudents,
+          }),
+          201,
+          'holiday',
+        );
+      }
+      const { data } = await home(`?studentId=${childA}`, parentA);
+      expect((data.upcomingEvents as { title: string }[]).map((e) => e.title)).toEqual([
+        'Winter break',
+      ]);
     });
 
     it('sees the days of the strip from the registers taken and the holidays, oldest first', async () => {
