@@ -7,7 +7,7 @@ import type { BackgroundMailer, GrantDirectory, PersonDirectory } from '../ident
 import type { ClaimedJob, JobLease, JobRegistry } from '../jobs/index.js';
 import { DeletionStatus, type DeletionRow, type SocietyDeletionRecords } from '../tenancy/index.js';
 import type { SocietyDeletionRepository } from './society-deletion.repository.js';
-import { PURGE_ROW_BATCH } from './society-deletion.rules.js';
+import { PURGE_ACCOUNT_BATCH, PURGE_ROW_BATCH } from './society-deletion.rules.js';
 import { SocietyPurgeProcessor } from './society-purge.processor.js';
 
 /** The order of a purge's steps and how it goes on after a stop; what the functions delete is the integration test's. */
@@ -65,6 +65,7 @@ function build(row: DeletionRow | undefined = society()) {
       ])
       .mockResolvedValue([]),
     settleFiles: vi.fn<SocietyDeletionRepository['settleFiles']>().mockResolvedValue(2),
+    purgeAccountLog: vi.fn<SocietyDeletionRepository['purgeAccountLog']>().mockResolvedValue(0),
     purgeAccounts: vi.fn<SocietyDeletionRepository['purgeAccounts']>().mockResolvedValue(5),
     references: vi
       .fn<SocietyDeletionRepository['references']>()
@@ -198,6 +199,42 @@ describe('SocietyPurgeProcessor', () => {
       ['audit_logs', 7],
     ]);
     expect(lease.keep.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('ends the accounts batch by batch, each batch’s audit entries first', async () => {
+    const { run, purge, records, calls } = build(society({ purge_steps_done: 2 }));
+    const order: string[] = [];
+    purge.purgeAccountLog
+      .mockImplementationOnce(async () => {
+        order.push('log');
+        return PURGE_ROW_BATCH;
+      })
+      .mockImplementation(async () => {
+        order.push('log');
+        return 3;
+      });
+    purge.purgeAccounts
+      .mockImplementationOnce(async () => {
+        order.push('accounts');
+        return PURGE_ACCOUNT_BATCH;
+      })
+      .mockImplementation(async () => {
+        order.push('accounts');
+        return 2;
+      });
+    await run();
+    // A full batch of entries is followed by another, and a full batch of accounts by the next accounts.
+    expect(order).toEqual(['log', 'log', 'accounts', 'log', 'accounts']);
+    expect(purge.purgeAccountLog).toHaveBeenCalledWith(
+      {},
+      'society-1',
+      PURGE_ACCOUNT_BATCH,
+      PURGE_ROW_BATCH,
+    );
+    expect(
+      records.count.mock.calls.filter(([, , what]) => what === 'accounts').map(([, , , n]) => n),
+    ).toEqual([PURGE_ACCOUNT_BATCH, 2]);
+    expect(calls).toContain('done:3');
   });
 
   it('starts a due deletion, keeping the Owners’ addresses for the last mail', async () => {

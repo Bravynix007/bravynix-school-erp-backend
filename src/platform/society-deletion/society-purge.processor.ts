@@ -18,6 +18,7 @@ import { deletionDoneEmail } from './society-deletion-email.js';
 import { SocietyDeletionRepository } from './society-deletion.repository.js';
 import {
   childrenFirst,
+  PURGE_ACCOUNT_BATCH,
   PURGE_FILE_BATCH,
   PURGE_ROW_BATCH,
   PURGE_STEPS,
@@ -173,11 +174,17 @@ export class SocietyPurgeProcessor implements JobHandler, OnModuleInit {
     }
   }
 
+  /** Ends the accounts that go with the Society, a batch at a time: their own audit entries first. */
   private async endAccounts(work: Purge): Promise<void> {
-    await this.database.transaction(work.tenant, async (tx) => {
-      const ended = await this.purge.purgeAccounts(tx, work.societyId);
-      await this.records.count(tx, work.societyId, ACCOUNTS_ANONYMISED, ended);
-    });
+    let ended: number;
+    do {
+      await this.inBatches(work, 'audit_logs', PURGE_ROW_BATCH, (tx) =>
+        this.purge.purgeAccountLog(tx, work.societyId, PURGE_ACCOUNT_BATCH, PURGE_ROW_BATCH),
+      );
+      ended = await this.batch(work, ACCOUNTS_ANONYMISED, (tx) =>
+        this.purge.purgeAccounts(tx, work.societyId, PURGE_ACCOUNT_BATCH),
+      );
+    } while (ended === PURGE_ACCOUNT_BATCH);
   }
 
   /**
@@ -194,33 +201,43 @@ export class SocietyPurgeProcessor implements JobHandler, OnModuleInit {
       return childrenFirst(tables, await this.purge.references(tx));
     });
     for (const table of ordered) {
-      await this.inBatches(work, table, (tx) =>
+      await this.inBatches(work, table, PURGE_ROW_BATCH, (tx) =>
         this.purge.purgeRows(tx, work.societyId, table, PURGE_ROW_BATCH),
       );
     }
   }
 
   private async deleteActivityLog(work: Purge): Promise<void> {
-    await this.inBatches(work, 'audit_logs', (tx) =>
+    await this.inBatches(work, 'audit_logs', PURGE_ROW_BATCH, (tx) =>
       this.purge.purgeAudit(tx, work.societyId, PURGE_KEPT_ENTITY_TYPES, PURGE_ROW_BATCH),
     );
   }
 
-  /** Repeats a batch of deletions, each in a transaction with its count, until one comes back short. */
+  /** Repeats a batch of at most `size` until one comes back short. */
   private async inBatches(
     work: Purge,
-    table: string,
-    batch: (tx: Tx) => Promise<number>,
+    counted: string,
+    size: number,
+    step: (tx: Tx) => Promise<number>,
   ): Promise<void> {
-    let removed: number;
-    do {
-      removed = await this.database.transaction(work.tenant, async (tx) => {
-        const count = await batch(tx);
-        await this.records.count(tx, work.societyId, table, count);
-        return count;
-      });
-      await work.lease.keep();
-    } while (removed === PURGE_ROW_BATCH);
+    while ((await this.batch(work, counted, step)) === size) {
+      // the next batch
+    }
+  }
+
+  /** One batch, in a transaction with its count, and the lease renewed after it. */
+  private async batch(
+    work: Purge,
+    counted: string,
+    step: (tx: Tx) => Promise<number>,
+  ): Promise<number> {
+    const removed = await this.database.transaction(work.tenant, async (tx) => {
+      const count = await step(tx);
+      await this.records.count(tx, work.societyId, counted, count);
+      return count;
+    });
+    await work.lease.keep();
+    return removed;
   }
 
   /** Leaves the tombstones, writes the one audit entry of the purge and tells the Owners. */

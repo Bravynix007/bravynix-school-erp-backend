@@ -88,10 +88,31 @@ export class SocietyDeletionRepository {
     return rows[0]!.settled;
   }
 
-  /** Anonymises the accounts that go with the Society and removes their own data; says how many. */
-  async purgeAccounts(tx: Tx, societyId: string): Promise<number> {
+  /**
+   * Deletes up to `limit` of the audit entries, of no Society, about the next `accounts` accounts that go; says how
+   * many. Run until it answers less than `limit`, then end those accounts.
+   */
+  async purgeAccountLog(
+    tx: Tx,
+    societyId: string,
+    accounts: number,
+    limit: number,
+  ): Promise<number> {
     const { rows } = await sql<{ removed: number }>`
-      select maintenance.purge_society_accounts(${societyId}::uuid) as removed
+      select maintenance.purge_society_account_log(
+        ${societyId}::uuid, ${accounts}::integer, ${limit}::integer
+      ) as removed
+    `.execute(tx);
+    return rows[0]!.removed;
+  }
+
+  /**
+   * Anonymises up to `limit` of the accounts that go with the Society and removes their own data; says how many, less
+   * than `limit` once all are done.
+   */
+  async purgeAccounts(tx: Tx, societyId: string, limit: number): Promise<number> {
+    const { rows } = await sql<{ removed: number }>`
+      select maintenance.purge_society_accounts(${societyId}::uuid, ${limit}::integer) as removed
     `.execute(tx);
     return rows[0]!.removed;
   }

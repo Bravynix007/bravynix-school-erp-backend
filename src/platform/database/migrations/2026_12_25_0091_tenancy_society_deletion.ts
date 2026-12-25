@@ -10,6 +10,8 @@ import { sql, type Kysely } from 'kysely';
  * unless the Society is marked Deleting and its due date has passed. Each sets `app.purge_society_id` for its own
  * transaction, and the `_purger` policies let the owner reach that Society's rows and no other's.
  *
+ * The policies read the purge's settings in a subquery, so once a statement and not once a row.
+ *
  * The functions keep `public` on their search path: the policies of some tables call `app_is_super_admin()`, which
  * looks `app_current_role_code()` up by name.
  *
@@ -86,6 +88,81 @@ const PURGED_BY_ACCOUNT = [
   'notification_preferences',
   'personal_notes',
 ] as const;
+
+/**
+ * The child side of every foreign key into a table a purge deletes from. Without an index, each row deleted scans the
+ * child table, other Societies' rows included, and a batch runs past the statement timeout. A new such key needs one
+ * too; an integration test fails without it.
+ */
+const PURGE_KEY_INDEXES: readonly (readonly [table: string, column: string])[] = [
+  ['admission_enquiries', 'academic_year_id'],
+  ['admission_enquiries', 'admission_for_class_id'],
+  ['admission_enquiries', 'assigned_staff_member_id'],
+  ['ai_reports', 'student_id'],
+  ['announcements', 'target_section_id'],
+  ['announcements', 'target_staff_member_id'],
+  ['announcements', 'target_student_id'],
+  ['attendance_sessions', 'academic_year_id'],
+  ['attendance_sessions', 'section_id'],
+  ['attendance_sessions', 'subject_id'],
+  ['attendance_sessions', 'taken_by_staff_member_id'],
+  ['attendance_sessions', 'time_slot_id'],
+  ['class_teacher_assignments', 'academic_year_id'],
+  ['class_teacher_assignments', 'section_id'],
+  ['class_teacher_assignments', 'staff_member_id'],
+  ['classes', 'class_category_id'],
+  ['diary_entries', 'academic_year_id'],
+  ['diary_entries', 'section_id'],
+  ['diary_entries', 'staff_member_id'],
+  ['diary_entries', 'subject_id'],
+  ['documents', 'staff_member_id'],
+  ['documents', 'student_id'],
+  ['exam_papers', 'exam_id'],
+  ['exam_papers', 'invigilator_staff_member_id'],
+  ['exam_papers', 'section_id'],
+  ['exam_papers', 'subject_id'],
+  ['exam_papers', 'subject_teacher_staff_member_id'],
+  ['exams', 'academic_year_id'],
+  ['export_runs', 'file_id'],
+  ['fee_receipts', 'proof_file_id'],
+  ['fee_receipts', 'receipt_pdf_file_id'],
+  ['fee_structure_categories', 'fee_structure_id'],
+  ['fee_structures', 'academic_year_id'],
+  ['fee_structures', 'class_id'],
+  ['fee_structures', 'section_id'],
+  ['import_runs', 'academic_year_id'],
+  ['import_runs', 'file_id'],
+  ['institutions', 'logo_file_id'],
+  ['marks_sheets', 'entered_by_staff_member_id'],
+  ['marks_sheets', 'exam_paper_id'],
+  ['result_publications', 'exam_id'],
+  ['result_publications', 'section_id'],
+  ['sections', 'class_id'],
+  ['societies', 'logo_file_id'],
+  ['student_achievements', 'awarded_by_staff_member_id'],
+  ['student_achievements', 'student_enrolment_id'],
+  ['student_enrolments', 'academic_year_id'],
+  ['student_enrolments', 'class_id'],
+  ['student_fee_account_lines', 'fee_structure_category_id'],
+  ['student_guardians', 'student_id'],
+  ['teaching_assignments', 'academic_year_id'],
+  ['teaching_assignments', 'section_id'],
+  ['teaching_assignments', 'staff_member_id'],
+  ['teaching_assignments', 'subject_id'],
+  ['time_slots', 'academic_year_id'],
+  ['timetable_entries', 'academic_year_id'],
+  ['timetable_entries', 'section_id'],
+  ['timetable_entries', 'staff_member_id'],
+  ['timetable_entries', 'subject_id'],
+  ['timetable_entries', 'time_slot_id'],
+];
+
+const keyIndexName = (table: string, column: string): string => `ix_${table}_${column}_key`;
+
+/** An account's own audit entries, which belong to no Society: what it did, and what was done to it. */
+const ACCOUNT_LOG_ENTRY = `society_id is null and (
+       actor_user_id = any((select maintenance.purge_account_ids())::uuid[])
+       or (entity_type = 'user' and entity_id = any((select maintenance.purge_account_ids())::uuid[])))`;
 
 /** A policy that names the role that owns the tables, which the forced policies bind too. */
 async function ownerPolicy(
@@ -169,7 +246,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       db,
       `${table}_purger`,
       table,
-      'for all to %I using (society_id = maintenance.purge_society_id()) with check (false)',
+      'for all to %I using (society_id = (select maintenance.purge_society_id())) with check (false)',
     );
   }
   // The marks of attendance name their Institution only.
@@ -179,7 +256,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     'attendance_exceptions',
     `for all to %I using (exists (
        select 1 from public.institutions i
-        where i.id = attendance_exceptions.institution_id and i.society_id = maintenance.purge_society_id()
+        where i.id = attendance_exceptions.institution_id
+          and i.society_id = (select maintenance.purge_society_id())
      )) with check (false)`,
   );
   for (const table of PURGED_BY_ACCOUNT) {
@@ -187,9 +265,15 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       db,
       `${table}_purger_account`,
       table,
-      'for all to %I using (user_id = any(maintenance.purge_account_ids())) with check (false)',
+      'for all to %I using (user_id = any((select maintenance.purge_account_ids())::uuid[])) with check (false)',
     );
   }
+  await ownerPolicy(
+    db,
+    'audit_logs_purger_account',
+    'audit_logs',
+    `for all to %I using (${ACCOUNT_LOG_ENTRY}) with check (false)`,
+  );
   // Whether a person also belongs to another Society is read from every Society's guardian links.
   await ownerPolicy(
     db,
@@ -198,13 +282,22 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     'for select to %I using (true)',
   );
 
-  // The audit log stays append-only but for the school's own entries of a Society being deleted.
+  // The audit log stays append-only but for the entries of a Society being deleted, and of the accounts that go with
+  // it. The account IDs are searched as text: parsing the list for each row deleted costs too much.
   await sql`
     create or replace function audit_logs_reject_change() returns trigger
     language plpgsql as $$
+    declare
+      v_accounts text;
     begin
       if tg_op = 'DELETE' then
         if old.society_id = maintenance.purge_society_id() then
+          return old;
+        end if;
+        v_accounts := current_setting('app.purge_account_ids', true);
+        if old.society_id is null
+           and (strpos(v_accounts, old.actor_user_id::text) > 0
+                or (old.entity_type = 'user' and strpos(v_accounts, old.entity_id::text) > 0)) then
           return old;
         end if;
       end if;
@@ -213,8 +306,46 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     $$
   `.execute(db);
 
-  // Every account the Society has a grant, a staff record or a guardian link for, and why it stays when it does:
-  // 1 a platform administrator, 2 it also belongs to another Society; null means the account goes with the Society.
+  for (const [table, column] of PURGE_KEY_INDEXES) {
+    await sql`
+      create index ${sql.id(keyIndexName(table, column))} on ${sql.table(table)} (${sql.id(column)})
+       where ${sql.id(column)} is not null
+    `.execute(db);
+  }
+
+  // Every account the Society has a grant, a staff record or a guardian link for.
+  await sql`
+    create function maintenance.society_account_ids(p_society_id uuid) returns setof uuid
+    language sql stable as $$
+      select r.user_id from public.role_assignments r where r.society_id = p_society_id
+      union
+      select m.user_id from public.staff_members m where m.society_id = p_society_id
+      union
+      select g.user_id from public.student_guardians g
+       where g.society_id = p_society_id and g.user_id is not null
+    $$
+  `.execute(db);
+  // Why an account of the Society stays when it goes: 1 a platform administrator, 2 it also belongs to another
+  // Society; null means the account goes with it. A Society that is itself being deleted is not one to stay for.
+  await sql`
+    create function maintenance.account_kept_reason(p_user_id uuid, p_society_id uuid) returns smallint
+    language sql stable as $$
+      select (case
+        when exists (select 1 from public.role_assignments r
+                      where r.user_id = p_user_id and r.role_code = 1) then 1
+        when exists (
+          select 1
+            from (select r.society_id from public.role_assignments r where r.user_id = p_user_id
+                  union all
+                  select m.society_id from public.staff_members m where m.user_id = p_user_id
+                  union all
+                  select g.society_id from public.student_guardians g where g.user_id = p_user_id) k
+            join public.societies s on s.id = k.society_id
+           where s.id <> p_society_id and s.deletion_status < 2
+        ) then 2
+      end)::smallint
+    $$
+  `.execute(db);
   await sql`
     create function maintenance.society_accounts(p_society_id uuid)
     returns table (user_id uuid, kept_reason smallint)
@@ -222,26 +353,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     security definer
     set search_path = pg_catalog, public, pg_temp
     as $$
-      with linked as (
-        select r.user_id from public.role_assignments r where r.society_id = p_society_id
-        union
-        select m.user_id from public.staff_members m where m.society_id = p_society_id
-        union
-        select g.user_id from public.student_guardians g
-         where g.society_id = p_society_id and g.user_id is not null
-      )
-      select l.user_id,
-             (case
-                when exists (select 1 from public.role_assignments r
-                              where r.user_id = l.user_id and r.role_code = 1) then 1
-                when exists (select 1 from public.role_assignments r
-                              where r.user_id = l.user_id and r.society_id <> p_society_id)
-                  or exists (select 1 from public.staff_members m
-                              where m.user_id = l.user_id and m.society_id <> p_society_id)
-                  or exists (select 1 from public.student_guardians g
-                              where g.user_id = l.user_id and g.society_id <> p_society_id) then 2
-              end)::smallint
-        from linked l
+      select l.user_id, maintenance.account_kept_reason(l.user_id, p_society_id)
+        from maintenance.society_account_ids(p_society_id) l(user_id)
     $$
   `.execute(db);
 
@@ -310,10 +423,38 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     $$
   `.execute(db);
 
-  // Ends the accounts that go with the Society (DDD 14.3): the row stays for the records that name it, with nothing
-  // of the person left on it. Says how many were anonymised.
+  // The next accounts that go with the Society and are not yet anonymised. The candidates are put in order first, so
+  // that why one stays is asked only of as many as it takes to fill the batch.
   await sql`
-    create function maintenance.purge_society_accounts(p_society_id uuid) returns integer
+    create function maintenance.next_society_accounts(p_society_id uuid, p_limit integer)
+    returns uuid[]
+    language sql stable as $$
+      select array(
+        select c.user_id
+          from (select u.id as user_id
+                  from maintenance.society_account_ids(p_society_id) l(user_id)
+                  join public.users u on u.id = l.user_id
+                 where u.email <> 'erased-' || u.id || '@invalid'
+                 order by u.id
+                offset 0) c
+         where maintenance.account_kept_reason(c.user_id, p_society_id) is null
+         limit p_limit
+      )
+    $$
+  `.execute(db);
+  for (const helper of [
+    'society_account_ids(uuid)',
+    'account_kept_reason(uuid, uuid)',
+    'next_society_accounts(uuid, integer)',
+  ]) {
+    await sql`revoke all on function ${sql.raw(`maintenance.${helper}`)} from public`.execute(db);
+  }
+
+  // Deletes up to p_limit of the audit entries of the next p_accounts accounts that belong to no Society: their
+  // sign-ins and the like, which hold their name and address. Called until it answers less, before they are ended.
+  await sql`
+    create function maintenance.purge_society_account_log(p_society_id uuid, p_accounts integer, p_limit integer)
+    returns integer
     language plpgsql
     security definer
     set search_path = pg_catalog, public, pg_temp
@@ -323,13 +464,39 @@ export async function up(db: Kysely<unknown>): Promise<void> {
       v_count integer;
     begin
       perform maintenance.enter_society_purge(p_society_id);
-      v_accounts := array(
-        select a.user_id from maintenance.society_accounts(p_society_id) a where a.kept_reason is null
-      );
+      v_accounts := maintenance.next_society_accounts(p_society_id, p_accounts);
+      perform set_config('app.purge_account_ids', array_to_string(v_accounts, ','), true);
+      delete from public.audit_logs
+       where (tableoid, ctid) in (
+         select l.tableoid, l.ctid from public.audit_logs l
+          where l.society_id is null
+            and (l.actor_user_id = any(v_accounts)
+                 or (l.entity_type = 'user' and l.entity_id = any(v_accounts)))
+          limit p_limit
+       );
+      get diagnostics v_count = row_count;
+      return v_count;
+    end;
+    $$
+  `.execute(db);
+
+  // Ends up to p_limit of the accounts that go with the Society (DDD 14.3): the row stays for the records that name
+  // it, with nothing of the person left on it. Says how many were anonymised; less than p_limit means all are.
+  await sql`
+    create function maintenance.purge_society_accounts(p_society_id uuid, p_limit integer) returns integer
+    language plpgsql
+    security definer
+    set search_path = pg_catalog, public, pg_temp
+    as $$
+    declare
+      v_accounts uuid[];
+      v_count integer;
+    begin
+      perform maintenance.enter_society_purge(p_society_id);
+      v_accounts := maintenance.next_society_accounts(p_society_id, p_limit);
       perform set_config('app.purge_account_ids', array_to_string(v_accounts, ','), true);
       -- Refresh tokens and push devices go with their session.
-      delete from public.auth_sessions
-       where user_id = any(v_accounts) or active_society_id = p_society_id;
+      delete from public.auth_sessions where user_id = any(v_accounts);
       delete from public.push_devices where user_id = any(v_accounts);
       delete from public.otp_challenges where user_id = any(v_accounts);
       delete from public.idempotency_keys where user_id = any(v_accounts);
@@ -341,8 +508,12 @@ export async function up(db: Kysely<unknown>): Promise<void> {
          set email = 'erased-' || id || '@invalid', first_name = null, last_name = null,
              country_code = null, phone_number = null, account_status = 0, blocked_at = null,
              blocked_by = null, block_reason = null, locked_until = null, failed_login_count = 0
-       where id = any(v_accounts) and email <> 'erased-' || id || '@invalid';
+       where id = any(v_accounts);
       get diagnostics v_count = row_count;
+      -- Those who stay but had this Society selected sign in again.
+      if v_count < p_limit then
+        delete from public.auth_sessions where active_society_id = p_society_id;
+      end if;
       return v_count;
     end;
     $$
@@ -425,7 +596,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     'society_contents(uuid)',
     'society_files(uuid, integer)',
     'settle_society_files(uuid, uuid[])',
-    'purge_society_accounts(uuid)',
+    'purge_society_account_log(uuid, integer, integer)',
+    'purge_society_accounts(uuid, integer)',
     'purge_society_rows(uuid, text, integer)',
     'purge_society_audit(uuid, text[], integer)',
   ];
@@ -451,7 +623,11 @@ export async function down(db: Kysely<unknown>): Promise<void> {
   for (const fn of [
     'purge_society_audit(uuid, text[], integer)',
     'purge_society_rows(uuid, text, integer)',
-    'purge_society_accounts(uuid)',
+    'purge_society_accounts(uuid, integer)',
+    'purge_society_account_log(uuid, integer, integer)',
+    'next_society_accounts(uuid, integer)',
+    'account_kept_reason(uuid, uuid)',
+    'society_account_ids(uuid)',
     'settle_society_files(uuid, uuid[])',
     'society_files(uuid, integer)',
     'society_contents(uuid)',
@@ -471,6 +647,10 @@ export async function down(db: Kysely<unknown>): Promise<void> {
   await sql`drop policy if exists student_guardians_sweeper_select on student_guardians`.execute(
     db,
   );
+  await sql`drop policy if exists audit_logs_purger_account on audit_logs`.execute(db);
+  for (const [table, column] of PURGE_KEY_INDEXES) {
+    await sql`drop index if exists ${sql.id(keyIndexName(table, column))}`.execute(db);
+  }
   for (const table of PURGED_BY_ACCOUNT) {
     await sql`drop policy if exists ${sql.id(`${table}_purger_account`)} on ${sql.table(table)}`.execute(
       db,

@@ -26,6 +26,9 @@ export const REQUEUE_AFTER_MS = 60 * 60_000;
 /** How many rows one transaction of the purge removes, which keeps its locks short. */
 export const PURGE_ROW_BATCH = 5_000;
 
+/** How many accounts one transaction of the purge ends. */
+export const PURGE_ACCOUNT_BATCH = 500;
+
 /** How many file objects are removed between two renewals of the job's lease. */
 export const PURGE_FILE_BATCH = 100;
 
