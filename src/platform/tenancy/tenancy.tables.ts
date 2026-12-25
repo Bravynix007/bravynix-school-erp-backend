@@ -27,6 +27,22 @@ export interface SocietiesTable extends Stamps {
   pincode: string | null;
   /** A Ready public file of purpose 1 (Society logo), set by PLT-48. */
   logo_file_id: string | null;
+  /** A `DeletionStatus`: 0 none, 1 scheduled, 2 deleting, 3 deleted (PRD 9.10, DDD 14.4). */
+  deletion_status: Generated<number>;
+  /** When the purge may run; set while a deletion is scheduled and kept after it. */
+  deletion_due_at: ColumnType<Date | null, never, Date | null>;
+  deletion_scheduled_at: ColumnType<Date | null, never, Date | null>;
+  deletion_scheduled_by: ColumnType<string | null, never, string | null>;
+  /** When the Owners were told that a week is left. */
+  deletion_reminded_at: ColumnType<Date | null, never, Date | null>;
+  purge_started_at: ColumnType<Date | null, never, Date>;
+  /** The steps of the purge that are done, in the order of `PURGE_STEPS`. */
+  purge_steps_done: ColumnType<number, never, number>;
+  /** What the purge has removed so far, by table (and `files`, `accounts`): counts only. */
+  purge_counts: ColumnType<Record<string, number>, never, string>;
+  /** The Owners to tell once the purge is done, held only while it runs: their accounts end before that. */
+  deletion_notice_emails: ColumnType<string[] | null, never, string[] | null>;
+  deleted_at: ColumnType<Date | null, never, Date>;
 }
 
 export interface InstitutionsTable extends Stamps {
@@ -53,6 +69,8 @@ export interface InstitutionsTable extends Stamps {
   longitude: string | null;
   /** A Ready public file of purpose 2 (Institution logo), set by INS-11. */
   logo_file_id: string | null;
+  /** Set when its Society's deletion finishes: the row is then a tombstone. */
+  deleted_at: ColumnType<Date | null, never, Date>;
 }
 
 /**

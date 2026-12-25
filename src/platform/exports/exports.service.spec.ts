@@ -6,7 +6,11 @@ import type { DatabaseService } from '../database/index.js';
 import { FilePurpose, type FileDirectory } from '../files/index.js';
 import type { IdempotencyService } from '../idempotency/index.js';
 import type { JobQueue } from '../jobs/index.js';
-import type { InstitutionDirectory, InstitutionRef } from '../tenancy/index.js';
+import type {
+  InstitutionDirectory,
+  InstitutionRef,
+  SocietyDeletionRecords,
+} from '../tenancy/index.js';
 import type { ExportRunRow, ExportsRepository } from './exports.repository.js';
 import { INSTITUTION_EXPORT_JOB, RunStatus } from './exports.rules.js';
 import { ExportsService } from './exports.service.js';
@@ -55,7 +59,13 @@ async function refusal(work: Promise<unknown>): Promise<AppException> {
   return error;
 }
 
-function build(options: { school?: InstitutionRef | null; found?: ExportRunRow | null } = {}) {
+function build(
+  options: {
+    school?: InstitutionRef | null;
+    found?: ExportRunRow | null;
+    purging?: boolean;
+  } = {},
+) {
   const school = options.school === undefined ? institution : options.school;
   const found = options.found === undefined ? run() : options.found;
   const runs = {
@@ -73,6 +83,11 @@ function build(options: { school?: InstitutionRef | null; found?: ExportRunRow |
   };
   const queue = { enqueue: vi.fn<JobQueue['enqueue']>() };
   const audit = { record: vi.fn<AuditService['record']>() };
+  const deletions = {
+    holdBeforePurge: vi
+      .fn<SocietyDeletionRecords['holdBeforePurge']>()
+      .mockResolvedValue(!options.purging),
+  };
   const database = {
     transaction: vi.fn<(tenant: unknown, work: (tx: object) => unknown) => unknown>(
       (_tenant, work) => work({}),
@@ -91,6 +106,7 @@ function build(options: { school?: InstitutionRef | null; found?: ExportRunRow |
     idempotency as unknown as IdempotencyService,
     queue as unknown as JobQueue,
     audit as unknown as AuditService,
+    deletions as unknown as SocietyDeletionRecords,
   );
   return { service, runs, files, queue, audit, idempotency };
 }
@@ -159,6 +175,14 @@ describe('ExportsService.start (PLT-38)', () => {
     runs.insert.mockRejectedValue(duplicateOn('uq_export_runs_running'));
     const error = await refusal(service.start(principal, 'institution-1', 'key-1', {}));
     expect(error.code).toBe('EXPORT_ALREADY_RUNNING');
+    expect(queue.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('answers 409 INVALID_STATE once the Society is being deleted, and queues nothing', async () => {
+    const { service, runs, queue } = build({ purging: true });
+    const error = await refusal(service.start(principal, 'institution-1', 'key-1', {}));
+    expect(error.code).toBe('INVALID_STATE');
+    expect(runs.insert).not.toHaveBeenCalled();
     expect(queue.enqueue).not.toHaveBeenCalled();
   });
 

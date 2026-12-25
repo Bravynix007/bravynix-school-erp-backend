@@ -7,6 +7,9 @@ export class TimetableExportTables implements OnModuleInit {
   constructor(private readonly registry: ExportRegistry) {}
 
   onModuleInit(): void {
-    this.registry.add('timetable', [{ table: 'time_slots' }, { table: 'timetable_entries' }]);
+    this.registry.add('timetable', [
+      { table: 'time_slots', purge: 'delete' },
+      { table: 'timetable_entries', purge: 'delete' },
+    ]);
   }
 }

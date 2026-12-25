@@ -16,6 +16,7 @@ export class PlatformBillingExportTables implements OnModuleInit {
       [
         {
           table: 'institution_price_rates',
+          purge: 'keep',
           // The rates that stand: a removed one is shown nowhere (DDD 9.10).
           rows: (scope) =>
             sql<boolean>`institution_id = ${scope.institutionId} and removed_at is null`,
@@ -25,7 +26,7 @@ export class PlatformBillingExportTables implements OnModuleInit {
             'removed_by',
           ],
         },
-        { table: 'platform_dues', omit: PLATFORM_ONLY_FIELDS.platform_dues.columns },
+        { table: 'platform_dues', purge: 'keep', omit: PLATFORM_ONLY_FIELDS.platform_dues.columns },
       ],
     );
   }

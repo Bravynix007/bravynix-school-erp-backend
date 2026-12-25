@@ -7,6 +7,12 @@ import { RunStatus, type ExportedTable } from './exports.rules.js';
 export type ExportRunRow = Selectable<ExportRunsTable>;
 export type NewExportRun = Insertable<ExportRunsTable>;
 
+/** A finished export, and when it finished. */
+export interface CompletedExport {
+  id: string;
+  at: Date;
+}
+
 /** Queries on `export_runs`; every one runs in the caller's transaction, under row-level security (Super Admin). */
 @Injectable()
 export class ExportsRepository {
@@ -35,6 +41,20 @@ export class ExportsRepository {
       .offset(page.offset)
       .execute();
     return { rows, total: Number(total) };
+  }
+
+  /** The latest finished export of each Institution of the Society that still has one, by Institution ID. */
+  async latestCompleted(tx: Tx, societyId: string): Promise<Map<string, CompletedExport>> {
+    const rows = await tx
+      .selectFrom('export_runs')
+      .select(['institution_id', 'id', 'finished_at'])
+      .distinctOn('institution_id')
+      .where('society_id', '=', societyId)
+      .where('run_status', '=', RunStatus.Completed)
+      .orderBy('institution_id')
+      .orderBy('finished_at', 'desc')
+      .execute();
+    return new Map(rows.map((row) => [row.institution_id, { id: row.id, at: row.finished_at! }]));
   }
 
   insert(tx: Tx, values: NewExportRun): Promise<ExportRunRow> {

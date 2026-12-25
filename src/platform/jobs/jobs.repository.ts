@@ -45,6 +45,19 @@ export class JobsRepository {
       .execute();
   }
 
+  /** Whether the Society has a job of this kind that is queued or running, or one made after `since`. */
+  async openOrRecent(tx: Tx, societyId: string, kind: string, since: Date): Promise<boolean> {
+    const row = await tx
+      .selectFrom('jobs')
+      .select('id')
+      .where('society_id', '=', societyId)
+      .where('kind', '=', kind)
+      .where((eb) => eb.or([eb('job_status', 'in', [1, 2]), eb('created_at', '>', since)]))
+      .limit(1)
+      .executeTakeFirst();
+    return row !== undefined;
+  }
+
   /** Takes the oldest job that is due, or one whose worker stopped; `undefined` when there is none. */
   async claim(leaseSeconds: number): Promise<ClaimedJob | undefined> {
     const { rows } = await sql<ClaimedRow>`

@@ -212,6 +212,8 @@ const en: Catalogue = {
   URL_NOT_ALLOWED: 'This link cannot be used; use the https address of a picture',
   // Full Institution export (API design 16)
   EXPORT_ALREADY_RUNNING: 'An export of this Institution is already running',
+  CONFIRMATION_MISMATCH: 'That is not the name of the Society',
+  EXPORT_MISSING: 'Export each Institution first, or say why it needs none',
   EXPORT_NOT_READY: 'The export has not finished, so there is nothing to download yet',
   EXPORT_FAILED: 'The export stopped before it could finish; start it again',
   URL_FETCH_FAILED:

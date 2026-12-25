@@ -1,10 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import {
   sql,
+  type Expression,
   type ExpressionBuilder,
   type Insertable,
   type Selectable,
   type Updateable,
+  type SqlBool,
 } from 'kysely';
 import { containsPattern, type SortKey } from '../../common/pagination/pagination.js';
 import type { Database, Tx } from '../database/index.js';
@@ -51,7 +53,8 @@ export class InstitutionRepository {
       .selectFrom('institutions')
       .innerJoin('societies', 'societies.id', 'institutions.society_id')
       .selectAll('institutions')
-      .select(['societies.name as society_name', 'societies.status as society_status']);
+      .select(['societies.name as society_name', 'societies.status as society_status'])
+      .where('institutions.deleted_at', 'is', null);
   }
 
   /** The two block flags of an Institution, for the PLT-19 list and PLT-45. */
@@ -64,7 +67,7 @@ export class InstitutionRepository {
 
   private matching(filter: InstitutionFilter) {
     return (eb: ExpressionBuilder<Database, 'institutions'>) => {
-      const conditions = [];
+      const conditions: Expression<SqlBool>[] = [eb('institutions.deleted_at', 'is', null)];
       if (filter.q) {
         const pattern = containsPattern(filter.q);
         conditions.push(

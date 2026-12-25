@@ -14,6 +14,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { BooleanQuery } from '../../common/validation/boolean-query.js';
 import { NewPersonDto } from '../identity/index.js';
 import { AddressDto } from '../../common/validation/address.dto.js';
 import { IsCalendarDate } from '../../common/validation/calendar-date.js';
@@ -111,4 +112,10 @@ export class UpdateSocietyDto extends IntersectionType(VersionDto, SocietyProfil
 export const SOCIETY_SORT_FIELDS = ['name', 'code', 'createdAt'] as const;
 
 /** PLT-02 query. */
-export class ListSocietiesQueryDto extends TenantRootListQueryDto {}
+export class ListSocietiesQueryDto extends TenantRootListQueryDto {
+  @ApiPropertyOptional({
+    description: 'Only the tombstones of deleted Societies; they are left out otherwise',
+  })
+  @BooleanQuery()
+  deleted?: boolean;
+}

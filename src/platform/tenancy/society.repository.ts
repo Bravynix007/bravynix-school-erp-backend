@@ -1,15 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import {
   sql,
+  type Expression,
   type ExpressionBuilder,
   type Insertable,
   type Selectable,
   type Updateable,
+  type SqlBool,
 } from 'kysely';
 import { containsPattern, type SortKey } from '../../common/pagination/pagination.js';
 import { BlockSection } from '../../common/auth/block-section.js';
 import type { Database, Tx } from '../database/index.js';
 import { institutionHasBlock, societyHasBlock } from './block-columns.js';
+import { DeletionStatus } from './record-rules.js';
 import type { InstitutionsTable, SocietiesTable } from './tenancy.tables.js';
 
 export type SocietyRow = Selectable<SocietiesTable> & {
@@ -28,6 +31,8 @@ export interface SocietyFilter {
   statuses?: readonly number[];
   /** The Owners blocked, or not. */
   blocked?: boolean;
+  /** Only the tombstones of deleted Societies; they are left out otherwise. */
+  deleted?: boolean;
 }
 
 export type SocietySortField = 'name' | 'code' | 'createdAt';
@@ -66,7 +71,9 @@ export class SocietyRepository {
 
   private matching(filter: SocietyFilter) {
     return (eb: ExpressionBuilder<Database, 'societies'>) => {
-      const conditions = [];
+      const conditions: Expression<SqlBool>[] = [
+        eb('deletion_status', filter.deleted ? '=' : '<>', DeletionStatus.Deleted),
+      ];
       if (filter.q) {
         const pattern = containsPattern(filter.q);
         conditions.push(eb.or([eb('name', 'ilike', pattern), eb('code', 'ilike', pattern)]));
@@ -98,11 +105,22 @@ export class SocietyRepository {
     return { rows: rows as SocietyRow[], total };
   }
 
-  /** `undefined` when there is no such Society. `lock` holds the row until the transaction ends. */
+  /**
+   * `undefined` when there is no such Society, or only its tombstone is left. `lock` holds the row until the
+   * transaction ends.
+   */
   async find(tx: Tx, id: string, lock = false): Promise<SocietyRow | undefined> {
-    let query = this.selectSociety(tx).where('id', '=', id);
+    let query = this.selectSociety(tx)
+      .where('id', '=', id)
+      .where('deletion_status', '<>', DeletionStatus.Deleted);
     if (lock) query = query.forUpdate();
     return (await query.executeTakeFirst()) as SocietyRow | undefined;
+  }
+
+  /** As `find`, the tombstone of a deleted Society included (PLT-04 and the deletion's own status). */
+  async findAny(tx: Tx, id: string): Promise<SocietyRow | undefined> {
+    return (await this.selectSociety(tx).where('id', '=', id).executeTakeFirst()) as
+      SocietyRow | undefined;
   }
 
   /** The code and name of these Societies, by ID. */

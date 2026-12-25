@@ -1,5 +1,6 @@
 export { IdentityModule } from './identity.module.js';
 export { BackgroundMailer } from './background-mailer.js';
+export { MfaService } from './mfa.service.js';
 export { OtpService, type OtpRequest, type OtpRequestResult } from './otp.service.js';
 export {
   AccountDirectory,

@@ -3,7 +3,11 @@ import type { Clock } from '../../common/time/clock.js';
 import type { DatabaseService } from '../database/index.js';
 import { FilePurpose, type FileDirectory } from '../files/index.js';
 import type { ClaimedJob, JobLease, JobRegistry } from '../jobs/index.js';
-import type { InstitutionDirectory, InstitutionRef } from '../tenancy/index.js';
+import type {
+  InstitutionDirectory,
+  InstitutionRef,
+  SocietyDeletionRecords,
+} from '../tenancy/index.js';
 import { ExportArchive } from './export-archive.js';
 import type { ExportReader } from './export-reader.js';
 import { InstitutionExportProcessor } from './exports.processor.js';
@@ -41,7 +45,11 @@ const run = (changes: Partial<ExportRunRow> = {}) =>
     ...changes,
   }) as ExportRunRow;
 
-function build(found: ExportRunRow | undefined, school: InstitutionRef | null = institution) {
+function build(
+  found: ExportRunRow | undefined,
+  school: InstitutionRef | null = institution,
+  purging = false,
+) {
   current = NOW;
   const runs = {
     find: vi.fn<ExportsRepository['find']>().mockResolvedValue(found),
@@ -66,6 +74,9 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
     find: vi.fn<InstitutionDirectory['find']>().mockResolvedValue(school ?? undefined),
   };
   const registry = { register: vi.fn<JobRegistry['register']>() };
+  const deletions = {
+    holdBeforePurge: vi.fn<SocietyDeletionRecords['holdBeforePurge']>().mockResolvedValue(!purging),
+  };
   const database = {
     transaction: vi.fn<typeof inTx>(inTx),
     snapshot: vi.fn<typeof inTx>(inTx),
@@ -77,6 +88,7 @@ function build(found: ExportRunRow | undefined, school: InstitutionRef | null = 
     reader as unknown as ExportReader,
     files as unknown as FileDirectory,
     institutions as unknown as InstitutionDirectory,
+    deletions as unknown as SocietyDeletionRecords,
     registry as unknown as JobRegistry,
     { now: () => current, todayIst: () => '2026-12-23' } as unknown as Clock,
   );
@@ -150,6 +162,13 @@ describe('InstitutionExportProcessor', () => {
     await processor.run(job, { keep: () => Promise.resolve() });
     expect(runs.start).not.toHaveBeenCalled();
     expect(reader.write).not.toHaveBeenCalled();
+  });
+
+  it('stores nothing when the Society’s purge began while the tables were read', async () => {
+    const { processor, runs, files } = build(run(), institution, true);
+    await processor.run(job, { keep: () => Promise.resolve() });
+    expect(files.storeMade).not.toHaveBeenCalled();
+    expect(runs.complete).not.toHaveBeenCalled();
   });
 
   it('throws, so the job is tried again, when the Institution is gone', async () => {

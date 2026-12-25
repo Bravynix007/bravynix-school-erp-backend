@@ -14,7 +14,8 @@ Read `README.md` first; its "Rules every change follows" section is binding.
 - New table checklist: migration file in the owning module, registered in
   `src/platform/database/migrations/index.ts`; standard columns (DDD 5.2); `society_id` /
   `institution_id` on tenant rows; row-level security policy using `app_current_*()`;
-  Kysely types; seed rows in `src/seeds/two-worlds.ts` writers.
+  Kysely types; seed rows in `src/seeds/two-worlds.ts` writers; export entry or left-out
+  reason with its `purge` rule and, for row-level security, a `_purger` policy (DDD 14.4).
 - Never commit secrets, real personal data or seeded passwords. Login is email OTP only.
 - Before pushing: `npm run format:check && npm run lint && npm run lint:boundaries &&
 npm run typecheck && npm test && npm run test:e2e && npm run test:int`.

@@ -393,3 +393,65 @@ describe('MfaService.enrol', () => {
     expect(other.factors.savePendingFactor).not.toHaveBeenCalled();
   });
 });
+
+describe('MfaService.confirm', () => {
+  it('takes a right code once, without touching sign-in', async () => {
+    const t = build();
+    await expect(t.service.confirm(USER_ID, goodCode(t.now))).resolves.toBeUndefined();
+    expect(t.factors.useStep).toHaveBeenCalledWith(
+      expect.anything(),
+      USER_ID,
+      stepAt(t.now),
+      t.now,
+    );
+    expect(t.sessions.createSession).not.toHaveBeenCalled();
+    expect(t.check).not.toHaveBeenCalled();
+  });
+
+  it('answers 422, not 401, for a wrong or used code and counts it', async () => {
+    const wrong = build();
+    const used = build({ stepFree: false });
+    for (const [t, code] of [
+      [wrong, '000000'],
+      [used, goodCode(used.now)],
+    ] as const) {
+      expect(await fail(t.service.confirm(USER_ID, code))).toMatchObject({
+        status: 422,
+        code: 'MFA_INVALID',
+      });
+      expect(t.factors.countWrongCode).toHaveBeenCalledOnce();
+    }
+  });
+
+  it('locks at the tenth wrong code, as at sign-in', async () => {
+    const t = build({ capReached: true });
+    expect(await fail(t.service.confirm(USER_ID, '000000'))).toMatchObject({
+      status: 423,
+      code: 'AUTH_LOCKED',
+    });
+    await vi.waitFor(() => expect(t.send).toHaveBeenCalledOnce());
+    expect(actions(t)).toEqual(['auth.mfa_account_locked']);
+  });
+
+  it('refuses a locked person without looking at the code', async () => {
+    const lockedUntil = new Date(new FixedClock().now().getTime() + 3600_000);
+    const t = build({ factor: { lockedUntil } });
+    expect(await fail(t.service.confirm(USER_ID, goodCode(t.now)))).toMatchObject({
+      code: 'AUTH_LOCKED',
+      options: { retryAfterSeconds: 3600 },
+    });
+    expect(t.factors.useStep).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['no account', { user: null }],
+    ['no authenticator', { factor: null }],
+    ['one never confirmed', { factor: { confirmedAt: null } }],
+  ])('says MFA_NOT_ENROLLED for %s', async (_case, options) => {
+    const t = build(options);
+    expect(await fail(t.service.confirm(USER_ID, goodCode(t.now)))).toMatchObject({
+      status: 409,
+      code: 'MFA_NOT_ENROLLED',
+    });
+  });
+});

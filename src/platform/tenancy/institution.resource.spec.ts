@@ -36,6 +36,7 @@ const row = (overrides: Partial<InstitutionRow> = {}): InstitutionRow => ({
   latitude: null,
   longitude: null,
   logo_file_id: null,
+  deleted_at: null,
   ...overrides,
 });
 

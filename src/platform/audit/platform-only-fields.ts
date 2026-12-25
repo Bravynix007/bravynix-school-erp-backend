@@ -25,3 +25,16 @@ export function withoutPlatformOnly(entityType: string | null, values: unknown):
   if (!hidden || typeof values !== 'object' || values === null) return values;
   return Object.fromEntries(Object.entries(values).filter(([key]) => !hidden.includes(key)));
 }
+
+/**
+ * The audit entries about a Society that outlive its data (design 5): BravyNix's own on onboarding, deactivation,
+ * billing, export and deletion, when a Super Admin or the system wrote them. Everything else of the school's activity
+ * log goes with it.
+ */
+export const PURGE_KEPT_ENTITY_TYPES: readonly string[] = [
+  'society',
+  'institution',
+  'institution_price_rate',
+  'platform_due',
+  ...PLATFORM_ONLY_ENTITY_TYPES,
+];

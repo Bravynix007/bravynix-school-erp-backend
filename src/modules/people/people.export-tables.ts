@@ -48,32 +48,35 @@ export class PeopleExportTables implements OnModuleInit {
       'people',
       [
         // `search_text` is made from the name and numbers for the list's search.
-        { table: 'students', omit: ['search_text'] },
+        { table: 'students', purge: 'delete', omit: ['search_text'] },
         {
           table: 'student_identities',
+          purge: 'delete',
           omit: ['aadhaar_key_version'],
           reveal: this.aadhaar('student_identities', 'student_id'),
         },
-        { table: 'student_guardians' },
-        { table: 'student_enrolments' },
-        { table: 'student_section_placements' },
-        { table: 'student_achievements' },
-        { table: 'documents' },
-        { table: 'staff_members', rows: staffAt },
-        { table: 'staff_institutions' },
+        { table: 'student_guardians', purge: 'delete' },
+        { table: 'student_enrolments', purge: 'delete' },
+        { table: 'student_section_placements', purge: 'delete' },
+        { table: 'student_achievements', purge: 'delete' },
+        { table: 'documents', purge: 'delete' },
+        { table: 'staff_members', purge: 'delete', rows: staffAt },
+        { table: 'staff_institutions', purge: 'delete' },
         {
           table: 'staff_identities',
+          purge: 'delete',
           rows: ofStaffAt,
           omit: ['aadhaar_key_version'],
           reveal: this.aadhaar('staff_identities', 'staff_member_id'),
         },
-        { table: 'staff_educations', rows: ofStaffAt },
-        { table: 'staff_emergency_contacts', rows: ofStaffAt },
-        { table: 'staff_subjects', rows: ofStaffAt },
+        { table: 'staff_educations', purge: 'delete', rows: ofStaffAt },
+        { table: 'staff_emergency_contacts', purge: 'delete', rows: ofStaffAt },
+        { table: 'staff_subjects', purge: 'delete', rows: ofStaffAt },
         {
           // The accounts of those people, so a staff member's or a guardian's login email can be read; the sign-in
           // counters and a block's reason are the platform's.
           table: 'users',
+          purge: 'tombstone',
           rows: accountsAt,
           omit: [
             'failed_login_count',
@@ -85,10 +88,15 @@ export class PeopleExportTables implements OnModuleInit {
             'block_reason',
           ],
         },
-        { table: 'class_teacher_assignments' },
-        { table: 'teaching_assignments' },
+        { table: 'class_teacher_assignments', purge: 'delete' },
+        { table: 'teaching_assignments', purge: 'delete' },
       ],
-      { import_runs: 'The record of each CSV import; the students it added are in students.csv' },
+      {
+        import_runs: {
+          purge: 'delete',
+          reason: 'The record of each CSV import; the students it added are in students.csv',
+        },
+      },
     );
   }
 

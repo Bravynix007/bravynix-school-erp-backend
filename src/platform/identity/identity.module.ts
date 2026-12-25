@@ -74,6 +74,7 @@ import { TokenService } from './token.service.js';
     GrantDirectory,
     PersonDirectory,
     AccountDirectory,
+    MfaService,
   ],
 })
 export class IdentityModule {}

@@ -19,9 +19,23 @@ export interface ExportReveal {
   value(row: Readonly<Record<string, unknown>>): Record<string, string | null>;
 }
 
+/**
+ * What the deletion of a departed Society does with a table's rows (PRD 9.10, DDD 14.4): `delete` removes the
+ * Society's, `trim` removes some of them (the audit log keeps BravyNix's own), `tombstone` keeps the row with its
+ * personal and contact details cleared, `keep` leaves it (BravyNix's billing, the platform's reference lists).
+ */
+export type PurgeRule = 'delete' | 'trim' | 'tombstone' | 'keep';
+
+/** A table the export does not write, with the reason, and what a Society's deletion does with it. */
+export interface LeftOutTable {
+  reason: string;
+  purge: PurgeRule;
+}
+
 /** One table of a module, as the full Institution export writes it: one CSV file named after the table. */
 export interface ExportTable {
   table: string;
+  purge: PurgeRule;
   /**
    * Which rows are the Institution's: by default `institution_id` is the Institution. A table of the whole Society
    * names its own rule (the staff who work at the Institution, the Society's subjects).
@@ -43,28 +57,29 @@ export interface RegisteredTable extends ExportTable {
 }
 
 /**
- * What the full Institution export holds (PLT-38, plan decision 2). Each module names its own tables when it starts
- * (SDD 9.3 rule 1: a module owns its tables): the ones the export writes, and the ones it leaves out with the reason
- * (the job queue, today's AI chats). A table of an Institution that no module names is caught by the integration test,
- * so a new table is never left out, or written, without a decision.
+ * What each table holds of a Society: whether the full Institution export writes it (PLT-38, plan decision 2) and what
+ * the deletion of a departed Society does with it (PLT-62). Each module names its own tables when it starts (SDD 9.3
+ * rule 1: a module owns its tables): the ones the export writes, and the ones it leaves out with the reason (the job
+ * queue, today's AI chats). A table of an Institution that no module names is caught by the integration test, so a new
+ * table is never left out, or written, or survives a deletion, without a decision.
  */
 @Injectable()
 export class ExportRegistry {
   private readonly written = new Map<string, RegisteredTable>();
-  private readonly left = new Map<string, { module: string; reason: string }>();
+  private readonly left = new Map<string, LeftOutTable & { module: string }>();
 
   add(
     module: string,
     tables: readonly ExportTable[],
-    leftOut: Readonly<Record<string, string>> = {},
+    leftOut: Readonly<Record<string, LeftOutTable>> = {},
   ): void {
     for (const table of tables) {
       this.claim(table.table);
       this.written.set(table.table, { ...table, module });
     }
-    for (const [table, reason] of Object.entries(leftOut)) {
+    for (const [table, rule] of Object.entries(leftOut)) {
       this.claim(table);
-      this.left.set(table, { module, reason });
+      this.left.set(table, { ...rule, module });
     }
   }
 
@@ -76,6 +91,11 @@ export class ExportRegistry {
   /** Every table a module has decided on, written or left out. */
   decided(): Set<string> {
     return new Set([...this.written.keys(), ...this.left.keys()]);
+  }
+
+  /** What a Society's deletion does with each table that a module has decided on. */
+  purgeRules(): Map<string, PurgeRule> {
+    return new Map([...this.written, ...this.left].map(([table, rule]) => [table, rule.purge]));
   }
 
   private claim(table: string): void {

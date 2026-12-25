@@ -9,11 +9,15 @@ export class AcademicSetupExportTables implements OnModuleInit {
 
   onModuleInit(): void {
     this.registry.add('academic-setup', [
-      { table: 'academic_years' },
-      { table: 'classes' },
-      { table: 'sections' },
+      { table: 'academic_years', purge: 'delete' },
+      { table: 'classes', purge: 'delete' },
+      { table: 'sections', purge: 'delete' },
       // Subjects are kept for the whole Society, and every Institution of it uses them.
-      { table: 'subjects', rows: (scope) => sql<boolean>`society_id = ${scope.societyId}` },
+      {
+        table: 'subjects',
+        purge: 'delete',
+        rows: (scope) => sql<boolean>`society_id = ${scope.societyId}`,
+      },
     ]);
   }
 }

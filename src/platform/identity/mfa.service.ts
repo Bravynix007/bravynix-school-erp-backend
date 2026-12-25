@@ -67,6 +67,9 @@ const refused = (
   error: new AppException(status, code, { details, retryAfterSeconds }),
 });
 
+const locked = (retryAfterSeconds: number): Refused =>
+  refused(HttpStatus.LOCKED, AuthCode.AUTH_LOCKED, undefined, retryAfterSeconds);
+
 const tokenExpired = (): Refused => refused(HttpStatus.UNAUTHORIZED, AuthCode.MFA_TOKEN_EXPIRED);
 
 /**
@@ -115,6 +118,37 @@ export class MfaService {
     });
     const factor = await this.factors.findFactor(tx, userId);
     return { mfaToken: token.token, mfaEnrolled: factor?.confirmedAt != null };
+  }
+
+  /**
+   * A signed-in Super Admin types a fresh authenticator code before something that cannot be undone (PLT-62). A wrong
+   * code answers 422 `MFA_INVALID` (the session itself is fine) and counts towards the same lock as at sign-in; a code
+   * works once.
+   */
+  async confirm(userId: string, code: string): Promise<void> {
+    const now = this.clock.now();
+    const outcome = await this.database.transaction({}, async (tx): Promise<Refused | null> => {
+      const user = await this.identity.findUserById(tx, userId);
+      const factor = await this.factors.findFactor(tx, userId);
+      if (!user || factor?.confirmedAt == null) {
+        return refused(HttpStatus.CONFLICT, AuthCode.MFA_NOT_ENROLLED);
+      }
+      if (factor.lockedUntil && factor.lockedUntil > now) {
+        return locked(secondsUntil(factor.lockedUntil, now));
+      }
+      const secret = this.secrets.open(factor.secretCiphertext, user.id);
+      const step = matchTotp(secret, code, now, factor.lastUsedStep);
+      if (step !== null && (await this.factors.useStep(tx, user.id, step, now))) return null;
+      return (
+        (await this.lockIfTooManyWrong(tx, user, now)) ??
+        refused(HttpStatus.UNPROCESSABLE_ENTITY, AuthCode.MFA_INVALID)
+      );
+    });
+    // The wrong code is saved above, so the refusal is raised after the commit.
+    if (outcome) {
+      if (outcome.mail) this.mailer.send(outcome.mail);
+      throw outcome.error;
+    }
   }
 
   /** AUTH-03: a new secret for a Super Admin who has not confirmed an authenticator yet. */
@@ -282,14 +316,37 @@ export class MfaService {
     const factor = await this.factors.findFactor(tx, user.id);
     if (factor?.lockedUntil && factor.lockedUntil > now) {
       await this.factors.spendChallenge(tx, challenge.id, now);
-      return refused(
-        HttpStatus.LOCKED,
-        AuthCode.AUTH_LOCKED,
-        undefined,
-        secondsUntil(factor.lockedUntil, now),
-      );
+      return locked(secondsUntil(factor.lockedUntil, now));
     }
     return { kind: 'admitted', challengeId: challenge.id, user, factor };
+  }
+
+  /** Counts one wrong authenticator code; the refusal and the mail when it locks the account. */
+  private async lockIfTooManyWrong(
+    tx: Tx,
+    user: LoginUser,
+    now: Date,
+  ): Promise<Refused | undefined> {
+    const lockedUntil = await this.factors.countWrongCode(tx, user.id, now, {
+      start: new Date(now.getTime() - MFA_LOCK.windowSeconds * 1000),
+      cap: MFA_LOCK.wrongCodes,
+      lockedUntil: new Date(now.getTime() + MFA_LOCK.lockSeconds * 1000),
+    });
+    if (!lockedUntil) return undefined;
+    await this.audit.record(tx, {
+      action: 'auth.mfa_account_locked',
+      institutionId: null,
+      societyId: null,
+      outcome: AuditOutcome.Denied,
+      entityType: 'user',
+      entityId: user.id,
+      actor: { userId: user.id, roleCode: null, displayName: displayName(user) },
+      after: { wrongCodes: MFA_LOCK.wrongCodes, lockSeconds: MFA_LOCK.lockSeconds },
+    });
+    return {
+      ...locked(MFA_LOCK.lockSeconds),
+      mail: authenticatorLockoutEmail(user.email, MFA_LOCK.lockSeconds),
+    };
   }
 
   private async recordWrongCode(
@@ -299,29 +356,12 @@ export class MfaService {
     now: Date,
   ): Promise<Refused> {
     const tries = await this.factors.addFailedTry(tx, challengeId);
-    const lockedUntil = await this.factors.countWrongCode(tx, user.id, now, {
-      start: new Date(now.getTime() - MFA_LOCK.windowSeconds * 1000),
-      cap: MFA_LOCK.wrongCodes,
-      lockedUntil: new Date(now.getTime() + MFA_LOCK.lockSeconds * 1000),
-    });
-    const actor = { userId: user.id, roleCode: null, displayName: displayName(user) };
-    if (lockedUntil) {
+    const lock = await this.lockIfTooManyWrong(tx, user, now);
+    if (lock) {
       await this.factors.spendChallenge(tx, challengeId, now);
-      await this.audit.record(tx, {
-        action: 'auth.mfa_account_locked',
-        institutionId: null,
-        societyId: null,
-        outcome: AuditOutcome.Denied,
-        entityType: 'user',
-        entityId: user.id,
-        actor,
-        after: { wrongCodes: MFA_LOCK.wrongCodes, lockSeconds: MFA_LOCK.lockSeconds },
-      });
-      return {
-        ...refused(HttpStatus.LOCKED, AuthCode.AUTH_LOCKED, undefined, MFA_LOCK.lockSeconds),
-        mail: authenticatorLockoutEmail(user.email, MFA_LOCK.lockSeconds),
-      };
+      return lock;
     }
+    const actor = { userId: user.id, roleCode: null, displayName: displayName(user) };
     const attemptsLeft = Math.max(0, MFA_LIMITS.triesPerToken - tries);
     if (attemptsLeft === 0) {
       await this.audit.record(tx, {

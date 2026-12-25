@@ -9,3 +9,6 @@ export {
 export { ChildContexts } from './child-contexts.js';
 export { SocietyDues } from './society-dues.js';
 export { LogoFiles, type LogoOwner } from './logo-files.js';
+export { SocietyDeletionRecords, type DeletionRow } from './society-deletion-records.js';
+export { DeletionStatus } from './record-rules.js';
+export { SOCIETY_DEACTIVATED } from './society.service.js';
