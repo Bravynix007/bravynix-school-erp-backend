@@ -1,4 +1,5 @@
 import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { sql } from 'kysely';
 import { PLATFORM_ONLY_FIELDS } from '../../platform/audit/index.js';
 import { ExportRegistry } from '../../platform/exports/index.js';
 
@@ -15,7 +16,14 @@ export class PlatformBillingExportTables implements OnModuleInit {
       [
         {
           table: 'institution_price_rates',
-          omit: PLATFORM_ONLY_FIELDS.institution_price_rates.columns,
+          // The rates that stand: a removed one is shown nowhere (DDD 9.10).
+          rows: (scope) =>
+            sql<boolean>`institution_id = ${scope.institutionId} and removed_at is null`,
+          omit: [
+            ...PLATFORM_ONLY_FIELDS.institution_price_rates.columns,
+            'removed_at',
+            'removed_by',
+          ],
         },
         { table: 'platform_dues', omit: PLATFORM_ONLY_FIELDS.platform_dues.columns },
       ],

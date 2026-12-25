@@ -513,6 +513,37 @@ describe('full Institution export', () => {
       expect(table(files, 'ai_usage_daily').header).not.toContain('estimated_cost_inr');
     });
 
+    it('writes this Institution’s standing rates, not a deleted one or another Institution’s', async () => {
+      const set = async (institutionId: string, effectiveFromDate: string) => {
+        const res = await api(
+          'post',
+          `/v1/platform/institutions/${institutionId}/price-rates`,
+          admin,
+          {
+            ratePerStudentAmount: '41.00',
+            effectiveFromDate,
+          },
+        );
+        expect(res.status).toBe(201);
+        return res.body.data.id as unknown as string;
+      };
+      const kept = await set(first, '2098-01-01');
+      const deleted = await set(first, '2098-02-01');
+      const elsewhere = await set(second, '2098-01-01');
+      const removal = `/v1/platform/institutions/${first}/price-rates/${deleted}`;
+      expect((await api('delete', removal, admin)).status).toBe(200);
+
+      const files = await unzip((await exported(first)).id);
+
+      const written = table(files, 'institution_price_rates');
+      expect(written.header).not.toContain('removed_at');
+      expect(written.header).not.toContain('removed_by');
+      const ids = written.rows.map((row) => row['id']);
+      expect(ids).toContain(kept);
+      expect(ids).not.toContain(deleted);
+      expect(ids).not.toContain(elsewhere);
+    });
+
     it('writes the staff who work at the Institution, whose rows are the Society’s', async () => {
       const categoryId = (await kit.masters(admin, 'class-categories')).find(
         (c) => c.code === 'HIGH_SCHOOL',

@@ -104,6 +104,8 @@ const en: Catalogue = {
   NO_RATE_IN_FORCE: 'This Institution has no rate on or before the start of the period',
   TOTAL_NEGATIVE: 'The adjustment cannot take the total below zero',
   NOTE_REQUIRED: 'A note is required',
+  RATE_STARTED: 'This rate has already started and can no longer be edited or deleted',
+  RATE_IN_USE: 'A due uses this rate, so it cannot be edited or deleted',
   // Academic years (API design 10.4h)
   YEAR_OVERLAP: 'This year overlaps another academic year of the Institution',
   CURRENT_YEAR_LOCKED: 'The current year cannot be deactivated; make another year current first',

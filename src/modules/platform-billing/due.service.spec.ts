@@ -37,6 +37,8 @@ const rate = (overrides: Partial<PriceRateRow> = {}): PriceRateRow => ({
   rate_per_student_amount: '50.00',
   effective_from_date: '2026-04-01',
   note: null,
+  removed_at: null,
+  removed_by: null,
   ...overrides,
 });
 
@@ -137,6 +139,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
   const update = vi.fn<DueRepository['update']>().mockResolvedValue(undefined);
   const page = vi.fn<DueRepository['page']>().mockResolvedValue({ rows: [], total: 0 });
   const history = vi.fn<PriceRateRepository['history']>().mockResolvedValue([rate()]);
+  const lock = vi.fn<PriceRateRepository['lock']>().mockResolvedValue(undefined);
   const findInstitution = vi.fn<InstitutionDirectory['find']>().mockResolvedValue(ref);
   const namesOf = vi.fn<InstitutionDirectory['names']>().mockResolvedValue(names);
   const describe = vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map());
@@ -163,7 +166,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
   const service = new DueService(
     { transaction } as unknown as DatabaseService,
     { insert, find, update, page } as unknown as DueRepository,
-    { history } as unknown as PriceRateRepository,
+    { history, lock } as unknown as PriceRateRepository,
     { find: findInstitution, names: namesOf } as unknown as InstitutionDirectory,
     { describe } as unknown as PersonDirectory,
     { record } as unknown as AuditService,
@@ -183,6 +186,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     update,
     page,
     history,
+    lock,
     record,
     owners,
     send,
@@ -322,6 +326,13 @@ describe('DueService', () => {
         totalAmount: '14500.00',
         dueStatus: 1,
       });
+    });
+
+    it('locks the rates before it reads them, so none is deleted while the due is written', async () => {
+      const { service, lock, history } = build();
+      await service.raise(admin, key, raise());
+      expect(lock).toHaveBeenCalledWith(tx, 'inst-1');
+      expect(lock.mock.invocationCallOrder[0]).toBeLessThan(history.mock.invocationCallOrder[0]!);
     });
 
     it('audits the due with its Society and Institution in the same transaction', async () => {
@@ -690,6 +701,10 @@ describe('DueService', () => {
         ]);
         await t.service.edit(admin, 'due-1', edit({ periodStartDate: '2026-10-01' }));
         expect(t.history).toHaveBeenCalledWith(tx, 'inst-1');
+        expect(t.lock).toHaveBeenCalledWith(tx, 'inst-1');
+        expect(t.lock.mock.invocationCallOrder[0]).toBeLessThan(
+          t.history.mock.invocationCallOrder[0]!,
+        );
         expect(t.update).toHaveBeenCalledWith(
           tx,
           'due-1',

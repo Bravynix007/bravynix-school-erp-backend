@@ -165,10 +165,7 @@ export class DueService {
       async (tx) => {
         const institution = await this.require(tx, body.institutionId);
         if (!institution.active) throw AppException.conflict(ErrorCode.INVALID_STATE);
-        const rate = rateAtPeriodStart(
-          await this.rates.history(tx, body.institutionId),
-          body.periodStartDate,
-        );
+        const rate = await this.rateFor(tx, body.institutionId, body.periodStartDate);
         const studentCountNote = body.studentCountNote ?? null;
         const adjustmentAmount = body.adjustmentAmount ?? '0.00';
         const adjustmentNote = body.adjustmentNote ?? null;
@@ -301,10 +298,7 @@ export class DueService {
       const rate =
         next.periodStartDate === current.period_start_date
           ? { id: current.price_rate_id, rate_per_student_amount: current.rate_per_student_amount }
-          : rateAtPeriodStart(
-              await this.rates.history(tx, current.institution_id),
-              next.periodStartDate,
-            );
+          : await this.rateFor(tx, current.institution_id, next.periodStartDate);
       requireNotes({
         studentCount: next.studentCount,
         studentCountAuto: current.student_count_auto,
@@ -335,6 +329,12 @@ export class DueService {
       );
       return differs ? { action: 'platform_due.edit', changes } : undefined;
     });
+  }
+
+  /** The rate a due is worked out from, locked so it is not edited or deleted before the due is written. */
+  private async rateFor(tx: Tx, institutionId: string, periodStartDate: string) {
+    await this.rates.lock(tx, institutionId);
+    return rateAtPeriodStart(await this.rates.history(tx, institutionId), periodStartDate);
   }
 
   /**
