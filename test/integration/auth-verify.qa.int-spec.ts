@@ -181,7 +181,9 @@ describe('QA: AUTH-02', () => {
         'mfa_challenges',
         'user_totp_factors',
       ]);
-      for (const secret of [code, accessToken, refreshToken, refreshToken.slice(3)]) {
+      // Six digits turn up by chance in the hashes, IDs and times of a large log, so the code is looked for as a value.
+      expect(dump).not.toMatch(new RegExp(`(?<![\\w.-])${code}(?![\\w-])`));
+      for (const secret of [accessToken, refreshToken, refreshToken.slice(3)]) {
         expect(dump).not.toContain(secret);
       }
       expect(dump).not.toContain(Buffer.from(refreshToken).toString('hex'));
