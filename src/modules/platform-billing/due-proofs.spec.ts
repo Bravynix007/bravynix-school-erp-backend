@@ -68,6 +68,29 @@ const entry = (action: string, values: object) => ({
 });
 
 describe('DueProofs.set', () => {
+  it('refuses on the field a file that another due takes between the look and the write', async () => {
+    const t = build();
+    t.insert.mockRejectedValue(
+      Object.assign(new Error('duplicate key'), {
+        code: '23505',
+        constraint: 'uq_platform_due_proofs_file',
+      }),
+    );
+    expect(await refused(t.proofs.set(tx, admin, due, 'file-1', 'proofFileId'))).toEqual([
+      400,
+      'VALIDATION_FAILED',
+    ]);
+    expect(t.record).not.toHaveBeenCalled();
+  });
+
+  it('passes on any other failure of the write', async () => {
+    const t = build();
+    t.insert.mockRejectedValue(new Error('connection lost'));
+    await expect(t.proofs.set(tx, admin, due, 'file-1', 'fileId')).rejects.toThrow(
+      'connection lost',
+    );
+  });
+
   it('takes a Ready proof of the due’s Institution and records it in a kind no school is shown', async () => {
     const t = build();
     await t.proofs.set(tx, admin, due, 'file-1', 'fileId');

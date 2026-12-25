@@ -1,6 +1,8 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
 import { newId } from '../../src/common/ids/ids.js';
+import { DueProofRepository } from '../../src/modules/platform-billing/due-proof.repository.js';
 import { DatabaseService, type Database } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -88,6 +90,7 @@ describe('the proof of a platform payment', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await clearLoginState(ownerDb);
     await kit.cleanup(ownerDb);
     await fixtures.cleanup();
@@ -202,6 +205,8 @@ describe('the proof of a platform payment', () => {
     );
     // The console shows the preview in a frame of its own page.
     expect(preview.headers['x-frame-options']).toBeUndefined();
+    expect(preview.headers['content-security-policy']).toBeUndefined();
+    expect(download.headers['content-security-policy']).toBeDefined();
     expect(download.headers['content-disposition']).toMatch(
       /^attachment; filename="payment-proof-[\w.\- ]+\.pdf"$/,
     );
@@ -290,6 +295,49 @@ describe('the proof of a platform payment', () => {
     expect((await readDue(other)).paymentProof).toBeNull();
   });
 
+  it('answers two requests at once as if one had come after the other', async () => {
+    const proofs = t.app.get(DueProofRepository, { strict: false });
+    const find = proofs.find.bind(proofs);
+    // Each request dwells after reading the due's proof, so that without the lock on the due the two would overlap.
+    vi.spyOn(proofs, 'find').mockImplementation(async (tx, dueId) => {
+      const found = await find(tx, dueId);
+      await sleep(200);
+      return found;
+    });
+    const id = await paid();
+    const files = [await proofFile(), await proofFile()];
+    const answers = await Promise.all(files.map((fileId) => attach(id, fileId)));
+    expect(answers.map((res) => res.status)).toEqual([200, 200]);
+    const letGo = await Promise.all(files.map(async (f) => (await fileRow(f)).delete_after));
+    expect(letGo.filter((at) => at === null)).toHaveLength(1);
+  });
+
+  it('refuses a file that another due takes at the same moment, and leaves that due unpaid', async () => {
+    const proofs = t.app.get(DueProofRepository, { strict: false });
+    const fileId = await proofFile();
+    const id = await paid();
+    expect((await attach(id, fileId)).status).toBe(200);
+    // As it is for a request that looked before the other had written.
+    vi.spyOn(proofs, 'findByFile').mockResolvedValue(undefined);
+
+    const open = await due();
+    for (const [res, field] of [
+      [await attach(await paid(), fileId), 'fileId'],
+      [await pay(open, fileId), 'proofFileId'],
+    ] as const) {
+      expect(answered(res)).toEqual([400, 'VALIDATION_FAILED']);
+      expect(res.body.errors).toEqual([expect.objectContaining({ field, code: 'INVALID_VALUE' })]);
+    }
+    expect(await readDue(open)).toMatchObject({ dueStatus: 1, version: 1, paymentProof: null });
+  });
+
+  it('is still taken for the due of a deactivated Institution', async () => {
+    const id = await paid();
+    expect((await api('delete', `/v1/institutions/${first}`, owner.token)).status).toBe(200);
+    expect((await attach(id, await proofFile())).status).toBe(200);
+    expect((await links(id)).status).toBe(200);
+  });
+
   it('is uploaded only by Super Admin, as a picture or a PDF', async () => {
     expect(
       answered(await api('post', '/v1/files/uploads', owner.token, ticketBody(first))),
@@ -345,8 +393,10 @@ describe('the proof of a platform payment', () => {
     expect(log.status).toBe(200);
     expect(JSON.stringify(log.body.data)).not.toContain('platform_due_proof');
 
-    // The database itself hides the file from the Owner’s and an Admin’s context, and lets neither make one.
+    // The database itself hides the file from the Owner’s and an Admin’s context, and lets neither make one, turn
+    // one of the school's own into one, or take a proof away.
     const database = t.app.get(DatabaseService);
+    const theirs = await kit.readyFile(owner.token, first, { purpose: STUDENT_DOCUMENT });
     for (const roleCode of [2, 3] as const) {
       const tenant = { personId: owner.person, roleCode, societyId, institutionIds: [first] };
       const seen = await database.transaction(tenant, async (tx) => ({
@@ -360,6 +410,15 @@ describe('the proof of a platform payment', () => {
           .execute(),
       }));
       expect(seen).toEqual({ file: [], proofs: [], changed: [] });
+      const dropped = await database.transaction(tenant, (tx) =>
+        tx.deleteFrom('platform_due_proofs').returning('id').execute(),
+      );
+      expect(dropped).toEqual([]);
+      await expect(
+        database.transaction(tenant, (tx) =>
+          tx.updateTable('files').set({ purpose: PROOF }).where('id', '=', theirs).execute(),
+        ),
+      ).rejects.toThrow(/row-level security/);
       await expect(
         database.transaction(tenant, (tx) =>
           sql`
@@ -369,6 +428,39 @@ describe('the proof of a platform payment', () => {
         ),
       ).rejects.toThrow(/row-level security/);
     }
+  });
+
+  it('is kept by the database to a Paid due, and is never changed in place', async () => {
+    const database = t.app.get(DatabaseService);
+    const superTenant = {
+      personId: superAdmin.id,
+      roleCode: 1,
+      societyId,
+      institutionIds: [first],
+    };
+    const unpaid = await due();
+    const spare = await proofFile();
+    await expect(
+      database.transaction(superTenant, (tx) =>
+        tx
+          .insertInto('platform_due_proofs')
+          .values({
+            created_by: superAdmin.id,
+            society_id: societyId,
+            institution_id: first,
+            due_id: unpaid,
+            file_id: spare,
+          })
+          .execute(),
+      ),
+    ).rejects.toThrow(/row-level security/);
+    await expect(
+      database.transaction(superTenant, (tx) =>
+        sql`update platform_due_proofs set file_id = ${spare}`.execute(
+          tx as unknown as Kysely<Database>,
+        ),
+      ),
+    ).rejects.toThrow(/permission denied/);
   });
 
   it('is swept when it was never attached, and kept while it proves a due', async () => {

@@ -4,11 +4,14 @@ import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { AuditService } from '../../platform/audit/index.js';
-import type { Tx } from '../../platform/database/index.js';
+import { isDuplicateOn, type Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
 import { SocietyDeletionRecords } from '../../platform/tenancy/index.js';
 import { DueProofRepository, type DueProofRow } from './due-proof.repository.js';
 import type { DueRow } from './due.repository.js';
+
+/** The unique key by which a file proves one due (migration 0092). */
+const ONE_DUE_PER_FILE = 'uq_platform_due_proofs_file';
 
 /** A due's proof as its full view needs it. */
 export interface ProofRecord {
@@ -59,17 +62,22 @@ export class DueProofs {
       },
       field,
     );
-    if (await this.proofs.findByFile(tx, fileId)) {
-      throw AppException.validation([fieldError(field, FieldErrorCode.INVALID_VALUE)]);
-    }
+    const taken = () => AppException.validation([fieldError(field, FieldErrorCode.INVALID_VALUE)]);
+    if (await this.proofs.findByFile(tx, fileId)) throw taken();
     if (current) await this.drop(tx, current);
-    await this.proofs.insert(tx, {
-      created_by: principal.personId,
-      society_id: due.society_id,
-      institution_id: due.institution_id,
-      due_id: due.id,
-      file_id: fileId,
-    });
+    try {
+      await this.proofs.insert(tx, {
+        created_by: principal.personId,
+        society_id: due.society_id,
+        institution_id: due.institution_id,
+        due_id: due.id,
+        file_id: fileId,
+      });
+    } catch (error) {
+      // Another due took the file between the two statements.
+      if (isDuplicateOn(error, ONE_DUE_PER_FILE)) throw taken();
+      throw error;
+    }
     await this.record(tx, current ? 'replace' : 'add', due, {
       before: current && { file_id: current.file_id },
       after: { file_id: fileId },
