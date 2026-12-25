@@ -69,6 +69,8 @@ describe('QA round 2: AUTH-02 repeated lockouts', () => {
     await writeIdentitySeed(owner);
   });
   afterAll(async () => {
+    // The last test leaves a day's lock on a seeded person, whom later files sign in as.
+    await clean();
     await owner.destroy();
   });
   beforeEach(async () => {

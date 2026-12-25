@@ -11,6 +11,7 @@ import { PlatformAccessBlockController } from './platform-access-block.controlle
 import { PlatformInstitutionController } from './platform-institution.controller.js';
 import { SocietyAccessBlockController } from './society-access-block.controller.js';
 import { SocietyOwnerController } from './society-owner.controller.js';
+import { SocietyDeletionRecords } from './society-deletion-records.js';
 import { SocietyOwnerService } from './society-owner.service.js';
 import { SocietyController } from './society.controller.js';
 import { SocietyRepository } from './society.repository.js';
@@ -36,6 +37,7 @@ import { TenancyRepository } from './tenancy.repository.js';
     SocietyRepository,
     SocietyService,
     SocietyOwnerService,
+    SocietyDeletionRecords,
     InstitutionRepository,
     InstitutionService,
     InstitutionDirectory,
@@ -44,6 +46,6 @@ import { TenancyRepository } from './tenancy.repository.js';
     ScopeService,
     { provide: TenantAccessGate, useClass: TenancyAccessGate },
   ],
-  exports: [ScopeService, TenantAccessGate, InstitutionDirectory],
+  exports: [ScopeService, TenantAccessGate, InstitutionDirectory, SocietyDeletionRecords],
 })
 export class TenancyModule {}

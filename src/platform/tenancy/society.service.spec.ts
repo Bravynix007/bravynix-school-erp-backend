@@ -42,6 +42,16 @@ const society = (overrides: Partial<SocietyRow> = {}): SocietyRow => ({
   address_line_2: null,
   pincode: null,
   logo_file_id: null,
+  deletion_status: 0,
+  deletion_due_at: null,
+  deletion_scheduled_at: null,
+  deletion_scheduled_by: null,
+  deletion_reminded_at: null,
+  purge_started_at: null,
+  purge_steps_done: 0,
+  purge_counts: {},
+  deletion_notice_emails: null,
+  deleted_at: null,
   owners_blocked: false,
   institution_count: 0,
   ...overrides,
@@ -60,6 +70,7 @@ function build(current: SocietyRow | null = society()) {
   const tx = {} as Tx;
   const transaction = vi.fn<DatabaseService['transaction']>((_tenant, work) => work(tx));
   const find = vi.fn<SocietyRepository['find']>().mockResolvedValue(current ?? undefined);
+  const findAny = vi.fn<SocietyRepository['findAny']>().mockResolvedValue(current ?? undefined);
   const update = vi.fn<SocietyRepository['update']>().mockResolvedValue();
   const insert = vi.fn<SocietyRepository['insert']>().mockResolvedValue();
   const page = vi.fn<SocietyRepository['page']>().mockResolvedValue({ rows: [], total: 0 });
@@ -92,7 +103,7 @@ function build(current: SocietyRow | null = society()) {
     );
   const service = new SocietyService(
     { transaction } as unknown as DatabaseService,
-    { find, update, insert, page, institutions } as unknown as SocietyRepository,
+    { find, findAny, update, insert, page, institutions } as unknown as SocietyRepository,
     {
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
     } as unknown as PersonDirectory,
@@ -463,6 +474,17 @@ describe('SocietyService', () => {
       expect(t.restoreAccessInSociety).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['scheduled', 1],
+      ['running', 2],
+    ])('refuses a Society whose deletion is %s, without touching access', async (_name, state) => {
+      const t = build(society({ status: 0, deletion_status: state }));
+      const error = await refusal(t.service.reactivate(principal, 'society-1'));
+      expect(error).toMatchObject({ status: 409, code: 'INVALID_STATE' });
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.restoreAccessInSociety).not.toHaveBeenCalled();
+    });
+
     it('answers 404 for a Society that is not there', async () => {
       const t = build(null);
       const error = await refusal(t.service.reactivate(principal, 'society-1'));
@@ -476,7 +498,7 @@ describe('SocietyService', () => {
       await t.service.list(principal, query());
       expect(t.page).toHaveBeenCalledWith(
         t.tx,
-        { q: undefined, statuses: undefined, blocked: undefined },
+        { q: undefined, statuses: undefined, blocked: undefined, deleted: undefined },
         [{ field: 'name', direction: 'asc' }],
         10,
         10,

@@ -10,7 +10,7 @@ export class AnnouncementsExportTables implements OnModuleInit {
     this.registry.add(
       'announcements',
       // The Institution's notices; each person's copy in the inbox is the platform's machinery.
-      [{ table: 'announcements' }],
+      [{ table: 'announcements', purge: 'delete' }],
     );
   }
 }

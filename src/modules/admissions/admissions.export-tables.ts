@@ -7,6 +7,6 @@ export class AdmissionsExportTables implements OnModuleInit {
   constructor(private readonly registry: ExportRegistry) {}
 
   onModuleInit(): void {
-    this.registry.add('admissions', [{ table: 'admission_enquiries' }]);
+    this.registry.add('admissions', [{ table: 'admission_enquiries', purge: 'delete' }]);
   }
 }

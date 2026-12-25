@@ -13,9 +13,10 @@ export class EventsExportTables implements OnModuleInit {
   onModuleInit(): void {
     this.registry.add('events', [
       // The Institution's own events and the Society's, which its calendar shows too (holidays among them).
-      { table: 'events', rows: ofInstitution },
+      { table: 'events', purge: 'delete', rows: ofInstitution },
       {
         table: 'event_holiday_classes',
+        purge: 'delete',
         rows: (scope) =>
           sql<boolean>`event_id in (select id from events where ${ofInstitution(scope)})`,
       },

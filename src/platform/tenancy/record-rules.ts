@@ -16,3 +16,7 @@ export function requireActive(row: TenantRootRow): void {
 export function requireDeactivated(row: TenantRootRow): void {
   if (row.status !== 0) throw AppException.conflict(ErrorCode.INVALID_STATE);
 }
+
+/** How far the deletion of a departed Society has got (PRD 9.10, DDD 14.4). */
+export const DeletionStatus = { None: 0, Scheduled: 1, Deleting: 2, Deleted: 3 } as const;
+export type DeletionStatus = (typeof DeletionStatus)[keyof typeof DeletionStatus];

@@ -7,13 +7,17 @@ import { newId } from '../../common/ids/ids.js';
 import { pageMeta, pageOffset, type PageQueryDto } from '../../common/pagination/pagination.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
 import { AuditService } from '../audit/index.js';
-import { DatabaseService, isDuplicateOn, platformTenant } from '../database/index.js';
+import { DatabaseService, isDuplicateOn, platformTenant, type Tx } from '../database/index.js';
 import { FileDirectory, FilePurpose, type DownloadTicket } from '../files/index.js';
 import { IdempotencyService } from '../idempotency/index.js';
 import { JobQueue } from '../jobs/index.js';
-import { InstitutionDirectory, type InstitutionRef } from '../tenancy/index.js';
+import {
+  InstitutionDirectory,
+  SocietyDeletionRecords,
+  type InstitutionRef,
+} from '../tenancy/index.js';
 import type { StartExportDto } from './exports.dto.js';
-import { ExportsRepository } from './exports.repository.js';
+import { ExportsRepository, type CompletedExport } from './exports.repository.js';
 import { exportResource, type ExportResource } from './exports.resource.js';
 import {
   FULL_INSTITUTION_EXPORT,
@@ -48,7 +52,13 @@ export class ExportsService {
     private readonly idempotency: IdempotencyService,
     private readonly queue: JobQueue,
     private readonly audit: AuditService,
+    private readonly deletions: SocietyDeletionRecords,
   ) {}
+
+  /** The latest finished export of each Institution of the Society that still has one, by Institution ID. */
+  latestCompleted(tx: Tx, societyId: string): Promise<Map<string, CompletedExport>> {
+    return this.runs.latestCompleted(tx, societyId);
+  }
 
   /**
    * PLT-38: records the run and queues it. 404 for an Institution that does not exist; 400 when a legal export has no
@@ -72,6 +82,10 @@ export class ExportsService {
         request: { institutionId, ...body },
       },
       async (tx) => {
+        // A Society whose purge has begun gives no more exports: its records and files are going.
+        if (!(await this.deletions.holdBeforePurge(tx, institution.societyId))) {
+          throw AppException.conflict(ErrorCode.INVALID_STATE);
+        }
         const id = newId();
         try {
           await this.runs.insert(tx, {

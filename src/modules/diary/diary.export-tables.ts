@@ -7,6 +7,6 @@ export class DiaryExportTables implements OnModuleInit {
   constructor(private readonly registry: ExportRegistry) {}
 
   onModuleInit(): void {
-    this.registry.add('diary', [{ table: 'diary_entries' }]);
+    this.registry.add('diary', [{ table: 'diary_entries', purge: 'delete' }]);
   }
 }

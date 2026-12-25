@@ -25,6 +25,6 @@ import { PlatformExportTables } from './platform-export-tables.js';
     InstitutionExportProcessor,
     PlatformExportTables,
   ],
-  exports: [ExportRegistry],
+  exports: [ExportRegistry, ExportsService],
 })
 export class ExportsModule {}

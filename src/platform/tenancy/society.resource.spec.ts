@@ -21,6 +21,16 @@ const row = (overrides: Partial<SocietyRow> = {}): SocietyRow => ({
   address_line_2: null,
   pincode: null,
   logo_file_id: null,
+  deletion_status: 0,
+  deletion_due_at: null,
+  deletion_scheduled_at: null,
+  deletion_scheduled_by: null,
+  deletion_reminded_at: null,
+  purge_started_at: null,
+  purge_steps_done: 0,
+  purge_counts: {},
+  deletion_notice_emails: null,
+  deleted_at: null,
   institution_count: 2,
   owners_blocked: false,
   ...overrides,
@@ -74,6 +84,7 @@ describe('Society resource (API design 10.4b)', () => {
       code: 'SUN',
       name: 'Sunrise',
       status: 1,
+      deletionStatus: 0,
       blocked: true,
       institutionCount: 2,
       outstandingDuesAmount: '19500.00',
@@ -82,6 +93,19 @@ describe('Society resource (API design 10.4b)', () => {
       createdAt: '2026-10-01T00:00:00.000Z',
       updatedBy: people.get('p2'),
       updatedAt: '2026-10-02T00:00:00.000Z',
+    });
+  });
+
+  it('shows a tombstone with its deletion state and when it was deleted', () => {
+    const tombstone = row({
+      status: 0,
+      deletion_status: 3,
+      deleted_at: new Date('2027-01-23T21:00:00.000Z'),
+    });
+    expect(societyResource(tombstone, people, '0.00', null)).toMatchObject({
+      status: 0,
+      deletionStatus: 3,
+      deletedAt: '2027-01-23T21:00:00.000Z',
     });
   });
 

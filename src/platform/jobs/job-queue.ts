@@ -18,6 +18,11 @@ export interface JobRequest {
 export class JobQueue {
   constructor(private readonly jobs: JobsRepository) {}
 
+  /** Whether a job of this kind is queued or running for the Society, or was made after `since`. */
+  openOrRecent(tx: Tx, societyId: string, kind: string, since: Date): Promise<boolean> {
+    return this.jobs.openOrRecent(tx, societyId, kind, since);
+  }
+
   /** Queues the job and returns its ID; it exists only if the caller's transaction commits. */
   async enqueue(tx: Tx, request: JobRequest): Promise<string> {
     const id = newId();

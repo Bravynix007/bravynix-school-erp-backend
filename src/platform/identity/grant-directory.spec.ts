@@ -86,3 +86,18 @@ describe('GrantDirectory.adminIdsOf', () => {
     expect(await directory.adminIdsOf('society-1', null)).toEqual(['meera', 'asha']);
   });
 });
+
+describe('GrantDirectory.ownerEmails', () => {
+  it('reads the Owners of the Society, those whose grant ended only with its deactivation included', async () => {
+    const { tx, queries } = sqlRecorder([[{ email: 'a@owner.test' }, { email: 'b@owner.test' }]]);
+    const { directory } = build();
+    expect(await directory.ownerEmails('society-1', 'why', tx)).toEqual([
+      'a@owner.test',
+      'b@owner.test',
+    ]);
+    const { sql, parameters } = queries[0]!;
+    expect(sql).toMatch(/^select distinct "users"\."email" from "role_assignments" as "grant"/);
+    expect(sql).toContain('("grant"."revoked_at" is null or "grant"."revoke_reason" = $3)');
+    expect(parameters).toEqual([2, 'society-1', 'why']);
+  });
+});

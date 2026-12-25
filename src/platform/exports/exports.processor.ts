@@ -6,7 +6,7 @@ import { Clock } from '../../common/time/clock.js';
 import { DatabaseService, type TenantContext } from '../database/index.js';
 import { FileDirectory, FilePurpose } from '../files/index.js';
 import { JobRegistry, type ClaimedJob, type JobHandler, type JobLease } from '../jobs/index.js';
-import { InstitutionDirectory } from '../tenancy/index.js';
+import { InstitutionDirectory, SocietyDeletionRecords } from '../tenancy/index.js';
 import { ExportArchive } from './export-archive.js';
 import { ExportReader } from './export-reader.js';
 import { ExportsRepository, type ExportRunRow } from './exports.repository.js';
@@ -64,6 +64,7 @@ export class InstitutionExportProcessor implements JobHandler, OnModuleInit {
     private readonly reader: ExportReader,
     private readonly files: FileDirectory,
     private readonly institutions: InstitutionDirectory,
+    private readonly deletions: SocietyDeletionRecords,
     private readonly registry: JobRegistry,
     private readonly clock: Clock,
   ) {}
@@ -134,6 +135,8 @@ export class InstitutionExportProcessor implements JobHandler, OnModuleInit {
     const bytes = archive.finish();
     await lease.keep();
     await this.database.transaction(admin, async (tx) => {
+      // The Society's purge began while this was read: what it stored would outlive the deletion.
+      if (!(await this.deletions.holdBeforePurge(tx, work.societyId))) return;
       const fileId = await this.files.storeMade(tx, {
         societyId: work.societyId,
         institutionId: work.institutionId,

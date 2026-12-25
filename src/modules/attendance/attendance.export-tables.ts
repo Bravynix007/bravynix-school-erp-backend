@@ -8,8 +8,8 @@ export class AttendanceExportTables implements OnModuleInit {
 
   onModuleInit(): void {
     this.registry.add('attendance', [
-      { table: 'attendance_sessions' },
-      { table: 'attendance_exceptions' },
+      { table: 'attendance_sessions', purge: 'delete' },
+      { table: 'attendance_exceptions', purge: 'delete' },
     ]);
   }
 }

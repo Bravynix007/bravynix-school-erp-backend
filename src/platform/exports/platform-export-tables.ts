@@ -33,19 +33,26 @@ export class PlatformExportTables implements OnModuleInit {
     this.registry.add(
       'platform',
       [
-        { table: 'institutions', rows: (scope) => sql<boolean>`id = ${scope.institutionId}` },
+        {
+          table: 'institutions',
+          purge: 'tombstone',
+          rows: (scope) => sql<boolean>`id = ${scope.institutionId}`,
+        },
         // The platform's short reference lists, whole, so the IDs of a class, a place or a designation can be read.
-        ...MASTER_TABLES.map((table) => ({ table, rows: everyRow })),
-        { table: 'institution_class_categories' },
-        { table: 'role_assignments' },
+        ...MASTER_TABLES.map((table) => ({ table, purge: 'keep' as const, rows: everyRow })),
+        { table: 'institution_class_categories', purge: 'delete' },
+        { table: 'role_assignments', purge: 'delete' },
         {
           table: 'files',
+          purge: 'delete',
           // Earlier exports are not part of the Institution's data.
           rows: (scope) => sql<boolean>`institution_id = ${scope.institutionId} and purpose <> 13`,
           omit: ['storage_bucket', 'object_key'],
         },
         {
           table: 'audit_logs',
+          // The school's entries go; BravyNix's own about the Society stay (`PURGE_KEPT_ENTITY_TYPES`).
+          purge: 'trim',
           // As a school reads its audit log: not the platform's own records, nor the billing notes in the changes.
           rows: (scope) => sql<boolean>`institution_id = ${scope.institutionId}
             and (entity_type is null or entity_type not in (${sql.join(PLATFORM_ONLY_ENTITY_TYPES)}))`,
@@ -58,13 +65,26 @@ export class PlatformExportTables implements OnModuleInit {
         },
       ],
       {
-        access_blocks: 'Super Admin controls on access, not the school’s data',
-        export_runs: 'The record of the exports themselves',
-        idempotency_keys: 'Stored answers of retried requests, kept 24 hours',
-        inbox_items: 'Each person’s copies of notices, which the source records already hold',
-        jobs: 'The work queue of the worker',
-        number_sequences:
-          'Counters for receipt and admission numbers; the numbers are on their records',
+        access_blocks: {
+          purge: 'delete',
+          reason: 'Super Admin controls on access, not the school’s data',
+        },
+        export_runs: { purge: 'delete', reason: 'The record of the exports themselves' },
+        // Only the answers stored for the accounts that end with the Society are removed.
+        idempotency_keys: {
+          purge: 'trim',
+          reason: 'Stored answers of retried requests, kept 24 hours',
+        },
+        inbox_items: {
+          purge: 'delete',
+          reason: 'Each person’s copies of notices, which the source records already hold',
+        },
+        // The purge's own job stays.
+        jobs: { purge: 'delete', reason: 'The work queue of the worker' },
+        number_sequences: {
+          purge: 'delete',
+          reason: 'Counters for receipt and admission numbers; the numbers are on their records',
+        },
       },
     );
   }

@@ -10,7 +10,7 @@ export class AdsExportTables implements OnModuleInit {
     this.registry.add(
       'ads',
       // The Institution's own banners; a banner of the whole Society is the Society's.
-      [{ table: 'ad_banners' }],
+      [{ table: 'ad_banners', purge: 'delete' }],
     );
   }
 }

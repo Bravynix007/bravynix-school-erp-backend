@@ -18,6 +18,10 @@ export interface SocietyResource extends AuthorStamps {
   foundedDate: string | null;
   address: { line1: string | null; line2: string | null; pincode: string | null };
   status: number;
+  /** 0 none, 1 a deletion is scheduled, 2 it is running, 3 the Society is deleted: only its tombstone is left. */
+  deletionStatus: number;
+  /** When the deletion finished; `null` before that. */
+  deletedAt: string | null;
   /** `['owners']` while the Society's Owners are blocked, else empty. */
   blockedSections: 'owners'[];
   institutionCount: number;
@@ -36,6 +40,8 @@ export interface SocietySummary extends AuthorStamps {
   code: string;
   name: string;
   status: number;
+  /** As on `SocietyResource`. */
+  deletionStatus: number;
   /** The Society's Owners are blocked. */
   blocked: boolean;
   institutionCount: number;
@@ -78,6 +84,8 @@ export function societyResource(
     foundedDate: row.founded_date,
     address: { line1: row.address_line_1, line2: row.address_line_2, pincode: row.pincode },
     status: row.status,
+    deletionStatus: row.deletion_status,
+    deletedAt: row.deleted_at?.toISOString() ?? null,
     blockedSections: row.owners_blocked ? ['owners'] : [],
     institutionCount: row.institution_count,
     outstandingDuesAmount,
@@ -99,6 +107,7 @@ export function societySummary(
     code: row.code,
     name: row.name,
     status: row.status,
+    deletionStatus: row.deletion_status,
     blocked: row.owners_blocked,
     institutionCount: row.institution_count,
     outstandingDuesAmount,

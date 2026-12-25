@@ -199,6 +199,30 @@ In GitHub, set the `production` environment's `CLOUDSQL_INSTANCE` to
 point-in-time recovery and deletion protection (section 3). Notices queued before the chosen moment and sent after it
 are sent again.
 
+### Delete again what had been deleted
+
+A restore to a moment before a Society was deleted brings its data back. Every deletion leaves a record outside the
+database: `_purges/<society id>.json` in the private bucket, with who scheduled it and when. When the whole database was
+restored, do this for each record whose `startedAt` is after the restored moment, before you run the Deploy workflow:
+
+```bash
+cloud-sql-proxy --port 5433 bravynix-school-erp:asia-south1:school-erp-restored &
+read -rsp 'erp_migrator password: ' PGPASSWORD && export PGPASSWORD
+psql "host=localhost port=5433 dbname=school_erp user=erp_migrator" -v ON_ERROR_STOP=1 <<'SQL'
+begin;
+select set_config('app.role_code', '1', true);
+update societies
+   set status = 0, deletion_status = 1, deletion_due_at = now(), deletion_reminded_at = now(),
+       deletion_scheduled_at = '<scheduledAt>', deletion_scheduled_by = '<scheduledBy>'
+ where id = '<societyId>' and deletion_status < 2;
+commit;
+SQL
+```
+
+`UPDATE 1` means the worker will delete it again, within 10 minutes of starting. `UPDATE 0` means the restored database
+was already deleting it, and the worker goes on by itself. When only some rows were copied back, never copy rows of a
+deleted Society.
+
 ### Then, either way
 
 Run the Deploy workflow. It sets the worker back to one instance and opens the API again, through the load balancer

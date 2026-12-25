@@ -8,13 +8,13 @@ export class FeesExportTables implements OnModuleInit {
 
   onModuleInit(): void {
     this.registry.add('fees', [
-      { table: 'fee_structures' },
-      { table: 'fee_structure_categories' },
-      { table: 'fee_structure_instalments' },
-      { table: 'student_fee_accounts' },
-      { table: 'student_fee_account_lines' },
-      { table: 'student_fee_instalments' },
-      { table: 'fee_receipts' },
+      { table: 'fee_structures', purge: 'delete' },
+      { table: 'fee_structure_categories', purge: 'delete' },
+      { table: 'fee_structure_instalments', purge: 'delete' },
+      { table: 'student_fee_accounts', purge: 'delete' },
+      { table: 'student_fee_account_lines', purge: 'delete' },
+      { table: 'student_fee_instalments', purge: 'delete' },
+      { table: 'fee_receipts', purge: 'delete' },
     ]);
   }
 }

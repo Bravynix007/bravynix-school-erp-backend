@@ -89,6 +89,7 @@ import * as m0087 from './2026_12_23_0087_parent_read_rules.js';
 import * as m0088 from './2026_12_24_0088_announcements_platform_messages.js';
 import * as m0089 from './2026_12_24_0089_platform_app_versions.js';
 import * as m0090 from './2026_12_24_0090_billing_price_rate_removal.js';
+import * as m0091 from './2026_12_25_0091_tenancy_society_deletion.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -189,6 +190,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_24_0088_announcements_platform_messages': m0088,
   '2026_12_24_0089_platform_app_versions': m0089,
   '2026_12_24_0090_billing_price_rate_removal': m0090,
+  '2026_12_25_0091_tenancy_society_deletion': m0091,
 };
 
 export const migrationProvider: MigrationProvider = {

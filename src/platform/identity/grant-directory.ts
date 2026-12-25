@@ -180,6 +180,33 @@ export class GrantDirectory {
     }));
   }
 
+  /**
+   * The sign-in emails of a Society's Owners, those whose grant ended only with its deactivation included
+   * (`deactivationReason`): whom a notice about the Society's data reaches.
+   */
+  async ownerEmails(
+    societyId: string,
+    deactivationReason: string,
+    db: Db = this.database.db,
+  ): Promise<string[]> {
+    const rows = await db
+      .selectFrom('role_assignments as grant')
+      .innerJoin('users', 'users.id', 'grant.user_id')
+      .select('users.email')
+      .distinct()
+      .where('grant.role_code', '=', 2)
+      .where('grant.society_id', '=', societyId)
+      .where((eb) =>
+        eb.or([
+          eb('grant.revoked_at', 'is', null),
+          eb('grant.revoke_reason', '=', deactivationReason),
+        ]),
+      )
+      .orderBy('users.email')
+      .execute();
+    return rows.map((row) => row.email);
+  }
+
   /** The people with an active Super Admin grant, by name: whom a platform notice by email reaches. */
   async superAdmins(): Promise<AccountHolder[]> {
     const rows = await this.database.db

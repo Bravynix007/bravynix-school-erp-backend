@@ -8,13 +8,13 @@ export class ExamsExportTables implements OnModuleInit {
 
   onModuleInit(): void {
     this.registry.add('exams', [
-      { table: 'grade_bands' },
-      { table: 'exams' },
-      { table: 'exam_papers' },
-      { table: 'marks_sheets' },
-      { table: 'marks_sheet_lines' },
-      { table: 'result_publications' },
-      { table: 'published_results' },
+      { table: 'grade_bands', purge: 'delete' },
+      { table: 'exams', purge: 'delete' },
+      { table: 'exam_papers', purge: 'delete' },
+      { table: 'marks_sheets', purge: 'delete' },
+      { table: 'marks_sheet_lines', purge: 'delete' },
+      { table: 'result_publications', purge: 'delete' },
+      { table: 'published_results', purge: 'delete' },
     ]);
   }
 }

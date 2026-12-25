@@ -115,6 +115,9 @@ requestId }`. Return data, or an `ApiResult` for a named code, a 201 or list met
   for row-level security and commits the change, its audit entry and its jobs together.
 - **Modules talk through `index.ts` only** and own their tables (`npm run lint:boundaries`).
 - **Migrations only add**; removing or renaming waits for a later release (SDD 16.6).
+- **A table that holds a Society's rows says what a deletion does with them** (DDD 14.4): a
+  `purge` rule beside its export entry and, where it has row-level security, a `_purger`
+  policy. `test/integration/society-deletion.int-spec.ts` fails without them.
 - **The app's database user cannot change the schema**; migrations use the migration user.
 
 ## Test seams for QA

@@ -14,5 +14,6 @@ export { AuditLogReader, type AuditLogNarrowing } from './audit-log.reader.js';
 export {
   PLATFORM_ONLY_ENTITY_TYPES,
   PLATFORM_ONLY_FIELDS,
+  PURGE_KEPT_ENTITY_TYPES,
   withoutPlatformOnly,
 } from './platform-only-fields.js';
