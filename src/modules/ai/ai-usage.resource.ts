@@ -1,9 +1,9 @@
 import type { PageMeta } from '../../common/http/api-result.js';
 import type { AiUsageRow } from './ai-usage.repository.js';
-import { capUsedPercent } from './ai.rules.js';
+import { capUsedPercent, questionCost, type QuestionCost } from './ai.rules.js';
 
 /** PLT-46 and the answer of PLT-47 (API design 10.28a): one Institution's AI use of a month, with its cap. */
-export interface AiUsageResource {
+export interface AiUsageResource extends QuestionCost {
   institutionId: string;
   institutionName: string;
   societyId: string;
@@ -24,7 +24,7 @@ export interface AiUsageResource {
 
 /** What the page says about the whole platform beside its rows. */
 export interface AiUsageMeta extends PageMeta {
-  platform: { defaultMonthlyQuestionCap: number; paused: boolean };
+  platform: QuestionCost & { defaultMonthlyQuestionCap: number; paused: boolean };
 }
 
 export function aiUsageResource(row: AiUsageRow): AiUsageResource {
@@ -42,6 +42,7 @@ export function aiUsageResource(row: AiUsageRow): AiUsageResource {
     outputTokensThisMonth: Number(row.output_tokens_month),
     estimatedCostInr: row.estimated_cost_inr,
     capUsedPercent: capUsedPercent(row.questions_month, row.effective_cap),
+    ...questionCost(row.recent_questions, Number(row.recent_cost_inr)),
     version: row.version,
   };
 }

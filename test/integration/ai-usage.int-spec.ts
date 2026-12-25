@@ -46,6 +46,8 @@ interface UsageRow {
   inputTokensThisMonth: number;
   outputTokensThisMonth: number;
   estimatedCostInr: string;
+  costPerQuestionInr: string;
+  costFromOwnUse: boolean;
   capUsedPercent: number;
   version: number;
 }
@@ -185,7 +187,7 @@ describe('AI usage and caps (PRD 7.15)', () => {
       expect(res.body.meta).toMatchObject({
         page: 1,
         totalItems: 2,
-        platform: { defaultMonthlyQuestionCap: 3000, paused: false },
+        platform: { defaultMonthlyQuestionCap: 3000, paused: false, costFromOwnUse: false },
       });
       const rows = res.body.data as unknown as UsageRow[];
       // The Institution with the use comes first.
@@ -198,6 +200,8 @@ describe('AI usage and caps (PRD 7.15)', () => {
         questionsToday: 2,
         questionsThisMonth: 2,
         capUsedPercent: 0.1,
+        costPerQuestionInr: '0.2328',
+        costFromOwnUse: false,
         version: 1,
       });
       expect(rows[0]!.inputTokensThisMonth).toBeGreaterThan(0);
@@ -257,6 +261,27 @@ describe('AI usage and caps (PRD 7.15)', () => {
         [institutionId, 200],
         [otherInstitutionId, 100],
       ]);
+    });
+
+    it('prices a question from a school’s own average once it has asked 100', async () => {
+      for (let call = 0; call < 100; call++) {
+        await t.app
+          .get(DatabaseService)
+          .transaction({ personId: owner.person, roleCode: 5, childIds: [asha.id] }, (tx) =>
+            sql`select ai_record_call(${asha.id}, ${TODAY}::date, 'fake-model', 1::smallint, 1, 1, 0.15, 1::smallint, ${`${TODAY}T05:00:00Z`}::timestamptz)`.execute(
+              tx,
+            ),
+          );
+      }
+      expect(await rowOf(institutionId)).toMatchObject({
+        costPerQuestionInr: '0.1500',
+        costFromOwnUse: true,
+      });
+      // The other school has asked nothing, so it is priced by a typical question.
+      expect(await rowOf(otherInstitutionId)).toMatchObject({
+        costPerQuestionInr: '0.2328',
+        costFromOwnUse: false,
+      });
     });
 
     it('lists only active Institutions of active Societies, and says 404 to PLT-47 for the others', async () => {

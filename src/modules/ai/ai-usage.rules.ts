@@ -1,5 +1,6 @@
 import { AppException } from '../../common/http/app-exception.js';
 import { FieldErrorCode } from '../../common/http/error-codes.js';
+import { addDays } from '../../common/time/calendar-days.js';
 import { fieldError } from '../../common/validation/field-error.js';
 
 /** The first and last India date of a month, `YYYY-MM-DD`, for the sums of `ai_usage_daily`. */
@@ -13,6 +14,11 @@ export function monthRange(month: string): { from: string; to: string } {
 export function monthOf(date: string): string {
   return date.slice(0, 7);
 }
+
+/** The days of recent use a question's average cost is worked out from, today included, so an old price ages out. */
+const AVERAGE_DAYS = 90;
+
+export const averageFrom = (today: string): string => addDays(today, 1 - AVERAGE_DAYS);
 
 /** What Super Admin keeps for an Institution; no row means these defaults. */
 export interface AiSettingsValues {

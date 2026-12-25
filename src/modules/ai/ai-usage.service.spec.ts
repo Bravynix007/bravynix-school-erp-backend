@@ -26,6 +26,8 @@ const row: AiUsageRow = {
   input_tokens_month: '4000',
   output_tokens_month: '900',
   estimated_cost_inr: '0.2898',
+  recent_questions: 200,
+  recent_cost_inr: '30.000000',
   version: 1,
 };
 
@@ -43,18 +45,19 @@ function build(
   const page = vi.fn<Reader>().mockResolvedValue([row]);
   const count = vi.fn<Reader>().mockResolvedValue(41);
   const one = vi.fn<Reader>().mockResolvedValue(row);
+  const platformUse = vi.fn<Reader>().mockResolvedValue({ questions: 40, costInr: '6.000000' });
   const lockedSettings = vi.fn<Reader>().mockResolvedValue(stored);
   const save = vi.fn<Reader>().mockResolvedValue(true);
   const record = vi.fn<Reader>().mockResolvedValue(undefined);
   const service = new AiUsageService(
     { transaction } as unknown as DatabaseService,
-    { page, count, one } as unknown as AiUsageRepository,
+    { page, count, one, platformUse } as unknown as AiUsageRepository,
     { lockedSettings, save } as unknown as AiSettingsRepository,
     { record } as unknown as AuditService,
     { env: { AI_DEFAULT_MONTHLY_QUESTIONS: 3000, AI_PAUSED: true } } as unknown as AppConfig,
     new FixedClock(new Date('2026-12-14T05:00:00Z')),
   );
-  return { service, transaction, page, count, one, lockedSettings, save, record };
+  return { service, transaction, page, count, one, platformUse, lockedSettings, save, record };
 }
 
 const query = (extra: Partial<AiUsageQueryDto> = {}) =>
@@ -76,6 +79,8 @@ describe('aiUsageResource', () => {
       outputTokensThisMonth: 900,
       estimatedCostInr: '0.2898',
       capUsedPercent: 1,
+      costPerQuestionInr: '0.1500',
+      costFromOwnUse: true,
       version: 1,
     });
   });
@@ -83,7 +88,7 @@ describe('aiUsageResource', () => {
 
 describe('AiUsageService.list (PLT-46)', () => {
   it('reads this India month by default, the largest use first, with the platform figures', async () => {
-    const { service, page, count } = build();
+    const { service, page, count, platformUse } = build();
     const res = await service.list(superAdmin, query());
     expect(page).toHaveBeenCalledWith(
       expect.anything(),
@@ -91,6 +96,7 @@ describe('AiUsageService.list (PLT-46)', () => {
         from: '2026-12-01',
         to: '2026-12-31',
         today: '2026-12-14',
+        averageFrom: '2026-09-16',
         defaultCap: 3000,
       }),
       'questionsThisMonth',
@@ -103,8 +109,14 @@ describe('AiUsageService.list (PLT-46)', () => {
       limit: 20,
       totalItems: 41,
       totalPages: 3,
-      platform: { defaultMonthlyQuestionCap: 3000, paused: true },
+      platform: {
+        defaultMonthlyQuestionCap: 3000,
+        paused: true,
+        costPerQuestionInr: '0.2328',
+        costFromOwnUse: false,
+      },
     });
+    expect(platformUse).toHaveBeenCalledWith(expect.anything(), '2026-09-16', '2026-12-14');
     expect(res.data).toHaveLength(1);
   });
 
