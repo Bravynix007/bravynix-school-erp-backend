@@ -27,6 +27,7 @@ import { Notifications } from '../../platform/notifications/index.js';
 import { NumberSequenceService } from '../../platform/numbering/index.js';
 import { InstitutionDirectory, type InstitutionRef } from '../../platform/tenancy/index.js';
 import { dueRaisedEmail } from './due-email.js';
+import { DueProofs, type ProofRecord } from './due-proofs.js';
 import { dueRaisedNotice } from './due.notice.js';
 import {
   DUE_SORT_FIELDS,
@@ -57,6 +58,14 @@ import {
 } from './due.rules.js';
 import { PriceRateRepository } from './price-rate.repository.js';
 import { rateInForce } from './price-rate.rules.js';
+
+/** What a change to a Due writes, and what it does with the due once written. */
+interface Decision {
+  action: string;
+  changes: DueChanges;
+  /** Not `then`: an object with a `then` is awaited as a promise. */
+  afterwards?: (tx: Tx, written: DueRow) => Promise<void>;
+}
 
 /** The name the idempotency store keeps with a raised due (API design 14.5). */
 const RAISE_OPERATION = 'billing.raise_due';
@@ -106,6 +115,7 @@ export class DueService {
     private readonly grants: GrantDirectory,
     private readonly mailer: BackgroundMailer,
     private readonly notifications: Notifications,
+    private readonly proofs: DueProofs,
     private readonly clock: Clock,
   ) {}
 
@@ -224,7 +234,9 @@ export class DueService {
           ),
           principal.personId,
         );
-        return { result: ApiResult.created(dueResource(row, names, author)), resourceId: row.id };
+        // A due is raised unpaid, so it has no proof yet.
+        const raised = dueResource(row, names, author, null);
+        return { result: ApiResult.created(raised), resourceId: row.id };
       },
     );
     if (!wasReplayed(answer)) this.emailOwners(told, answer.data);
@@ -261,14 +273,10 @@ export class DueService {
 
   /** PLT-27: 404 for an unknown due. */
   async get(principal: Principal, dueId: string): Promise<DueResource> {
-    const { row, names } = await this.database.transaction(
-      platformTenant(principal),
-      async (tx) => {
-        const found = await this.mustFind(tx, dueId);
-        return { row: found, names: await this.namesOf(tx, found) };
-      },
+    const detail = await this.database.transaction(platformTenant(principal), async (tx) =>
+      this.detail(tx, await this.mustFind(tx, dueId)),
     );
-    return dueResource(row, names, await this.people.describe(peopleOfDues([row])));
+    return this.present(detail);
   }
 
   /**
@@ -339,10 +347,12 @@ export class DueService {
 
   /**
    * PLT-29: the money arrived. The paid date is today in India or earlier (400 on `paidDate`); the due must
-   * still be Due (409 `INVALID_STATE`), and Paid cannot be undone.
+   * still be Due (409 `INVALID_STATE`), and Paid cannot be undone. A `proofFileId` is attached in the same
+   * transaction, under the rules of PLT-65, so a refused file leaves the due unpaid.
    */
   async markPaid(principal: Principal, dueId: string, body: MarkDuePaidDto): Promise<DueResource> {
-    return this.change(principal, dueId, body.version, (_tx, _current) => {
+    const { proofFileId } = body;
+    return this.change(principal, dueId, body.version, () => {
       requirePaidByToday(body.paidDate, this.clock.todayIst());
       return {
         action: 'platform_due.mark_paid',
@@ -352,6 +362,10 @@ export class DueService {
           payment_mode: body.paymentMode,
           payment_reference: body.paymentReference ?? null,
         },
+        afterwards: proofFileId
+          ? (tx: Tx, paid: DueRow) =>
+              this.proofs.set(tx, principal, paid, proofFileId, 'proofFileId')
+          : undefined,
       };
     });
   }
@@ -376,19 +390,14 @@ export class DueService {
   /**
    * The shape of PLT-28 to PLT-30: the due is found (404), locked and checked against the `version` the client
    * read (409 `VERSION_CONFLICT`, before anything else) and must still be Due (409 `INVALID_STATE`). `decide`
-   * says what to write, or nothing; the write, the audit entry and the new version commit together.
+   * says what to write, or nothing, and what else to do with the written due; the write, the audit entry, the new
+   * version and that commit together.
    */
   private async change(
     principal: Principal,
     dueId: string,
     version: number,
-    decide: (
-      tx: Tx,
-      current: DueRow,
-    ) =>
-      | { action: string; changes: DueChanges }
-      | undefined
-      | Promise<{ action: string; changes: DueChanges } | undefined>,
+    decide: (tx: Tx, current: DueRow) => Decision | undefined | Promise<Decision | undefined>,
   ): Promise<DueResource> {
     // The Society and Institution are only known once the due is read; the write then
     // opens a transaction that names both, as the audit policy needs.
@@ -396,12 +405,12 @@ export class DueService {
       this.mustFind(tx, dueId),
     );
     const tenant = platformTenant(principal, known.society_id, [known.institution_id]);
-    const { row, names } = await this.database.transaction(tenant, async (tx) => {
+    const detail = await this.database.transaction(tenant, async (tx) => {
       const current = await this.mustFind(tx, dueId, true);
       requireVersion(current, version);
       requireDue(current.due_status);
       const decision = await decide(tx, current);
-      if (!decision) return { row: current, names: await this.namesOf(tx, current) };
+      if (!decision) return this.detail(tx, current);
       await this.dues.update(tx, dueId, {
         ...decision.changes,
         ...updateStamp(principal.personId),
@@ -416,13 +425,26 @@ export class DueService {
         before: auditView(current),
         after: auditView(updated),
       });
-      return { row: updated, names: await this.namesOf(tx, updated) };
+      await decision.afterwards?.(tx, updated);
+      return this.detail(tx, updated);
     });
-    return dueResource(row, names, await this.people.describe(peopleOfDues([row])));
+    return this.present(detail);
   }
 
-  private namesOf(tx: Tx, row: DueRow) {
-    return this.institutions.names(tx, [row.institution_id]);
+  /** What the full view of one due is made of, read in the transaction that found or wrote it. */
+  private async detail(tx: Tx, row: DueRow) {
+    const names = await this.institutions.names(tx, [row.institution_id]);
+    return { row, names, proof: await this.proofs.view(tx, row.id) };
+  }
+
+  private async present(detail: {
+    row: DueRow;
+    names: Awaited<ReturnType<InstitutionDirectory['names']>>;
+    proof: ProofRecord | null;
+  }): Promise<DueResource> {
+    const { row, names, proof } = detail;
+    const people = await this.people.describe(peopleOfDues([row], proof));
+    return dueResource(row, names, people, proof);
   }
 
   private async mustFind(tx: Tx, dueId: string, lock = false): Promise<DueRow> {

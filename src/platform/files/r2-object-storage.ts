@@ -9,7 +9,7 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { Clock } from '../../common/time/clock.js';
 import { MAX_FILE_BYTES } from './file-purposes.js';
 import {
-  attachmentDisposition,
+  contentDisposition,
   isPublicKey,
   ObjectStorage,
   type DownloadTicket,
@@ -101,6 +101,7 @@ export class R2ObjectStorage extends ObjectStorage {
     contentType: string;
     fileName: string | null;
     expiresAt: Date;
+    inline?: boolean;
   }): Promise<DownloadTicket> {
     const url = await getSignedUrl(
       this.client,
@@ -108,7 +109,7 @@ export class R2ObjectStorage extends ObjectStorage {
         Bucket: this.bucketOf(input.key),
         Key: input.key,
         ResponseContentType: input.contentType,
-        ResponseContentDisposition: attachmentDisposition(input.fileName),
+        ResponseContentDisposition: contentDisposition(input.fileName, input.inline),
       }),
       { expiresIn: this.secondsUntil(input.expiresAt) },
     );

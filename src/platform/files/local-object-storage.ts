@@ -13,6 +13,8 @@ export interface LocalGrant {
   maxBytes: number;
   /** Download only: the name offered to the browser. */
   fileName: string | null;
+  /** Download only: the browser shows the object instead of saving it. */
+  inline?: boolean;
   /** Epoch milliseconds. */
   expires: number;
 }
@@ -65,6 +67,7 @@ export class LocalObjectStorage extends ObjectStorage {
     contentType: string;
     fileName: string | null;
     expiresAt: Date;
+    inline?: boolean;
   }): Promise<DownloadTicket> {
     const token = this.sign({
       op: 'get',
@@ -72,6 +75,7 @@ export class LocalObjectStorage extends ObjectStorage {
       contentType: input.contentType,
       maxBytes: 0,
       fileName: input.fileName,
+      inline: input.inline,
       expires: input.expiresAt.getTime(),
     });
     return Promise.resolve({ url: this.addressOf(token), expiresAt: input.expiresAt });

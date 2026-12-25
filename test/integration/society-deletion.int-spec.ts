@@ -66,6 +66,10 @@ const ownerGrant = (key: string, societyId: string, revoked: boolean) =>
   sql`insert into role_assignments (user_id, role_code, society_id, seat_no, revoked_at)
       values (${personaByKey(key).id}, 2, ${societyId}, 3, ${revoked ? sql`now()` : null})`;
 
+/** The proof that the Institution's due was paid, which goes with the Society though the due stays. */
+const proofKeyOf = (institution: (typeof institutions)[number], societyId: string) =>
+  `${societyId}/${institution.id}/15/proof`;
+
 /** The object the files seed names for an Institution's one upload. */
 const keyOf = (institution: (typeof institutions)[number], societyId: string) =>
   `${societyId}/${institution.id}/3/seeded`;
@@ -334,9 +338,46 @@ describe('deleting a departed Society', () => {
         insert into platform_dues
           (society_id, institution_id, invoice_no, period_start_date, period_end_date,
            student_count_auto, student_count, student_count_note, price_rate_id,
-           rate_per_student_amount, base_amount, total_amount, created_by)
+           rate_per_student_amount, base_amount, total_amount, due_status, paid_date, payment_mode,
+           created_by)
         values (${societyId}, ${institution.id}, ${`DEL/${institution.key}`}, '2026-04-01', '2027-03-31', 0, 10,
-          'Counted', ${seededRateId(institution.key)}, '50.00', '500.00', '500.00', ${superAdmin.id})`);
+          'Counted', ${seededRateId(institution.key)}, '50.00', '500.00', '500.00', 2, '2026-05-10', 3,
+          ${superAdmin.id})`);
+      await t.app
+        .get(DatabaseService)
+        .transaction(
+          { personId: superAdmin.id, roleCode: 1, societyId, institutionIds: [institution.id] },
+          async (tx) => {
+            const due = await tx
+              .selectFrom('platform_dues')
+              .select('id')
+              .where('institution_id', '=', institution.id)
+              .executeTakeFirstOrThrow();
+            const fileId = randomUUID();
+            await sql`
+              insert into files
+                (id, society_id, institution_id, storage_bucket, object_key, purpose, content_type,
+                 size_bytes, file_status, confirmed_at)
+              values (${fileId}, ${societyId}, ${institution.id}, 1,
+                ${proofKeyOf(institution, societyId)}, 15, 'application/pdf', 5, 2, now())
+            `.execute(tx);
+            await tx
+              .insertInto('platform_due_proofs')
+              .values({
+                created_by: superAdmin.id,
+                society_id: societyId,
+                institution_id: institution.id,
+                due_id: due.id,
+                file_id: fileId,
+              })
+              .execute();
+          },
+        );
+      await storage.store(
+        proofKeyOf(institution, societyId),
+        Buffer.from('proof'),
+        'application/pdf',
+      );
       await asSuperAdmin(sql`
         insert into number_sequences (sequence_type, society_id, institution_id, period_key, prefix)
         values (1, ${societyId}, ${institution.id}, 'del-test', 'R/')`);
@@ -839,6 +880,8 @@ describe('deleting a departed Society', () => {
   it('removes the files and the logins that were only the Society’s, and keeps the others', async () => {
     expect(await storage.read(keyOf(a1!, a!.id))).toBeNull();
     expect(await storage.read(keyOf(b1!, b!.id))).not.toBeNull();
+    expect(await storage.read(proofKeyOf(a1!, a!.id))).toBeNull();
+    expect(await storage.read(proofKeyOf(b1!, b!.id))).not.toBeNull();
     const record = await storage.read(`_purges/${a!.id}.json`);
     expect(JSON.parse(record!.toString())).toMatchObject({
       societyId: a!.id,

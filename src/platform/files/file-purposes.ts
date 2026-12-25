@@ -21,6 +21,8 @@ export const FilePurpose = {
   ImportCsv: 12,
   /** The full Institution export: one ZIP of CSV files, made by the worker (PLT-38). */
   ExportCsv: 13,
+  /** The proof that an Institution paid BravyNix a due (PLT-65): a screenshot or a PDF, Super Admin's alone. */
+  PlatformPaymentProof: 15,
 } as const;
 export type FilePurpose = (typeof FilePurpose)[keyof typeof FilePurpose];
 
@@ -38,8 +40,8 @@ export interface PurposeRule {
   /** Days an import or an export is kept before the sweep removes it; none for the rest. */
   keepDays: number | null;
   /**
-   * FIL-03 may hand out a link to it. An export holds a whole Institution and is Super Admin's alone: its link comes
-   * from PLT-52, never from FIL-03, which an Owner or Admin of that Institution could call.
+   * FIL-03 may hand out a link to it. An export and the proof of a platform payment are Super Admin's alone: their
+   * links come from PLT-52 and PLT-67, never from FIL-03, which an Owner or Admin of that Institution could call.
    */
   openedByFil03: boolean;
 }
@@ -159,6 +161,15 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: true,
     isPublic: false,
     keepDays: 7,
+    openedByFil03: false,
+  },
+  [FilePurpose.PlatformPaymentProof]: {
+    contentTypes: DOCUMENT_TYPES,
+    uploadRoles: [RoleCode.SuperAdmin],
+    auditedDownload: true,
+    keepsName: false,
+    isPublic: false,
+    keepDays: null,
     openedByFil03: false,
   },
 };

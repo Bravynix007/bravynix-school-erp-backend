@@ -28,6 +28,12 @@ export class PlatformBillingExportTables implements OnModuleInit {
         },
         { table: 'platform_dues', purge: 'keep', omit: PLATFORM_ONLY_FIELDS.platform_dues.columns },
       ],
+      {
+        platform_due_proofs: {
+          purge: 'delete',
+          reason: 'BravyNix’s proof that a due was paid, which only the Super Admin reads',
+        },
+      },
     );
   }
 }

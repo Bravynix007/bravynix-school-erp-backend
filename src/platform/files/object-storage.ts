@@ -13,9 +13,13 @@ export interface UploadTicket {
 /** Objects of the public bucket have keys that begin with this; every other key is in the private bucket (DDD 16.1). */
 export const PUBLIC_KEY_PREFIX = 'public/';
 
-/** A `Content-Disposition` that downloads the object under [name], which cannot break out of its quotes. */
-export function attachmentDisposition(name: string | null): string {
-  return `attachment; filename="${(name ?? 'file').replace(/[^\w.\- ]/g, '_')}"`;
+/**
+ * A `Content-Disposition` that downloads the object under [name], or with [inline] lets the browser show it and keeps
+ * [name] for saving it. The name cannot break out of its quotes.
+ */
+export function contentDisposition(name: string | null, inline = false): string {
+  const kind = inline ? 'inline' : 'attachment';
+  return `${kind}; filename="${(name ?? 'file').replace(/[^\w.\- ]/g, '_')}"`;
 }
 
 export const isPublicKey = (key: string): boolean => key.startsWith(PUBLIC_KEY_PREFIX);
@@ -53,12 +57,16 @@ export abstract class ObjectStorage {
    */
   abstract store(key: string, bytes: Buffer, contentType: string): Promise<void>;
 
-  /** A link that downloads the object as an attachment of a fixed type, so a browser never runs it. */
+  /**
+   * A link that downloads the object as an attachment of a fixed type, so a browser never runs it. With `inline` the
+   * browser shows it instead: only for a picture or a PDF, whose first bytes were checked when it was confirmed.
+   */
   abstract createDownload(input: {
     key: string;
     contentType: string;
     fileName: string | null;
     expiresAt: Date;
+    inline?: boolean;
   }): Promise<DownloadTicket>;
 
   /** Removes the object; removing one that is not there is not an error. */

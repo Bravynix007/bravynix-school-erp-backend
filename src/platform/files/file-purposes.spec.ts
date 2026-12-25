@@ -15,7 +15,7 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
     expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13,
+      1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15,
     ]);
   });
 
@@ -78,7 +78,7 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
     });
     expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.FeeReceiptPdf);
     expect(UPLOAD_PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 10, 11, 12,
+      1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 15,
     ]);
   });
 
@@ -95,7 +95,20 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
     expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.ExportCsv);
     expect(PURPOSE_CODES.filter((code) => !PURPOSES[code].openedByFil03)).toEqual([
       FilePurpose.ExportCsv,
+      FilePurpose.PlatformPaymentProof,
     ]);
+  });
+
+  it('the proof of a platform payment is Super Admin’s alone: a private picture or PDF, never from FIL-03', () => {
+    expect(PURPOSES[FilePurpose.PlatformPaymentProof]).toEqual({
+      contentTypes: [...IMAGE_TYPES, 'application/pdf'],
+      uploadRoles: [RoleCode.SuperAdmin],
+      auditedDownload: true,
+      keepsName: false,
+      isPublic: false,
+      keepDays: null,
+      openedByFil03: false,
+    });
   });
 
   it('a Ready file is due for the sweep after the days its purpose is kept, or never', () => {

@@ -147,4 +147,15 @@ describe('LocalObjectStorage', () => {
       fileName: 'form.pdf',
     });
   });
+
+  it('a preview link says the object is shown, not saved', async () => {
+    const link = await storage.createDownload({
+      key: 'k',
+      contentType: 'application/pdf',
+      fileName: 'proof.pdf',
+      expiresAt: later(300),
+      inline: true,
+    });
+    expect(storage.verify(tokenOf(link.url))).toMatchObject({ op: 'get', inline: true });
+  });
 });

@@ -4,12 +4,16 @@ import { NotificationsModule } from '../../platform/notifications/index.js';
 import { NumberingModule } from '../../platform/numbering/index.js';
 import { SocietyDues } from '../../platform/tenancy/index.js';
 import { DueFigures } from './due-figures.js';
+import { DueProofRepository } from './due-proof.repository.js';
+import { DueProofService } from './due-proof.service.js';
+import { DueProofs } from './due-proofs.js';
 import { DueRepository } from './due.repository.js';
 import { DueService } from './due.service.js';
 import { OwnerDueController } from './owner-due.controller.js';
 import { OwnerDueService } from './owner-due.service.js';
 import { OwnerPriceRateController } from './owner-price-rate.controller.js';
 import { OwnerPriceRateService } from './owner-price-rate.service.js';
+import { PlatformDueProofController } from './platform-due-proof.controller.js';
 import { PlatformDueController } from './platform-due.controller.js';
 import { PlatformPriceRateController } from './platform-price-rate.controller.js';
 import { PriceRateRepository } from './price-rate.repository.js';
@@ -26,6 +30,7 @@ import { PlatformBillingExportTables } from './platform-billing.export-tables.js
   controllers: [
     PlatformPriceRateController,
     PlatformDueController,
+    PlatformDueProofController,
     OwnerDueController,
     OwnerPriceRateController,
   ],
@@ -35,6 +40,9 @@ import { PlatformBillingExportTables } from './platform-billing.export-tables.js
     PriceRateService,
     DueRepository,
     DueService,
+    DueProofRepository,
+    DueProofs,
+    DueProofService,
     OwnerDueService,
     OwnerPriceRateService,
     DueFigures,

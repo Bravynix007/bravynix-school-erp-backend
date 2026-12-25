@@ -11,9 +11,10 @@ export const PLATFORM_ONLY_FIELDS = {
 
 /**
  * Records of the platform's own that carry a school's ID: a school is shown none of their audit entries. An
- * `export_run` is the Super Admin's full export of an Institution, with the reason given for a legal one.
+ * `export_run` is the Super Admin's full export of an Institution, with the reason given for a legal one; a
+ * `platform_due_proof` is BravyNix's proof that a due was paid.
  */
-export const PLATFORM_ONLY_ENTITY_TYPES = ['export_run'] as const;
+export const PLATFORM_ONLY_ENTITY_TYPES = ['export_run', 'platform_due_proof'] as const;
 
 const HIDDEN_BY_ENTITY = new Map<string, readonly string[]>(
   Object.values(PLATFORM_ONLY_FIELDS).map(({ entityType, columns }) => [entityType, columns]),

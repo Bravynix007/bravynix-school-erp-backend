@@ -65,6 +65,21 @@ export class TenancyRepository {
     return rows.map((row) => row.id);
   }
 
+  /** The Society of an Institution, as the tenant sees it; undefined for one that is not there. */
+  async societyOfInstitution(
+    tenant: TenantContext,
+    institutionId: string,
+  ): Promise<string | undefined> {
+    const row = await this.database.transaction(tenant, (tx) =>
+      tx
+        .selectFrom('institutions')
+        .select('society_id')
+        .where('id', '=', institutionId)
+        .executeTakeFirst(),
+    );
+    return row?.society_id;
+  }
+
   /** Is the Society there and active, as the tenant sees it? */
   async societyActive(tenant: TenantContext, societyId: string): Promise<boolean> {
     const row = await this.database.transaction(tenant, (tx) =>

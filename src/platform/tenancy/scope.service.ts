@@ -109,6 +109,26 @@ export class ScopeService {
     return tenant;
   }
 
+  /**
+   * Super Admin acting for one Institution from the console (the proof that it paid a due): the Institution exists,
+   * active or not, since a school that left may still pay; else 404. The tenant names its Society and it.
+   */
+  async requirePlatformInstitution(
+    principal: Principal,
+    institutionId: string,
+  ): Promise<InstitutionContext> {
+    const societyId = await this.repository.societyOfInstitution(
+      platformTenant(principal),
+      institutionId,
+    );
+    if (societyId === undefined) throw AppException.notFound();
+    return {
+      institutionId,
+      societyId,
+      tenant: platformTenant(principal, societyId, [institutionId]),
+    };
+  }
+
   async requireInstitution(
     principal: Principal,
     institutionId: string,

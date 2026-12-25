@@ -1,5 +1,6 @@
 import { body, problems } from '../../../test/support/dto-validation.js';
 import {
+  AttachDueProofDto,
   DueQuoteQueryDto,
   ListDuesQueryDto,
   MarkDuePaidDto,
@@ -113,6 +114,8 @@ describe('MarkDuePaidDto', () => {
       { ...paid, paymentMode: 4, paymentReference: 'Cheque 000231' },
       { ...paid, paymentReference: null },
       { ...paid, paymentReference: 'r'.repeat(100) },
+      { ...paid, proofFileId: institutionId },
+      { ...paid, proofFileId: null },
     ]) {
       expect(await problems(body(MarkDuePaidDto, value))).toEqual([]);
     }
@@ -130,8 +133,25 @@ describe('MarkDuePaidDto', () => {
     [{ ...paid, paymentReference: '' }, 'paymentReference', 'TOO_SHORT'],
     [{ ...paid, paymentReference: 'r'.repeat(101) }, 'paymentReference', 'TOO_LONG'],
     [{ ...paid, dueStatus: 2 }, 'dueStatus', 'FIELD_NOT_ALLOWED'],
+    [{ ...paid, proofFileId: 'receipt' }, 'proofFileId', 'INVALID_FORMAT'],
+    [{ ...paid, proofFileId: '' }, 'proofFileId', 'INVALID_FORMAT'],
   ])('refuses %j', async (value, field, code) => {
     expect(await problems(body(MarkDuePaidDto, value))).toContainEqual({ field, code });
+  });
+});
+
+describe('AttachDueProofDto', () => {
+  it('takes the ID of a file', async () => {
+    expect(await problems(body(AttachDueProofDto, { fileId: institutionId }))).toEqual([]);
+  });
+
+  it.each([
+    [{}, 'fileId', 'REQUIRED'],
+    [{ fileId: null }, 'fileId', 'INVALID_FORMAT'],
+    [{ fileId: 'receipt' }, 'fileId', 'INVALID_FORMAT'],
+    [{ fileId: institutionId, dueStatus: 2 }, 'dueStatus', 'FIELD_NOT_ALLOWED'],
+  ])('refuses %j', async (value, field, code) => {
+    expect(await problems(body(AttachDueProofDto, value))).toContainEqual({ field, code });
   });
 });
 
