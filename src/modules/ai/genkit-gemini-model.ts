@@ -1,5 +1,5 @@
 import { googleAI } from '@genkit-ai/google-genai';
-import { GenerationBlockedError, genkit, type Genkit } from 'genkit';
+import { GenerationBlockedError, GenkitError, genkit, type Genkit } from 'genkit';
 import type { GenerationUsage } from 'genkit/model';
 import { AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
 import { blockedAnswerFor } from './ai-prompt.js';
@@ -21,6 +21,32 @@ const SAFETY_SETTINGS = [
   { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
   { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
 ] as const;
+
+/** The codes with which the provider says it blocked a question or an answer. */
+const BLOCK_CODES = new Set([
+  'content_blocked',
+  'safety',
+  'prohibited_content',
+  'blocklist',
+  'spii',
+  'recitation',
+  'language',
+  'jailbreak',
+  'model_armor',
+]);
+
+/**
+ * Whether the provider blocked the question or the answer. The library reports a failed answer as
+ * `GenerationBlockedError`; the same code sent as an error, in the stream or as the answer to the request, comes
+ * through as a `GenkitError` that carries the provider's body.
+ */
+function isBlock(error: unknown): boolean {
+  if (error instanceof GenerationBlockedError) return true;
+  if (!(error instanceof GenkitError)) return false;
+  const detail = error.detail as { error?: { code?: unknown } } | undefined;
+  const code = detail?.error?.code;
+  return typeof code === 'string' && BLOCK_CODES.has(code);
+}
 
 /** The tokens the provider bills: it charges thinking as output and counts it apart from the answer. */
 function tokensOf(usage: GenerationUsage | undefined) {
@@ -78,10 +104,12 @@ export class GenkitGeminiModel extends AiModel {
     } catch (error) {
       // The library throws when the provider blocks a question or an answer. Nothing shown yet: the person is told
       // where to turn. Part of an answer shown: that is a failure, not a half answer followed by helplines.
-      if (!(error instanceof GenerationBlockedError) || shown) throw error;
+      if (!isBlock(error) || shown) throw error;
       const blocked = blockedAnswerFor(request.question);
       onText(blocked);
-      return { text: blocked, ...tokensOf(error.detail.response?.usage) };
+      const usage =
+        error instanceof GenerationBlockedError ? error.detail.response?.usage : undefined;
+      return { text: blocked, ...tokensOf(usage) };
     }
   }
 }
