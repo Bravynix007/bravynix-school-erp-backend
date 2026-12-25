@@ -66,7 +66,9 @@ function build(row: DeletionRow | undefined = society()) {
       .mockResolvedValue([]),
     settleFiles: vi.fn<SocietyDeletionRepository['settleFiles']>().mockResolvedValue(2),
     purgeAccountLog: vi.fn<SocietyDeletionRepository['purgeAccountLog']>().mockResolvedValue(0),
-    purgeAccounts: vi.fn<SocietyDeletionRepository['purgeAccounts']>().mockResolvedValue(5),
+    purgeAccounts: vi
+      .fn<SocietyDeletionRepository['purgeAccounts']>()
+      .mockResolvedValue({ accounts: 5 }),
     references: vi
       .fn<SocietyDeletionRepository['references']>()
       .mockResolvedValue([{ child: 'students', parent: 'classes' }]),
@@ -216,11 +218,11 @@ describe('SocietyPurgeProcessor', () => {
     purge.purgeAccounts
       .mockImplementationOnce(async () => {
         order.push('accounts');
-        return PURGE_ACCOUNT_BATCH;
+        return { accounts: PURGE_ACCOUNT_BATCH, inbox_items: 9 };
       })
       .mockImplementation(async () => {
         order.push('accounts');
-        return 2;
+        return { accounts: 2, inbox_items: 1 };
       });
     await run();
     // A full batch of entries is followed by another, and a full batch of accounts by the next accounts.
@@ -231,9 +233,11 @@ describe('SocietyPurgeProcessor', () => {
       PURGE_ACCOUNT_BATCH,
       PURGE_ROW_BATCH,
     );
-    expect(
-      records.count.mock.calls.filter(([, , what]) => what === 'accounts').map(([, , , n]) => n),
-    ).toEqual([PURGE_ACCOUNT_BATCH, 2]);
+    const counted = (table: string) =>
+      records.count.mock.calls.filter(([, , what]) => what === table).map(([, , , n]) => n);
+    expect(counted('accounts')).toEqual([PURGE_ACCOUNT_BATCH, 2]);
+    // The rows that went with the accounts are counted by table, beside those the later steps remove.
+    expect(counted('inbox_items')).toEqual([9, 1]);
     expect(calls).toContain('done:3');
   });
 

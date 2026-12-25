@@ -181,9 +181,10 @@ export class SocietyPurgeProcessor implements JobHandler, OnModuleInit {
       await this.inBatches(work, 'audit_logs', PURGE_ROW_BATCH, (tx) =>
         this.purge.purgeAccountLog(tx, work.societyId, PURGE_ACCOUNT_BATCH, PURGE_ROW_BATCH),
       );
-      ended = await this.batch(work, ACCOUNTS_ANONYMISED, (tx) =>
+      const removed = await this.batch(work, (tx) =>
         this.purge.purgeAccounts(tx, work.societyId, PURGE_ACCOUNT_BATCH),
       );
+      ended = removed[ACCOUNTS_ANONYMISED]!;
     } while (ended === PURGE_ACCOUNT_BATCH);
   }
 
@@ -213,28 +214,31 @@ export class SocietyPurgeProcessor implements JobHandler, OnModuleInit {
     );
   }
 
-  /** Repeats a batch of at most `size` until one comes back short. */
+  /** Repeats a batch of at most `size` rows until one comes back short. */
   private async inBatches(
     work: Purge,
     counted: string,
     size: number,
     step: (tx: Tx) => Promise<number>,
   ): Promise<void> {
-    while ((await this.batch(work, counted, step)) === size) {
-      // the next batch
-    }
+    let removed: number;
+    do {
+      const counts = await this.batch(work, async (tx) => ({ [counted]: await step(tx) }));
+      removed = counts[counted]!;
+    } while (removed === size);
   }
 
-  /** One batch, in a transaction with its count, and the lease renewed after it. */
+  /** One batch, in a transaction with its counts, and the lease renewed after it. */
   private async batch(
     work: Purge,
-    counted: string,
-    step: (tx: Tx) => Promise<number>,
-  ): Promise<number> {
+    step: (tx: Tx) => Promise<Record<string, number>>,
+  ): Promise<Record<string, number>> {
     const removed = await this.database.transaction(work.tenant, async (tx) => {
-      const count = await step(tx);
-      await this.records.count(tx, work.societyId, counted, count);
-      return count;
+      const counts = await step(tx);
+      for (const [what, count] of Object.entries(counts)) {
+        await this.records.count(tx, work.societyId, what, count);
+      }
+      return counts;
     });
     await work.lease.keep();
     return removed;

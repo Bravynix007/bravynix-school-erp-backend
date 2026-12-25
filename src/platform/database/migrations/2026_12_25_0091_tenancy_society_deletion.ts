@@ -481,40 +481,52 @@ export async function up(db: Kysely<unknown>): Promise<void> {
   `.execute(db);
 
   // Ends up to p_limit of the accounts that go with the Society (DDD 14.3): the row stays for the records that name
-  // it, with nothing of the person left on it. Says how many were anonymised; less than p_limit means all are.
+  // it, with nothing of the person left on it. Answers how many rows of each table it removed, for the purge's counts,
+  // and under `accounts` how many it anonymised; fewer than p_limit of those means all are.
   await sql`
-    create function maintenance.purge_society_accounts(p_society_id uuid, p_limit integer) returns integer
+    create function maintenance.purge_society_accounts(p_society_id uuid, p_limit integer) returns jsonb
     language plpgsql
     security definer
     set search_path = pg_catalog, public, pg_temp
     as $$
     declare
       v_accounts uuid[];
+      v_sessions uuid[];
+      v_table text;
       v_count integer;
+      v_removed jsonb := '{}';
     begin
       perform maintenance.enter_society_purge(p_society_id);
       v_accounts := maintenance.next_society_accounts(p_society_id, p_limit);
       perform set_config('app.purge_account_ids', array_to_string(v_accounts, ','), true);
-      -- Refresh tokens and push devices go with their session.
-      delete from public.auth_sessions where user_id = any(v_accounts);
-      delete from public.push_devices where user_id = any(v_accounts);
-      delete from public.otp_challenges where user_id = any(v_accounts);
-      delete from public.idempotency_keys where user_id = any(v_accounts);
-      delete from public.notification_preferences where user_id = any(v_accounts);
-      delete from public.personal_notes where user_id = any(v_accounts);
-      delete from public.checklists where user_id = any(v_accounts);
-      delete from public.inbox_items where user_id = any(v_accounts);
+      -- Theirs and, with the last of them, those of people who stay but had this Society selected: they sign in again.
+      v_sessions := array(
+        select s.id from public.auth_sessions s where s.user_id = any(v_accounts)
+        union
+        select s.id from public.auth_sessions s
+         where cardinality(v_accounts) < p_limit and s.active_society_id = p_society_id
+      );
+      -- Devices before their sessions, which would take them uncounted.
+      delete from public.push_devices where session_id = any(v_sessions);
+      get diagnostics v_count = row_count;
+      v_removed := v_removed || jsonb_build_object('push_devices', v_count);
+      delete from public.auth_sessions where id = any(v_sessions);
+      get diagnostics v_count = row_count;
+      v_removed := v_removed || jsonb_build_object('auth_sessions', v_count);
+      foreach v_table in array array[
+        'otp_challenges', 'idempotency_keys', 'notification_preferences', 'personal_notes', 'checklists', 'inbox_items'
+      ] loop
+        execute format('delete from public.%I where user_id = any($1)', v_table) using v_accounts;
+        get diagnostics v_count = row_count;
+        v_removed := v_removed || jsonb_build_object(v_table, v_count);
+      end loop;
       update public.users
          set email = 'erased-' || id || '@invalid', first_name = null, last_name = null,
              country_code = null, phone_number = null, account_status = 0, blocked_at = null,
              blocked_by = null, block_reason = null, locked_until = null, failed_login_count = 0
        where id = any(v_accounts);
       get diagnostics v_count = row_count;
-      -- Those who stay but had this Society selected sign in again.
-      if v_count < p_limit then
-        delete from public.auth_sessions where active_society_id = p_society_id;
-      end if;
-      return v_count;
+      return v_removed || jsonb_build_object('accounts', v_count);
     end;
     $$
   `.execute(db);

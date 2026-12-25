@@ -107,11 +107,11 @@ export class SocietyDeletionRepository {
   }
 
   /**
-   * Anonymises up to `limit` of the accounts that go with the Society and removes their own data; says how many, less
-   * than `limit` once all are done.
+   * Anonymises up to `limit` of the accounts that go with the Society and removes their own data. Says how many rows of
+   * each table went, and under `accounts` how many accounts: less than `limit` once all are done.
    */
-  async purgeAccounts(tx: Tx, societyId: string, limit: number): Promise<number> {
-    const { rows } = await sql<{ removed: number }>`
+  async purgeAccounts(tx: Tx, societyId: string, limit: number): Promise<Record<string, number>> {
+    const { rows } = await sql<{ removed: Record<string, number> }>`
       select maintenance.purge_society_accounts(${societyId}::uuid, ${limit}::integer) as removed
     `.execute(tx);
     return rows[0]!.removed;

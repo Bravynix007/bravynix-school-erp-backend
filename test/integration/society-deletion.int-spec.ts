@@ -156,6 +156,19 @@ describe('deleting a departed Society', () => {
       await sql`delete from audit_logs where ${which}`.execute(tx);
     });
 
+  /** How many rows each table of an account's own holds, whoever's they are. */
+  const rowsPerTable = () =>
+    pastPolicies(OWN_TABLES, async (tx) => {
+      const found: Record<string, number> = {};
+      for (const table of OWN_TABLES) {
+        const { rows } = await sql<{ n: number }>`
+          select count(*)::integer as n from ${sql.table(table)}
+        `.execute(tx);
+        found[table] = rows[0]!.n;
+      }
+      return found;
+    });
+
   /** How many rows of its own a person has in each table that goes with an account. */
   const ownRows = (key: string) =>
     pastPolicies(OWN_TABLES, async (tx) => {
@@ -714,9 +727,15 @@ describe('deleting a departed Society', () => {
       for (const n of Object.values(await ownRows(key))) expect(n).toBeGreaterThan(0);
     }
     expect((await rowsOf(a!.id)).get('audit_logs')!.join()).toContain('societies.update');
+    // Someone who stays, signed in with this Society selected.
+    await sql`
+      insert into auth_sessions (user_id, client_type, active_society_id, idle_expires_at)
+      values (${personaByKey('P-cross').id}, 1, ${a!.id}, now() + interval '1 day')
+    `.execute(ownerDb);
 
     await passDays(7);
     t.email.clear();
+    const heldBefore = await rowsPerTable();
     const purge = t.app.get(SocietyDeletionRepository);
     const purgeRows = purge.purgeRows.bind(purge);
     let calls = 0;
@@ -786,6 +805,15 @@ describe('deleting a departed Society', () => {
       student_guardians: before.get('student_guardians')!.length,
       attendance_exceptions: before.get('attendance_exceptions')!.length,
     });
+    // What went with the accounts is in them too, with what went with the Society.
+    const heldAfter = await rowsPerTable();
+    // The audit log drops any value named like a one-time code, so that table's count is not in the entry.
+    for (const table of OWN_TABLES.filter((name) => name !== 'otp_challenges')) {
+      expect([table, summary!.new_values!.rows![table] ?? 0]).toEqual([
+        table,
+        heldBefore[table]! - heldAfter[table]!,
+      ]);
+    }
   });
 
   it('removes everything of an ended account’s own, and leaves what a kept one has', async () => {
@@ -797,9 +825,14 @@ describe('deleting a departed Society', () => {
       select phone_number, country_code from users where id = ${personaByKey('P-A1-one').id}
     `.execute(ownerDb);
     expect(rows).toEqual([{ phone_number: null, country_code: null }]);
+    // The session of the parent who stays that had this Society selected is gone; the others are not.
+    const { rows: selected } = await sql<{ n: number }>`
+      select count(*)::integer as n from auth_sessions where active_society_id = ${a!.id}
+    `.execute(ownerDb);
+    expect(selected).toEqual([{ n: 0 }]);
     const kept = await ownRows('P-cross');
-    for (const table of ['personal_notes', 'checklists', 'inbox_items', 'idempotency_keys']) {
-      expect(kept[table]).toBeGreaterThan(0);
+    for (const table of OWN_TABLES) {
+      expect([table, kept[table]! > 0]).toEqual([table, true]);
     }
   });
 
