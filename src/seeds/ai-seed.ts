@@ -55,7 +55,7 @@ async function writeIn(tx: Kysely<unknown>): Promise<void> {
         (id, created_at, society_id, institution_id, student_id, user_id, model, prompt_version, input_tokens,
          output_tokens, estimated_cost_inr, call_outcome)
       values (${seedId(base + 2)}, date_trunc('day', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata',
-        ${societyId}, ${home.id}, ${studentId}, ${parentId}, 'gemini-2.5-flash', 1, 600,
+        ${societyId}, ${home.id}, ${studentId}, ${parentId}, 'gemini-3.5-flash-lite', 1, 600,
         80, 0.0014, 1)
       on conflict (id, created_at) do nothing
     `.execute(tx);

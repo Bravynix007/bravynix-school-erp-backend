@@ -16,6 +16,7 @@ export interface AiModelRequest {
 export interface AiModelAnswer {
   text: string;
   inputTokens: number;
+  /** As the provider bills it, any hidden thinking included. */
   outputTokens: number;
 }
 

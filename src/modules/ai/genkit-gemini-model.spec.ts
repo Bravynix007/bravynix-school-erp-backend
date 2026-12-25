@@ -57,7 +57,7 @@ describe('GenkitGeminiModel', () => {
         usage: { inputTokens: 120, outputTokens: 6 },
       }),
     });
-    const model = new GenkitGeminiModel('unit-test-key-not-real', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('unit-test-key-not-real', 'gemini-3.5-flash-lite');
     expect(mocks.googleAI).toHaveBeenCalledWith({ apiKey: 'unit-test-key-not-real' });
     const signal = new AbortController().signal;
     const pieces: string[] = [];
@@ -77,7 +77,7 @@ describe('GenkitGeminiModel', () => {
     expect(answer).toEqual({ text: 'Your marks are fine.', inputTokens: 120, outputTokens: 6 });
     expect(mocks.generateStream).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: 'model:gemini-2.5-flash',
+        model: 'model:gemini-3.5-flash-lite',
         system: 'rules',
         prompt: 'How are my marks?',
         abortSignal: signal,
@@ -86,8 +86,8 @@ describe('GenkitGeminiModel', () => {
           { role: 'model', content: [{ text: 'Hello' }] },
         ],
         config: expect.objectContaining({
-          maxOutputTokens: 1200,
-          thinkingConfig: { thinkingBudget: 0 },
+          maxOutputTokens: 2048,
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
           safetySettings: expect.arrayContaining([
             { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
             { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
@@ -97,12 +97,43 @@ describe('GenkitGeminiModel', () => {
     );
   });
 
+  it('counts the hidden thinking as output, because it is billed as output', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: chunks('Yes.'),
+      response: Promise.resolve({
+        text: 'Yes.',
+        usage: { inputTokens: 40, outputTokens: 2, thoughtsTokens: 15 },
+      }),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
+    const signal = new AbortController().signal;
+    await expect(
+      model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
+    ).resolves.toEqual({ text: 'Yes.', inputTokens: 40, outputTokens: 17 });
+  });
+
+  it('sends no sampling setting, which this model has deprecated', async () => {
+    mocks.generateStream.mockReturnValue({
+      stream: chunks(),
+      response: Promise.resolve({ text: '', usage: {} }),
+    });
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
+    const signal = new AbortController().signal;
+    await model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined);
+    const [sent] = mocks.generateStream.mock.lastCall as [{ config: object }];
+    expect(Object.keys(sent.config).toSorted()).toEqual([
+      'maxOutputTokens',
+      'safetySettings',
+      'thinkingConfig',
+    ]);
+  });
+
   it('counts missing token numbers as none', async () => {
     mocks.generateStream.mockReturnValue({
       stream: chunks(),
       response: Promise.resolve({ text: '', usage: {} }),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
     const signal = new AbortController().signal;
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
@@ -114,7 +145,7 @@ describe('GenkitGeminiModel', () => {
       stream: chunks(),
       response: rejected(blocked({ inputTokens: 90, outputTokens: 0 })),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
     const signal = new AbortController().signal;
     const pieces: string[] = [];
     const answer = await model.stream({ system: 's', history: [], question: 'q', signal }, (text) =>
@@ -130,7 +161,7 @@ describe('GenkitGeminiModel', () => {
       stream: chunks(),
       response: rejected(blocked()),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
     const signal = new AbortController().signal;
     const pieces: string[] = [];
     const question = 'मुझे बहुत डर लग रहा है';
@@ -148,7 +179,7 @@ describe('GenkitGeminiModel', () => {
       stream: blockedStream(),
       response: rejected(blocked()),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
     const signal = new AbortController().signal;
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
@@ -160,7 +191,7 @@ describe('GenkitGeminiModel', () => {
       stream: partway(),
       response: rejected(blocked()),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
     const signal = new AbortController().signal;
     const pieces: string[] = [];
     await expect(
@@ -176,7 +207,7 @@ describe('GenkitGeminiModel', () => {
       stream: chunks(),
       response: rejected(new Error('network down')),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-2.5-flash');
+    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
     const signal = new AbortController().signal;
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
