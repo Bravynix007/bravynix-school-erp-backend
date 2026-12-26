@@ -7,7 +7,12 @@ import {
 } from '@aws-sdk/client-s3';
 import { FixedClock } from '../../common/time/clock.js';
 import { MAX_FILE_BYTES } from './file-purposes.js';
-import { createR2Client, R2ObjectStorage, STORE_TIMEOUT_MS } from './r2-object-storage.js';
+import {
+  createR2Client,
+  R2ObjectStorage,
+  READ_TIMEOUT_MS,
+  STORE_TIMEOUT_MS,
+} from './r2-object-storage.js';
 
 const clock = new FixedClock();
 const buckets = {
@@ -133,6 +138,16 @@ describe('R2ObjectStorage', () => {
       expect(await gone.store.read(PUBLIC_KEY)).toBeNull();
       const down = answering(() => Promise.reject(new Error('R2 is down')));
       await expect(down.store.read(PUBLIC_KEY)).rejects.toThrow('R2 is down');
+    });
+
+    it('read gives up after a time limit, so a store that stops answering keeps nothing waiting', async () => {
+      const timeout = vi.spyOn(AbortSignal, 'timeout');
+      const { spy, store } = answering(() => Promise.resolve({}));
+      await store.read(PRIVATE_KEY);
+      expect(timeout).toHaveBeenCalledWith(READ_TIMEOUT_MS);
+      const options = spy.mock.calls[0]![1] as { abortSignal: AbortSignal };
+      expect(options.abortSignal).toBe(timeout.mock.results[0]!.value);
+      timeout.mockRestore();
     });
 
     it('store puts the bytes the server made, with their type and size, in the bucket of the key', async () => {

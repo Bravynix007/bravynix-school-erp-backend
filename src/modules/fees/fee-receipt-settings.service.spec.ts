@@ -50,6 +50,8 @@ interface Options {
   year?: { id: string; startDate: string; endDate: string };
   /** Another request saved the first row between the read and the insert. */
   raced?: boolean;
+  /** The store does not answer. */
+  storeDown?: boolean;
 }
 
 function build(options: Options = {}) {
@@ -67,13 +69,29 @@ function build(options: Options = {}) {
     institutionId: 'inst',
     tenant: { societyId: 'soc' },
   } as never);
-  const contentOf = vi
-    .fn<FileDirectory['contentOf']>()
-    .mockResolvedValue('logo' in options ? options.logo! : png());
+  let open = false;
+  const keyOf = vi.fn<FileDirectory['keyOf']>((_tx, id) =>
+    Promise.resolve(id === null ? null : `key-${id}`),
+  );
+  /** Each key read, and whether a transaction was open while the store answered. */
+  const reads: { key: string; open: boolean }[] = [];
+  const read = vi.fn<FileDirectory['read']>((key) => {
+    if (key === null) return Promise.resolve(null);
+    reads.push({ key, open });
+    if (options.storeDown) return Promise.reject(new Error('the store did not answer'));
+    return Promise.resolve('logo' in options ? options.logo! : png());
+  });
   const audit = { record: vi.fn<AuditService['record']>().mockResolvedValue('audit-1') };
   const service = new FeeReceiptSettingsService(
     {
-      transaction: (_tenant: unknown, work: (held: Tx) => unknown) => Promise.resolve(work(tx)),
+      transaction: async (_tenant: unknown, work: (held: Tx) => unknown) => {
+        open = true;
+        try {
+          return await work(tx);
+        } finally {
+          open = false;
+        }
+      },
     } as unknown as DatabaseService,
     { requireInstitution } as unknown as ScopeService,
     { find, insert, update } as unknown as FeeReceiptSettingsRepository,
@@ -82,14 +100,15 @@ function build(options: Options = {}) {
       letterhead: () => Promise.resolve(options.profile ?? profile),
     } as unknown as InstitutionDirectory,
     {
-      contentOf,
+      keyOf,
+      read,
       publicUrls: () => Promise.resolve(new Map([['logo-1', 'https://files.test/logo-1']])),
     } as unknown as FileDirectory,
     { overlapping: () => Promise.resolve(options.year) } as unknown as AcademicYearDirectory,
     audit as unknown as AuditService,
     { todayIst: () => '2026-12-26' } as unknown as Clock,
   );
-  return { service, find, insert, update, requireInstitution, contentOf, audit };
+  return { service, find, insert, update, requireInstitution, keyOf, reads, audit };
 }
 
 describe('FeeReceiptSettingsService.find', () => {
@@ -112,6 +131,13 @@ describe('FeeReceiptSettingsService.find', () => {
     expect(t.requireInstitution).toHaveBeenCalledWith(principal, 'inst');
   });
 
+  it('reads the logo from the store with no transaction open', async () => {
+    const t = build();
+    await t.service.find(principal, 'inst');
+    expect(t.keyOf).toHaveBeenCalledWith(tx, 'logo-1');
+    expect(t.reads).toEqual([{ key: 'key-logo-1', open: false }]);
+  });
+
   it('gives the saved choice and its version', async () => {
     const found = await build({ row: stored }).service.find(principal, 'inst');
     expect(found).toMatchObject({ version: 3, ...choices });
@@ -129,7 +155,7 @@ describe('FeeReceiptSettingsService.find', () => {
     const t = build({ profile: { ...profile, logoFileId: null } });
     const found = await t.service.find(principal, 'inst');
     expect(found.profile).toMatchObject({ logoUrl: null, logoPrintable: false });
-    expect(t.contentOf).not.toHaveBeenCalled();
+    expect(t.reads).toEqual([]);
   });
 });
 
@@ -179,6 +205,21 @@ describe('FeeReceiptSettingsService.save', () => {
     expect(t.audit.record).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the logo before the save and holds nothing while the store answers', async () => {
+    const t = build({ row: stored });
+    await t.service.save(principal, 'inst', { version: 3, ...choices, showPhone: true });
+    expect(t.reads).toEqual([{ key: 'key-logo-1', open: false }]);
+  });
+
+  it('saves nothing when the store does not answer, so no save goes unsaid', async () => {
+    const t = build({ row: stored, storeDown: true });
+    await expect(
+      t.service.save(principal, 'inst', { version: 3, ...choices, showPhone: true }),
+    ).rejects.toThrow('the store did not answer');
+    expect(t.update).not.toHaveBeenCalled();
+    expect(t.audit.record).not.toHaveBeenCalled();
+  });
+
   it('writes nothing when nothing changed', async () => {
     const t = build({ row: stored });
     await expect(
@@ -208,7 +249,7 @@ describe('FeeReceiptSettingsService.preview', () => {
     const pdf = await t.service.preview(principal, 'inst', choices);
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdf.toString('latin1')).toContain('/Subtype /Image');
-    expect(t.contentOf).toHaveBeenCalledWith(tx, 'logo-1');
+    expect(t.reads).toEqual([{ key: 'key-logo-1', open: false }]);
     expect(t.insert).not.toHaveBeenCalled();
     expect(t.update).not.toHaveBeenCalled();
     expect(t.audit.record).not.toHaveBeenCalled();
@@ -218,6 +259,6 @@ describe('FeeReceiptSettingsService.preview', () => {
     const t = build();
     const pdf = await t.service.preview(principal, 'inst', { ...choices, showLogo: false });
     expect(pdf.toString('latin1')).not.toContain('/Subtype /Image');
-    expect(t.contentOf).not.toHaveBeenCalled();
+    expect(t.reads).toEqual([]);
   });
 });

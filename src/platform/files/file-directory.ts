@@ -119,10 +119,19 @@ export class FileDirectory {
     );
   }
 
-  /** What a Ready file holds (at most 5 MB), for the module that owns it to read; `null` when nothing is stored. */
-  async contentOf(tx: Tx, fileId: string): Promise<Buffer | null> {
+  /**
+   * Where the content of a Ready file is, for the module that owns it to `read` once its transaction has ended: no
+   * connection and no lock waits on the store. `null` for no file, and for one that is not there or not Ready.
+   */
+  async keyOf(tx: Tx, fileId: string | null): Promise<string | null> {
+    if (fileId === null) return null;
     const file = await this.files.find(tx, fileId);
-    return file?.file_status === READY ? this.storage.read(file.object_key) : null;
+    return file?.file_status === READY ? file.object_key : null;
+  }
+
+  /** What is stored under a key `keyOf` gave (at most 5 MB); `null` for no key, and when nothing is stored. */
+  async read(key: string | null): Promise<Buffer | null> {
+    return key === null ? null : this.storage.read(key);
   }
 
   /**

@@ -6,7 +6,7 @@ import { PRINTED_PHONE, Printable } from '../../platform/pdf/index.js';
 
 export const MAX_SCHOOL_ADDRESS = 300;
 
-/** FEE-18 body (API design 10.23): the whole choice, as it would be saved. */
+/** FEE-18 body (API design 10.21a): the whole choice, as it would be saved. */
 export class FeeReceiptChoicesDto {
   @ApiProperty()
   @IsBoolean()

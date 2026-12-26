@@ -112,8 +112,9 @@ function linesOf(text: string, width: number, widthOf: (line: string) => number)
 
 /**
  * A writer for one document: on one line when the text fits (`width` wraps it when it does not), and every line of a
- * `centred` text is centred by itself. Latin letters are bold unless the text is `regular`. `off` is the layout features switched off per font; a test passes `{}` to show
- * a run that cannot be laid out is written as question marks and does not stop the document.
+ * `centred` text is centred by itself. Latin letters are bold unless the text is `regular`. `off` is the layout
+ * features switched off per font; a test passes `{}` to show a run that cannot be laid out is written as question marks
+ * and does not stop the document.
  */
 export function textWriter(document: Pdf, off: typeof FEATURES_OFF = FEATURES_OFF): TextWriter {
   const registered = new Set<string>();
@@ -159,7 +160,10 @@ export function textWriter(document: Pdf, off: typeof FEATURES_OFF = FEATURES_OF
     for (const words of linesOf(text, width, (part) => widthOf(set(part), size))) {
       const runs = set(words);
       const wide = widthOf(runs, size);
-      line(runs, wide < width ? x + (width - wide) / 2 : x, top, width, size);
+      // pdfkit adds a line up word by word, which can come out wider than the line measured whole (the kerning across a
+      // space). A line that fits is given room to spare, so it is not broken again and left off centre.
+      if (wide > width) line(runs, x, top, width, size);
+      else line(runs, x + (width - wide) / 2, top, 2 * width, size);
       top = document.y;
     }
   };

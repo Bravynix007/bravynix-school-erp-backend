@@ -1,5 +1,11 @@
+import { inflateSync } from 'node:zlib';
 import { JPEG, png } from '../../../test/support/images.js';
 import { printableImage } from './pdf-image.js';
+
+vi.mock('node:zlib', async (original) => {
+  const zlib = await original<typeof import('node:zlib')>();
+  return { ...zlib, inflateSync: vi.fn<typeof zlib.inflateSync>(zlib.inflateSync) };
+});
 
 describe('printableImage', () => {
   it.each([
@@ -8,6 +14,7 @@ describe('printableImage', () => {
     ['a colour PNG', png({ colorType: 2 })],
     ['a grey PNG of one bit', png({ colorType: 0, bits: 1, width: 9 })],
     ['a 16-bit PNG', png({ bits: 16 })],
+    ['the largest PNG a page takes', png({ width: 2048, height: 2048 })],
     ['a palette PNG', png({ colorType: 3, bits: 4, extra: [['PLTE', Buffer.alloc(6)]] })],
     [
       'a see-through palette PNG',
@@ -31,7 +38,12 @@ describe('printableImage', () => {
     ['a PNG with no end', png().subarray(0, png().length - 12)],
     ['a PNG of no known colour', png({ colorType: 5 })],
     ['a PNG of no known depth', png({ bits: 3 })],
-    ['a PNG wider than a page takes', png({ width: 5000, lines: Buffer.alloc(1) })],
+    ['a PNG just wider than a page takes', png({ width: 2049, height: 1 })],
+    ['a PNG just taller than a page takes', png({ width: 1, height: 2049 })],
+    [
+      'a small 16-bit PNG file that unpacks just too large',
+      png({ width: 2048, height: 1025, bits: 16 }),
+    ],
     ['a PNG of no width', png({ width: 0, lines: Buffer.alloc(2) })],
     ['an interlaced PNG', png({ interlace: 1 })],
     ['a palette PNG with no palette', png({ colorType: 3 })],
@@ -51,6 +63,12 @@ describe('printableImage', () => {
     ['a PNG with a filter that does not exist', png({ lines: Buffer.alloc(18, 9) })],
   ])('does not draw %s', (_name, bytes) => {
     expect(printableImage(bytes)).toBe(false);
+  });
+
+  it('unpacks no more than the header says the picture is', () => {
+    // Sixteen megabytes of lines in a file that says it is two pixels by two: the unpacking itself has to stop.
+    expect(printableImage(png({ lines: Buffer.alloc(16 * 1024 * 1024) }))).toBe(false);
+    expect(vi.mocked(inflateSync).mock.results.at(-1)?.type).toBe('throw');
   });
 
   it('does not draw a PNG whose picture is damaged', () => {

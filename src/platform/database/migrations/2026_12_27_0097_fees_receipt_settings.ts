@@ -1,7 +1,7 @@
 import { sql, type Kysely } from 'kysely';
 
 /**
- * What a school adds to the head of its fee receipts (PRD 8.4, DDD 9.9, API design FEE-22 to FEE-24).
+ * What a school adds to the head of its fee receipts (PRD 8.4, DDD 9.9, API design FEE-16 to FEE-18).
  *
  * - `fee_receipt_settings`: one row for an Institution that has saved its choice: whether a receipt prints the logo,
  *   the address and the phone number, and the address and the number to print instead of the profile's. An

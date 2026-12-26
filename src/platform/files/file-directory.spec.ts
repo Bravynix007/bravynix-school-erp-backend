@@ -297,15 +297,22 @@ describe('FileDirectory.institutionOf', () => {
   });
 });
 
-describe('FileDirectory.contentOf', () => {
+describe('FileDirectory.keyOf and read', () => {
   it('reads what a Ready file holds', async () => {
-    const content = await directory(ready({ object_key: 'k' })).contentOf(tx, 'file-1');
-    expect(content?.toString()).toBe('a,b');
+    const files = directory(ready({ object_key: 'k' }));
+    const key = await files.keyOf(tx, 'file-1');
+    expect(key).toBe('k');
+    expect((await files.read(key))?.toString()).toBe('a,b');
   });
 
-  it('reads nothing of a file that is not Ready or not there', async () => {
-    expect(await directory(ready({ file_status: 1 })).contentOf(tx, 'file-1')).toBeNull();
-    expect(await directory(undefined).contentOf(tx, 'file-1')).toBeNull();
+  it('has no key for no file, and for one that is not Ready or not there', async () => {
+    expect(await directory(ready()).keyOf(tx, null)).toBeNull();
+    expect(await directory(ready({ file_status: 1 })).keyOf(tx, 'file-1')).toBeNull();
+    expect(await directory(undefined).keyOf(tx, 'file-1')).toBeNull();
+  });
+
+  it('reads nothing for no key', async () => {
+    expect(await directory(ready()).read(null)).toBeNull();
   });
 });
 

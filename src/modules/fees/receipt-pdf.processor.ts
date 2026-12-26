@@ -41,7 +41,8 @@ export function receiptFileName(receiptNo: string): string {
  * PDF is drawn again with the cancelled stamp, and the old file is let go. The file's key is made from the job, so a
  * job that is claimed again finds the file it made and does not make another. The receipt is held while it is drawn,
  * so a cancel that arrives in the meantime is seen; the put to the store is bounded (`STORE_TIMEOUT_MS`) so that
- * hold ends before a cancel's lock wait does.
+ * hold ends before a cancel's lock wait does. The school's logo is read before the receipt is held: the logo a receipt
+ * was made with never changes.
  */
 @Injectable()
 export class ReceiptPdfProcessor implements JobHandler, OnModuleInit {
@@ -66,14 +67,17 @@ export class ReceiptPdfProcessor implements JobHandler, OnModuleInit {
       institutionIds: [job.institutionId!],
     };
     await lease.keep();
+    const logoKey = await this.database.transaction(tenant, async (tx) => {
+      const receipt = await this.receipts.find(tx, receiptId);
+      return this.files.keyOf(tx, receipt?.logo_file_id ?? null);
+    });
+    const logo = await this.files.read(logoKey);
     await this.database.transaction(tenant, async (tx) => {
       const receipt = await this.receipts.find(tx, receiptId, true);
       if (!receipt) return;
       if (receipt.receipt_pdf_file_id !== null && !cancelled) return;
       const snapshot = receipt.receipt_snapshot as ReceiptSnapshot;
       const stamped = receipt.receipt_status === 0 && receipt.cancelled_at !== null;
-      const logo =
-        receipt.logo_file_id === null ? null : await this.files.contentOf(tx, receipt.logo_file_id);
       const bytes = await renderReceiptPdf(
         snapshot,
         stamped ? toIstDate(receipt.cancelled_at!) : null,

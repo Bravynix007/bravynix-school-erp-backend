@@ -44,7 +44,7 @@ const everything = {
   phone: null,
 };
 
-/** FEE-16 to FEE-18 and the head a receipt freezes (API design 10.23). */
+/** FEE-16 to FEE-18 and the head a receipt freezes (API design 10.21a). */
 describe('what a school adds to its fee receipts', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;

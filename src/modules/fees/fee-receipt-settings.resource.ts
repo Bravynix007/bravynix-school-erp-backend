@@ -9,7 +9,7 @@ export interface ReceiptProfile {
   logoPrintable: boolean;
 }
 
-/** FEE-16 and FEE-17 (API design 10.23): the choice in force, and what the profile holds to choose from. */
+/** FEE-16 and FEE-17 (API design 10.21a): the choice in force, and what the profile holds to choose from. */
 export interface FeeReceiptSettingsResource extends ReceiptChoices {
   /** 0 while the Institution has saved none. */
   version: number;

@@ -28,6 +28,22 @@ describe('textWriter', () => {
     expect(wrapped).toBe(await linesAt(long, false));
   });
 
+  it('keeps a centred line that only just fits on one line, though its words add up wider', async () => {
+    // A space before a capital T is kerned: measured word by word this is wider than measured whole.
+    const fits = 'Shree Temple Trust Trust';
+    let width = 0;
+    let height = 0;
+    let bottom = 0;
+    await renderPdf({ margin: 50, title: 'test' }, (document) => {
+      document.font('Helvetica-Bold').fontSize(12);
+      width = document.widthOfString(fits);
+      height = document.currentLineHeight(true);
+      textWriter(document)(fits, { x: 100, y: 100, width, size: 12, centred: true });
+      bottom = document.y;
+    });
+    expect(bottom).toBeCloseTo(100 + height);
+  });
+
   it('keeps a word wider than the line, and a text of no words, on the page', async () => {
     expect(await linesAt('a'.repeat(80), true)).toBeGreaterThan(await linesAt('a', true));
     await expect(linesAt('', true)).resolves.toBeGreaterThan(0);

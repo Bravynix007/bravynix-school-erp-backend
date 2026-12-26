@@ -2,7 +2,13 @@ import { inflateSync } from 'node:zlib';
 import PDFDocument from 'pdfkit';
 
 /** The largest picture a page takes: wider or taller than this is refused before it is unpacked. */
-const MAX_SIDE = 4096;
+const MAX_SIDE = 2048;
+
+/**
+ * The most a PNG may unpack to: the largest picture at 8 bits with transparency. Drawing one takes several times its
+ * unpacked size in memory, which a small file of 16 bits would otherwise run past what the server has.
+ */
+const MAX_UNPACKED = (1 + MAX_SIDE * 4) * MAX_SIDE;
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
@@ -47,6 +53,7 @@ function drawablePng(bytes: Buffer): boolean {
   if (colorType === 3 && has('tRNS') && bits !== 8) return false;
 
   const line = 1 + Math.ceil((width * channels * bits!) / 8);
+  if (line * height > MAX_UNPACKED) return false;
   const data = Buffer.concat(chunks.filter((c) => c.name === 'IDAT').map((c) => c.data));
   let pixels: Buffer;
   try {

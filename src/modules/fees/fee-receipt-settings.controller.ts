@@ -23,7 +23,7 @@ import { FeeReceiptSettingsService } from './fee-receipt-settings.service.js';
 
 const WRITERS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
-/** FEE-16 to FEE-18 (PRD 8.4, API design 10.23): what a school's fee receipts show under its name. */
+/** FEE-16 to FEE-18 (PRD 8.4, API design 10.21a): what a school's fee receipts show under its name. */
 @ApiTags('Fees')
 @Controller('institutions/:institutionId/fee-receipt')
 export class FeeReceiptSettingsController {

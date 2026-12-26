@@ -17,7 +17,6 @@ import {
   InstitutionDirectory,
   ScopeService,
   type InstitutionContext,
-  type Letterhead,
 } from '../../platform/tenancy/index.js';
 import { AcademicYearDirectory } from '../academic-setup/index.js';
 import { choicesOf, headOf, NOTHING_CHOSEN, type ReceiptChoices } from './fee-receipt-head.js';
@@ -42,7 +41,7 @@ const columnsOf = (choices: ReceiptChoices) => ({
 });
 
 /**
- * FEE-16 to FEE-18 (PRD 8.4, API design 10.23): what a school adds to the head of its fee receipts, and a preview of
+ * FEE-16 to FEE-18 (PRD 8.4, API design 10.21a): what a school adds to the head of its fee receipts, and a preview of
  * the receipt that choice gives. A change reaches the receipts made after it; a receipt already made keeps its head.
  */
 @Injectable()
@@ -61,9 +60,11 @@ export class FeeReceiptSettingsService {
   /** FEE-16 */
   async find(principal: Principal, institutionId: string): Promise<FeeReceiptSettingsResource> {
     const context = await this.scope.requireInstitution(principal, institutionId);
-    return this.database.transaction(context.tenant, async (tx) =>
-      this.resource(tx, institutionId, await this.settings.find(tx, institutionId)),
+    const profile = await this.profileOf(context);
+    const row = await this.database.transaction(context.tenant, (tx) =>
+      this.settings.find(tx, institutionId),
     );
+    return resourceOf(row, profile);
   }
 
   /** FEE-17: the version is checked first (409 `VERSION_CONFLICT`). Saving what is already saved writes nothing. */
@@ -73,14 +74,16 @@ export class FeeReceiptSettingsService {
     { version, ...choices }: UpdateFeeReceiptSettingsDto,
   ): Promise<FeeReceiptSettingsResource> {
     const context = await this.scope.requireInstitution(principal, institutionId);
-    return this.database.transaction(context.tenant, async (tx) => {
+    // Read first: a store that fails leaves nothing saved, so what the school is told is what is so.
+    const profile = await this.profileOf(context);
+    const current = await this.database.transaction(context.tenant, async (tx) => {
       const row = await this.settings.find(tx, institutionId, true);
       requireVersion({ version: row?.version ?? 0 }, version);
       const before = row ? choicesOf(row) : NOTHING_CHOSEN;
       const changed = (Object.keys(before) as (keyof ReceiptChoices)[]).some(
         (key) => before[key] !== choices[key],
       );
-      if (row && !changed) return this.resource(tx, institutionId, row);
+      if (row && !changed) return row;
       const saved = await this.write(tx, principal, context, row, choices);
       await this.audit.record(tx, {
         action: 'fee_receipt_settings.update',
@@ -91,8 +94,9 @@ export class FeeReceiptSettingsService {
         before: { ...before },
         after: { ...choices },
       });
-      return this.resource(tx, institutionId, saved);
+      return saved;
     });
+    return resourceOf(current, profile);
   }
 
   /** FEE-18: a receipt of a sample payment with this choice, saved or not. */
@@ -102,7 +106,7 @@ export class FeeReceiptSettingsService {
     choices: FeeReceiptChoicesDto,
   ): Promise<Buffer> {
     const context = await this.scope.requireInstitution(principal, institutionId);
-    const { snapshot, logo } = await this.database.transaction(context.tenant, async (tx) => {
+    const { snapshot, logoKey } = await this.database.transaction(context.tenant, async (tx) => {
       const institution = await this.institutions.find(tx, institutionId);
       const profile = await this.institutions.letterhead(tx, institutionId);
       if (!institution || !profile) throw AppException.notFound();
@@ -115,10 +119,10 @@ export class FeeReceiptSettingsService {
           academicYearLabel(year?.startDate ?? today, year?.endDate ?? today),
           today,
         ),
-        logo: head.logoFileId === null ? null : await this.files.contentOf(tx, head.logoFileId),
+        logoKey: await this.files.keyOf(tx, head.logoFileId),
       };
     });
-    return renderReceiptPdf(snapshot, null, logo);
+    return renderReceiptPdf(snapshot, null, await this.files.read(logoKey));
   }
 
   private async write(
@@ -145,34 +149,35 @@ export class FeeReceiptSettingsService {
     return saved;
   }
 
-  private async resource(
-    tx: Tx,
-    institutionId: string,
-    row: FeeReceiptSettingsRow | undefined,
-  ): Promise<FeeReceiptSettingsResource> {
-    const profile = await this.institutions.letterhead(tx, institutionId);
-    if (!profile) throw AppException.notFound();
-    return {
-      version: row?.version ?? 0,
-      ...(row ? choicesOf(row) : NOTHING_CHOSEN),
-      profile: {
-        address: profile.address,
-        phone: profile.phone,
-        ...(await this.logoOf(tx, profile)),
+  /** What the profile holds to choose from. The logo is read from the store with no transaction open. */
+  private async profileOf({
+    tenant,
+    institutionId,
+  }: InstitutionContext): Promise<FeeReceiptSettingsResource['profile']> {
+    const { address, phone, logoUrl, logoKey } = await this.database.transaction(
+      tenant,
+      async (tx) => {
+        const profile = await this.institutions.letterhead(tx, institutionId);
+        if (!profile) throw AppException.notFound();
+        const { logoFileId } = profile;
+        const urls =
+          logoFileId === null ? undefined : await this.files.publicUrls(tx, [logoFileId]);
+        return {
+          ...profile,
+          logoUrl: urls?.get(logoFileId!) ?? null,
+          logoKey: await this.files.keyOf(tx, logoFileId),
+        };
       },
-    };
+    );
+    const logo = await this.files.read(logoKey);
+    return { address, phone, logoUrl, logoPrintable: logo !== null && printableImage(logo) };
   }
+}
 
-  private async logoOf(
-    tx: Tx,
-    { logoFileId }: Letterhead,
-  ): Promise<{ logoUrl: string | null; logoPrintable: boolean }> {
-    if (logoFileId === null) return { logoUrl: null, logoPrintable: false };
-    const urls = await this.files.publicUrls(tx, [logoFileId]);
-    const bytes = await this.files.contentOf(tx, logoFileId);
-    return {
-      logoUrl: urls.get(logoFileId) ?? null,
-      logoPrintable: bytes !== null && printableImage(bytes),
-    };
-  }
+/** The row as FEE-16 answers it: version 0 and nothing chosen until the school first saves. */
+function resourceOf(
+  row: FeeReceiptSettingsRow | undefined,
+  profile: FeeReceiptSettingsResource['profile'],
+): FeeReceiptSettingsResource {
+  return { version: row?.version ?? 0, ...(row ? choicesOf(row) : NOTHING_CHOSEN), profile };
 }
