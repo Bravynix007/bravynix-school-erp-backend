@@ -1,4 +1,4 @@
-import type { Notice } from '../../platform/notifications/index.js';
+import { fitTitle, type Notice } from '../../platform/notifications/index.js';
 import type { EventRow } from './event.repository.js';
 import { formatDay } from '../../common/time/format-day.js';
 import { inboxTabOf } from './event.rules.js';
@@ -37,7 +37,7 @@ export function eventNotice(
     occurredAt: kind === 'created' ? event.created_at : event.updated_at,
     category: EVENT_CATEGORY,
     tab: inboxTabOf(event.audience),
-    title: `${lead}: ${event.title}`,
+    title: fitTitle(`${lead}: ${event.title}`),
     body: kind === 'cancelled' ? `The holiday on ${days} is cancelled for your child.` : place,
     target: kind === 'cancelled' ? null : { type: EVENT_TARGET, id: event.id },
     receivers: receivers.map((userId) => ({ userId })),

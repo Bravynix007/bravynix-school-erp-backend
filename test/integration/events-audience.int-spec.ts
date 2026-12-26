@@ -463,6 +463,20 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
       expect(await reached('Updated: Sports')).toEqual(['firstAdmin', 'teacher']);
     });
 
+    it('tells of a holiday with the longest title as it is made and deleted, the title cut to fit', async () => {
+      const made = await create(holiday({ ...ahead, title: 'a'.repeat(150) }));
+      expect(await reached(`Holiday: ${'a'.repeat(140)}…`)).toEqual(
+        expect.arrayContaining(['parent-nine', 'teacher']),
+      );
+      succeeded(await api('delete', `/v1/events/${made.id}`, owner.token), 200, 'delete');
+      await drain();
+      expect(await reached(`Holiday cancelled: ${'a'.repeat(130)}…`)).toEqual([
+        'parent-both',
+        'parent-nine',
+        'parent-ten',
+      ]);
+    });
+
     it('sends only the update, with the new days, when a holiday moves', async () => {
       const made = await create(holiday({ ...ahead, title: 'Sports' }));
       await changeEvent(made.id, { version: 1, startDate: '2027-01-21', endDate: '2027-01-21' });

@@ -43,6 +43,16 @@ describe('eventNotice', () => {
     });
   });
 
+  it.each([
+    ['created', 'Holiday: '],
+    ['updated', 'Updated: '],
+    ['cancelled', 'Holiday cancelled: '],
+  ] as const)('shortens the longest title of an event to fit when %s', (kind, lead) => {
+    const event = { ...row, is_holiday: true, title: 'a'.repeat(150) };
+    const notice = eventNotice(event, kind, ['a']);
+    expect(notice.title).toBe(`${lead}${'a'.repeat(149 - lead.length)}…`);
+  });
+
   it('says one day once, and the place when there is one', () => {
     const notice = eventNotice(
       { ...row, end_date: row.start_date, venue: 'Main Hall' },
