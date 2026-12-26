@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { eachDay } from '../../common/time/calendar-days.js';
 import type { Tx } from '../../platform/database/index.js';
 import { ClassDirectory } from '../academic-setup/index.js';
+import type { ClassPlace } from './event-people.js';
 import { EventRepository } from './event.repository.js';
 
 /** A holiday that keeps a class at home on a day. */
@@ -59,6 +60,42 @@ export class HolidayCalendar {
     return days;
   }
 
+  /**
+   * Of these events, those that are for a child who sat as `places` say, in the order given. A holiday limited to
+   * classes is for the child only when one of its days finds them in one of those classes; every other event is for
+   * every child. `limits` are the predefined classes of the events that name some.
+   */
+  async forPlaces<T extends { id: string; start_date: string; end_date: string }>(
+    tx: Tx,
+    events: readonly T[],
+    limits: ReadonlyMap<string, readonly string[]>,
+    places: readonly ClassPlace[],
+  ): Promise<T[]> {
+    const applying: T[] = [];
+    for (const event of events) {
+      const classIds = places
+        .filter(
+          (place) =>
+            place.startDate <= event.end_date &&
+            (place.endDate === null || place.endDate >= event.start_date),
+        )
+        .map((place) => place.classId);
+      if (await this.covers(tx, limits.get(event.id) ?? [], classIds)) applying.push(event);
+    }
+    return applying;
+  }
+
+  /** Whether a holiday limited to these predefined classes (none is every class) keeps one of `classIds` at home. */
+  private async covers(
+    tx: Tx,
+    predefined: readonly string[],
+    classIds: readonly string[],
+  ): Promise<boolean> {
+    if (predefined.length === 0) return true;
+    const covered = await this.classes.ofPredefined(tx, predefined);
+    return classIds.some((classId) => covered.has(classId));
+  }
+
   /** The holidays that cover the class, in the order given. */
   private async coveringClass(
     tx: Tx,
@@ -72,11 +109,7 @@ export class HolidayCalendar {
     );
     const covering: ClassHoliday[] = [];
     for (const holiday of holidays) {
-      const predefined = limits.get(holiday.id) ?? [];
-      if (
-        predefined.length === 0 ||
-        (await this.classes.ofPredefined(tx, predefined)).has(classId)
-      ) {
+      if (await this.covers(tx, limits.get(holiday.id) ?? [], [classId])) {
         covering.push({ eventId: holiday.id, title: holiday.title });
       }
     }

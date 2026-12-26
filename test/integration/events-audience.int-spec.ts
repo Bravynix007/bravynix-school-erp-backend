@@ -1,4 +1,4 @@
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -560,6 +560,60 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
         (await api('get', `/v1/events/${everyone.id}?studentId=${students.ten}`, token)).status,
       ).toBe(404);
     });
+
+    it('reads a holiday of some classes only when the child is in one of them', async () => {
+      const made = await create(
+        holiday({ title: 'Class 9 Holiday', holidayPredefinedClassIds: [classNine] }),
+      );
+      const nine = tokens['parent-nine']!;
+      const ten = tokens['parent-ten']!;
+      expect(await titles(students.nine, nine)).toContain('Class 9 Holiday');
+      expect(await titles(students.ten, ten)).not.toContain('Class 9 Holiday');
+      expect(await titles(students.ten, ten, '&holidays=true')).toEqual(['Student Holiday']);
+      const open = (studentId: string, token: string) =>
+        api('get', `/v1/events/${made.id}?studentId=${studentId}`, token);
+      expect((await open(students.nine, nine)).status).toBe(200);
+      expect((await open(students.ten, ten)).status).toBe(404);
+      const staff = (await api('get', `/v1/events?${span}`, teacher)).body
+        .data as unknown as Event[];
+      expect(staff.map((e) => e.title)).toContain('Class 9 Holiday');
+      // The Society's holiday for class 9 reaches that class in another Institution too.
+      await create(
+        holiday({
+          title: 'Society Class 9',
+          scope: 1,
+          institutionId: undefined,
+          holidayPredefinedClassIds: [classNine],
+        }),
+      );
+      const both = tokens['parent-both']!;
+      expect(await titles(students.bothSecond, both)).toContain('Society Class 9');
+      expect(await titles(students.ten, ten)).not.toContain('Society Class 9');
+    });
+
+    it.each([
+      ['from a day after it', "start_date = '2026-12-25'", false],
+      ['until a day before it', "start_date = '2026-06-01', end_date = '2026-12-21'", false],
+      ['until its first day', "start_date = '2026-06-01', end_date = '2026-12-22'", true],
+      ['from its last day', "start_date = '2026-12-24'", true],
+    ])(
+      'goes by the class the child sits in on its days: placed %s, told and shown %s',
+      async (_when, change, applies) => {
+        await database.transaction(
+          { societyId, institutionIds: [first], personId: owner.person, roleCode: 2 },
+          async (tx) => {
+            await sql`update student_section_placements set ${sql.raw(change)}
+              where student_enrolment_id in (
+                select id from student_enrolments where student_id = ${students.nine})`.execute(tx);
+          },
+        );
+        await create(holiday({ title: 'Class 9 Holiday', holidayPredefinedClassIds: [classNine] }));
+        expect(
+          (await titles(students.nine, tokens['parent-nine']!)).includes('Class 9 Holiday'),
+        ).toBe(applies);
+        expect((await reached('Holiday: Class 9 Holiday')).includes('parent-nine')).toBe(applies);
+      },
+    );
 
     it('is refused every change, and a staff caller may not name a child', async () => {
       const token = tokens['parent-ten']!;

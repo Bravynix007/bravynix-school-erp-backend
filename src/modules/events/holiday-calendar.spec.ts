@@ -121,3 +121,34 @@ describe('HolidayCalendar.between', () => {
     expect(events.classesOf).not.toHaveBeenCalled();
   });
 });
+
+const place = (classId: string, startDate: string, endDate: string | null = null) => ({
+  classId,
+  startDate,
+  endDate,
+});
+
+describe('HolidayCalendar.forPlaces', () => {
+  const events = [
+    holiday('all', 'For all', '2026-11-17'),
+    holiday('eighth', 'Up to 8th', '2026-11-20', '2026-11-22'),
+  ];
+  const limits = new Map([['eighth', ['pre-8']]]);
+  const shown = async (...places: ReturnType<typeof place>[]) => {
+    const { calendar } = build([]);
+    return (await calendar.forPlaces(tx, events, limits, places)).map((event) => event.id);
+  };
+
+  it('keeps a limited holiday for a child in one of its classes, and no other child', async () => {
+    expect(await shown(place('class-8a', '2026-06-01'))).toEqual(['all', 'eighth']);
+    expect(await shown(place('class-12', '2026-06-01'))).toEqual(['all']);
+    expect(await shown()).toEqual(['all']);
+  });
+
+  it('counts a class the child sits in on any of the holiday’s days, both ends included', async () => {
+    expect(await shown(place('class-8a', '2026-06-01', '2026-11-20'))).toEqual(['all', 'eighth']);
+    expect(await shown(place('class-8a', '2026-11-22'))).toEqual(['all', 'eighth']);
+    expect(await shown(place('class-8a', '2026-06-01', '2026-11-19'))).toEqual(['all']);
+    expect(await shown(place('class-8a', '2026-11-23'))).toEqual(['all']);
+  });
+});
