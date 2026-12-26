@@ -12,7 +12,7 @@ import {
 } from './receipt-contacts.resource.js';
 import { ReceiptContacts, type ReceiptContactsRow } from './receipt-contacts.js';
 
-/** PLT-74 and PLT-75 (API design 10.22b): Super Admin reads and changes the contact details printed on a receipt. */
+/** PLT-74 and PLT-75 (API design 10.22c): Super Admin reads and changes the contact details printed on a receipt. */
 @Injectable()
 export class ReceiptContactsService {
   constructor(

@@ -12,7 +12,7 @@ export const PRINTED_PHONE = /^[+(]?\d[\d ()-]{4,17}\d$/;
 /** `null` clears the value; a field left out is refused, so nothing is changed by forgetting it. */
 const UnlessNull = () => ValidateIf((_dto, value: unknown) => value !== null);
 
-/** PLT-75 body (API design 10.22b): the version read and all three details. */
+/** PLT-75 body (API design 10.22c): the version read and all three details. */
 export class UpdateReceiptContactsDto extends VersionDto {
   @ApiProperty({ maxLength: MAX_RECEIPT_EMAIL, example: 'support@bravynix.com' })
   @IsString()
