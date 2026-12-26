@@ -196,13 +196,14 @@ describe('OwnerDueService', () => {
       }
     });
 
-    it('draws the receipt of a due the Owner’s tenant sees', async () => {
+    it('draws the receipt of a due the Owner’s tenant sees, naming the due’s own Institution', async () => {
       const { service, find, receiptLinks, tenants } = build();
       const row = paidDue();
       find.mockResolvedValue(row);
       await service.receipt(owner, 'due-1');
       expect(receiptLinks).toHaveBeenCalledWith(tx, row);
-      expect(tenants).toEqual([tenant]);
+      // The Owner's tenant holds only active Institutions; the due's one may have been deactivated since.
+      expect(tenants).toEqual([tenant, { ...tenant, institutionIds: ['inst-1'] }]);
     });
 
     it('answers 404 for a due the Owner’s tenant cannot see', async () => {

@@ -2,7 +2,11 @@ import type { AppException } from '../../common/http/app-exception.js';
 import type { AppConfig } from '../../config/app-config.js';
 import type { Tx } from '../../platform/database/index.js';
 import type { FileDirectory } from '../../platform/files/index.js';
-import type { InstitutionDirectory, InstitutionName } from '../../platform/tenancy/index.js';
+import type {
+  InstitutionDirectory,
+  InstitutionName,
+  SocietyDeletionRecords,
+} from '../../platform/tenancy/index.js';
 import { DueReceipts } from './due-receipts.js';
 import type { DueRow } from './due.repository.js';
 
@@ -51,14 +55,18 @@ function build() {
       ],
     ]),
   );
+  const holdBeforePurge = vi
+    .fn<SocietyDeletionRecords['holdBeforePurge']>()
+    .mockResolvedValue(true);
   const receipts = new DueReceipts(
     { storeMade, previewAndDownload } as unknown as FileDirectory,
     { names } as unknown as InstitutionDirectory,
+    { holdBeforePurge } as unknown as SocietyDeletionRecords,
     {
       env: { RECEIPT_ISSUER_NAME: 'Bravynix', RECEIPT_ISSUER_EMAIL: 'support@bravynix.com' },
     } as unknown as AppConfig,
   );
-  return { receipts, storeMade, previewAndDownload, links };
+  return { receipts, storeMade, previewAndDownload, holdBeforePurge, links };
 }
 
 describe('DueReceipts', () => {
@@ -91,6 +99,18 @@ describe('DueReceipts', () => {
     const t = build();
     const error = await t.receipts.links(tx, paidDue(fields)).catch((e: unknown) => e);
     expect((error as AppException).status).toBe(status);
+    expect(t.storeMade).not.toHaveBeenCalled();
+  });
+
+  it('adds no file to a Society whose data is being deleted', async () => {
+    const t = build();
+    t.holdBeforePurge.mockResolvedValue(false);
+    const error = await t.receipts.links(tx, paidDue()).catch((e: unknown) => e);
+    expect([(error as AppException).status, (error as AppException).code]).toEqual([
+      409,
+      'INVALID_STATE',
+    ]);
+    expect(t.holdBeforePurge).toHaveBeenCalledWith(tx, 'society-1');
     expect(t.storeMade).not.toHaveBeenCalled();
   });
 });

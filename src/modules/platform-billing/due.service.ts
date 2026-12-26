@@ -6,7 +6,7 @@ import { ErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { pageMeta, pageOffset, parseSort } from '../../common/pagination/pagination.js';
 import { fromCents, toCents } from '../../common/money/money.js';
-import { Clock } from '../../common/time/clock.js';
+import { Clock, toIstDate } from '../../common/time/clock.js';
 import { VersionedStatedReasonDto } from '../../common/validation/reason.dto.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import {
@@ -57,7 +57,7 @@ import {
   requireDue,
   requireNotes,
   requirePaid,
-  requirePaidByToday,
+  requirePaidBy,
   requirePeriod,
   receiptIssuedAt,
 } from './due.rules.js';
@@ -362,7 +362,7 @@ export class DueService {
   async markPaid(principal: Principal, dueId: string, body: MarkDuePaidDto): Promise<DueResource> {
     const { proofFileId } = body;
     return this.change(principal, dueId, { version: body.version, only: requireDue }, () => {
-      requirePaidByToday(body.paidDate, this.clock.todayIst());
+      requirePaidBy(body.paidDate, this.clock.todayIst());
       return {
         action: 'platform_due.mark_paid',
         changes: {
@@ -394,7 +394,7 @@ export class DueService {
       dueId,
       { version: body.version, only: requirePaid },
       (_tx, current) => {
-        requirePaidByToday(body.paidDate, this.clock.todayIst());
+        requirePaidBy(body.paidDate, toIstDate(receiptIssuedAt(current)));
         const reference = body.paymentReference ?? null;
         if (
           body.paidDate === current.paid_date &&

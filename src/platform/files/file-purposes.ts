@@ -23,7 +23,7 @@ export const FilePurpose = {
   ExportCsv: 13,
   /** The proof that an Institution paid BravyNix a due (PLT-65): a screenshot or a PDF, Super Admin's alone. */
   PlatformPaymentProof: 15,
-  /** BravyNix's receipt for a paid due, drawn when it is asked for (BIL-04, PLT-68). */
+  /** BravyNix's receipt for a paid due, drawn when it is asked for (BIL-04, PLT-72). */
   PlatformReceiptPdf: 16,
 } as const;
 export type FilePurpose = (typeof FilePurpose)[keyof typeof FilePurpose];

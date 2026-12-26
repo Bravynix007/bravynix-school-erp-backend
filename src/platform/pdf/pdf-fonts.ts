@@ -103,11 +103,16 @@ function fontOf(point: number): TextRun['font'] | undefined {
 /**
  * Splits text into runs, each in the one font that has its letters: Helvetica for what Latin-1 holds, a Noto Sans for
  * an Indian script or for Latin Extended. Text is composed first (`NFC`) so a transliterated letter is one character. A
- * letter no font here has becomes `?`. A joiner stays with the Indian word it is in, and is dropped anywhere else.
+ * rupee sign is written `Rs.` (the built-in font has none) and a line break or a tab as a space. A letter no font here
+ * has becomes `?`. A joiner stays with the Indian word it is in, and is dropped anywhere else.
  */
 export function runsOf(text: string): TextRun[] {
   const runs: TextRun[] = [];
-  for (const symbol of text.normalize('NFC')) {
+  const printable = text
+    .normalize('NFC')
+    .replace(/₹ ?/g, 'Rs. ')
+    .replace(/\r\n|[\t\n\r\u2028\u2029]/g, ' ');
+  for (const symbol of printable) {
     const point = symbol.codePointAt(0)!;
     const last = runs.at(-1);
     if (JOINERS.has(point)) {

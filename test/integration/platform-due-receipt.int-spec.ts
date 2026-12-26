@@ -8,6 +8,7 @@ import { personaByKey } from '../../src/seeds/two-worlds.js';
 import { superAdminToken } from '../support/admin-token.js';
 import { apiCaller } from '../support/api.js';
 import { readAuditRows } from '../support/audit-rows.js';
+import { clearBlocks, setBlock } from '../support/blocks.js';
 import { FixtureModule } from '../support/fixture.module.js';
 import { clearLoginState } from '../support/login-state.js';
 import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtures.js';
@@ -43,6 +44,7 @@ describe('the receipt of a platform due', () => {
   let admin: string;
   let owner: SignedInPerson;
   let otherOwner: SignedInPerson;
+  let societyId: string;
   let institutionId: string;
 
   beforeAll(async () => {
@@ -68,7 +70,8 @@ describe('the receipt of a platform due', () => {
     const categoryId = (await kit.masters(admin, 'class-categories')).find(
       (c) => c.code === 'HIGH_SCHOOL',
     )!.id;
-    owner = await fixtures.owner(await kit.society(admin));
+    societyId = await kit.society(admin);
+    owner = await fixtures.owner(societyId);
     institutionId = await kit.institution(owner.token, categoryId);
     otherOwner = await fixtures.owner(await kit.society(admin));
     succeeded(
@@ -82,6 +85,7 @@ describe('the receipt of a platform due', () => {
   });
 
   afterEach(async () => {
+    await clearBlocks(ownerDb);
     await clearLoginState(ownerDb);
     await kit.cleanup(ownerDb);
     await fixtures.cleanup();
@@ -165,6 +169,19 @@ describe('the receipt of a platform due', () => {
     expect((await adminReceipt(id)).status).toBe(200);
   });
 
+  it('is still given while the Society’s Owners are blocked, and once the Institution is deactivated', async () => {
+    const id = await paid();
+    await setBlock(ownerDb, societyId, null, 1, true);
+    expect((await receiptOf(id)).status).toBe(200);
+    await clearBlocks(ownerDb);
+    expect((await api('delete', `/v1/institutions/${institutionId}`, owner.token)).status).toBe(
+      200,
+    );
+    expect(await available(id)).toBe(true);
+    expect((await receiptOf(id)).status).toBe(200);
+    expect((await adminReceipt(id)).status).toBe(200);
+  });
+
   it('is stored for a day only and is not opened as a file of its own', async () => {
     const id = await paid();
     succeeded(await receiptOf(id), 200, 'receipt');
@@ -214,6 +231,11 @@ describe('the receipt of a platform due', () => {
     expect(await actions(id)).toEqual(
       expect.arrayContaining(['platform_due.withdraw_receipt', 'platform_due.issue_receipt']),
     );
+    const [withdrawn] = await readAuditRows<{ new_values: object }>(
+      ownerDb,
+      sql`entity_id = ${id} and action = 'platform_due.withdraw_receipt'`,
+    );
+    expect(withdrawn!.new_values).toMatchObject({ receipt_withdrawn_at: expect.any(String) });
   });
 
   it('corrects how a payment was recorded and keeps the time it was marked paid', async () => {
@@ -238,6 +260,32 @@ describe('the receipt of a platform due', () => {
         await correct(id, { version: before.version, paidDate: '2026-05-09', paymentMode: 2 }),
       ),
     ).toEqual([409, 'VERSION_CONFLICT']);
+  });
+
+  it('refuses a corrected payment date after the India day on the receipt', async () => {
+    const id = await paid();
+    // Marked paid at 01:30 on 13 May in India, which is the evening of the 12th in UTC.
+    await ownerDb.transaction().execute(async (tx) => {
+      await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+      await sql`update platform_dues set paid_marked_at = '2026-05-12T20:00:00Z' where id = ${id}`.execute(
+        tx,
+      );
+    });
+    const late = await correct(id, {
+      version: (await read(id)).version,
+      paidDate: '2026-05-14',
+      paymentMode: 3,
+    });
+    expect(answered(late)).toEqual([400, 'VALIDATION_FAILED']);
+    expect(late.body.errors).toEqual([
+      expect.objectContaining({ field: 'paidDate', code: 'OUT_OF_RANGE' }),
+    ]);
+    const onTheDay = await correct(id, {
+      version: (await read(id)).version,
+      paidDate: '2026-05-13',
+      paymentMode: 3,
+    });
+    expect(onTheDay.status).toBe(200);
   });
 
   it('undoes a payment, after which the due can be fixed and paid again', async () => {

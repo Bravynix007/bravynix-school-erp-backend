@@ -91,6 +91,12 @@ describe('the fonts of a PDF', () => {
     expect(runsOf('\u200d')).toEqual([]);
   });
 
+  it('writes a rupee sign as Rs. and a line break or tab as a space', () => {
+    expect(runsOf('₹500 off\r\nfor ₹ 2\tmonths\n')).toEqual([
+      { font: BASE_FONT, text: 'Rs. 500 off for Rs. 2 months ' },
+    ]);
+  });
+
   it('turns a letter no font here has into a question mark', () => {
     expect(runsOf('Li 李')).toEqual([{ font: BASE_FONT, text: 'Li ?' }]);
     expect(runsOf('a😀b')).toEqual([{ font: BASE_FONT, text: 'a?b' }]);

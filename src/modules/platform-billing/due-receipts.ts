@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
+import { ErrorCode } from '../../common/http/error-codes.js';
 import { newId } from '../../common/ids/ids.js';
 import { AppConfig } from '../../config/app-config.js';
 import type { Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose, type FileLinks } from '../../platform/files/index.js';
-import { InstitutionDirectory } from '../../platform/tenancy/index.js';
+import { InstitutionDirectory, SocietyDeletionRecords } from '../../platform/tenancy/index.js';
 import type { DueRow } from './due.repository.js';
 import { receiptIssuedAt, requirePaid } from './due.rules.js';
 import { renderPlatformReceipt } from './platform-receipt.pdf.js';
@@ -18,16 +19,21 @@ export class DueReceipts {
   constructor(
     private readonly files: FileDirectory,
     private readonly institutions: InstitutionDirectory,
+    private readonly deletions: SocietyDeletionRecords,
     private readonly config: AppConfig,
   ) {}
 
   /**
    * Links to look at the receipt and to save it, in the caller's transaction, which names the due's Institution. 409
-   * `INVALID_STATE` for a due that is not Paid; 404 once the receipt is taken back.
+   * `INVALID_STATE` for a due that is not Paid, or once the Society's data is being deleted (the receipt is a file of
+   * the Society's, and none is added to those being removed); 404 once the receipt is taken back.
    */
   async links(tx: Tx, due: DueRow): Promise<FileLinks> {
     requirePaid(due.due_status);
     if (due.receipt_withdrawn_at !== null) throw AppException.notFound();
+    if (!(await this.deletions.holdBeforePurge(tx, due.society_id))) {
+      throw AppException.conflict(ErrorCode.INVALID_STATE);
+    }
     const names = (await this.institutions.names(tx, [due.institution_id])).get(due.institution_id);
     const { env } = this.config;
     const bytes = await renderPlatformReceipt({

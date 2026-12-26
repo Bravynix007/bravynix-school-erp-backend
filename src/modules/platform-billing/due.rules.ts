@@ -30,7 +30,10 @@ export function requirePeriod(periodStartDate: string, periodEndDate: string): v
   }
 }
 
-/** Only a due that is still Due can be edited, paid or cancelled: Paid and Cancelled are final, else 409 `INVALID_STATE`. */
+/**
+ * Only a due that is still Due can be edited, paid or cancelled, else 409 `INVALID_STATE`. A Paid due changes only by a
+ * correction or an undo of its payment; Cancelled is final.
+ */
 export function requireDue(status: number): void {
   if (status !== DueStatus.Due) throw AppException.conflict(ErrorCode.INVALID_STATE);
 }
@@ -56,9 +59,12 @@ export function hasReceipt(due: {
   return due.due_status === DueStatus.Paid && due.receipt_withdrawn_at === null;
 }
 
-/** Money cannot have arrived tomorrow: the paid date is today (India) or earlier, else 400 on `paidDate`. */
-export function requirePaidByToday(paidDate: string, today: string): void {
-  if (paidDate > today) {
+/**
+ * Money cannot have arrived after it was recorded: the paid date is `lastDay` (India) or earlier, else 400 on
+ * `paidDate`. That is today when a due is marked paid, and the day on its receipt when the payment is corrected.
+ */
+export function requirePaidBy(paidDate: string, lastDay: string): void {
+  if (paidDate > lastDay) {
     throw AppException.validation([fieldError('paidDate', FieldErrorCode.OUT_OF_RANGE)]);
   }
 }

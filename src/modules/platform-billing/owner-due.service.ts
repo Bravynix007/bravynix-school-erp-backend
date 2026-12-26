@@ -45,20 +45,37 @@ export class OwnerDueService {
   async get(principal: Principal, dueId: string): Promise<OwnerDue> {
     const { tenant } = await this.scope.forPrincipal(principal);
     return this.database.transaction(tenant, async (tx) => {
-      const row = await this.dues.find(tx, dueId);
-      if (!row) throw AppException.notFound();
+      const row = await this.mustFind(tx, dueId);
       return ownerDue(row, await this.namesOf(tx, [row]));
     });
   }
 
   /** BIL-04: links to the receipt of a Paid due; 404 also once BravyNix has taken it back. */
   async receipt(principal: Principal, dueId: string): Promise<FileLinks> {
+    return this.onDue(principal, dueId, (tx, row) => this.receipts.links(tx, row));
+  }
+
+  /**
+   * Runs `work` on a due of the Owner's Society, in a transaction that names the due's own Institution: the Owner's
+   * tenant holds only the active ones, and a school that was deactivated still has its receipts. 404 for any other due.
+   */
+  private async onDue<Result>(
+    principal: Principal,
+    dueId: string,
+    work: (tx: Tx, due: DueRow) => Promise<Result>,
+  ): Promise<Result> {
     const { tenant } = await this.scope.forPrincipal(principal);
-    return this.database.transaction(tenant, async (tx) => {
-      const row = await this.dues.find(tx, dueId);
-      if (!row) throw AppException.notFound();
-      return this.receipts.links(tx, row);
-    });
+    const known = await this.database.transaction(tenant, (tx) => this.mustFind(tx, dueId));
+    return this.database.transaction(
+      { ...tenant, institutionIds: [known.institution_id] },
+      async (tx) => work(tx, await this.mustFind(tx, dueId)),
+    );
+  }
+
+  private async mustFind(tx: Tx, dueId: string): Promise<DueRow> {
+    const row = await this.dues.find(tx, dueId);
+    if (!row) throw AppException.notFound();
+    return row;
   }
 
   private namesOf(tx: Tx, rows: readonly DueRow[]) {

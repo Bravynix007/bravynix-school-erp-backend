@@ -999,6 +999,20 @@ describe('DueService', () => {
       );
     });
 
+    it('refuses a payment date after the day on the receipt, which is the India day it was marked paid', async () => {
+      // 23:30 UTC on the 29th is 05:00 on the 30th in India.
+      const early = paidDue({ paid_marked_at: new Date('2026-10-29T23:30:00.000Z') });
+      const t = arrangeDue(early);
+      const error = await refusal(
+        t.service.correctPayment(admin, 'due-1', correction({ paidDate: '2026-10-31' })),
+      );
+      expect([error.status, error.options.errors]).toEqual([
+        400,
+        [expect.objectContaining({ field: 'paidDate', code: 'OUT_OF_RANGE' })],
+      ]);
+      expect(t.update).not.toHaveBeenCalled();
+    });
+
     it('writes nothing for the same payment, and refuses a payment date after today', async () => {
       const same = arrangeDue(paidDue());
       await same.service.correctPayment(

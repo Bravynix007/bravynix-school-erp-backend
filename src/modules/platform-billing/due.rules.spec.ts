@@ -8,7 +8,7 @@ import {
   requireDue,
   requirePaid,
   requireNotes,
-  requirePaidByToday,
+  requirePaidBy,
   requirePeriod,
   rupees,
 } from './due.rules.js';
@@ -162,14 +162,14 @@ describe('requirePaid', () => {
   );
 });
 
-describe('requirePaidByToday', () => {
-  it('takes today and any day before it', () => {
-    expect(() => requirePaidByToday('2026-11-01', '2026-11-01')).not.toThrow();
-    expect(() => requirePaidByToday('2026-05-10', '2026-11-01')).not.toThrow();
+describe('requirePaidBy', () => {
+  it('takes the last day and any day before it', () => {
+    expect(() => requirePaidBy('2026-11-01', '2026-11-01')).not.toThrow();
+    expect(() => requirePaidBy('2026-05-10', '2026-11-01')).not.toThrow();
   });
 
-  it('refuses a day to come with 400 OUT_OF_RANGE on paidDate', () => {
-    const error = refusal(() => requirePaidByToday('2026-11-02', '2026-11-01'));
+  it('refuses a later day with 400 OUT_OF_RANGE on paidDate', () => {
+    const error = refusal(() => requirePaidBy('2026-11-02', '2026-11-01'));
     expect(error.status).toBe(400);
     expect(fields(error)).toEqual([['paidDate', 'OUT_OF_RANGE']]);
   });
