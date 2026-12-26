@@ -194,7 +194,7 @@ describe('HomeService', () => {
     vi.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
-  it('gives an Owner the shared cards and the tiles, and the next 5 events without holidays', async () => {
+  it('gives an Owner the shared cards and the tiles, and the next 5 events and holidays', async () => {
     const { service, scope, events } = build();
     const result = await service.read(principal(RoleCode.SocietyOwner), {
       institutionId: INSTITUTION,
@@ -211,10 +211,10 @@ describe('HomeService', () => {
     expect(data.unreadCount).toBe(3);
     expect((data.upcomingEvents as { id: string }[]).map((e) => e.id)).toEqual([
       '1',
+      'h',
       '2',
       '3',
       '4',
-      '5',
     ]);
     expect(data.tiles).toEqual({
       totalStudents: 30,

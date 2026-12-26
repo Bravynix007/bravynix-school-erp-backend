@@ -122,7 +122,7 @@ export class HomeService {
     };
   }
 
-  /** The events with a day in the next year, not holidays, earliest first. */
+  /** The events and holidays with a day in the next year that the caller reads (EVT-01), earliest first. */
   private async upcomingEvents(
     principal: Principal,
     query: HomeQueryDto,
@@ -135,7 +135,7 @@ export class HomeService {
         ? { institutionId: query.institutionId }
         : { studentId: query.studentId }),
     });
-    return found.data.filter((event) => !event.isHoliday);
+    return found.data;
   }
 
   /** The Owner's and the Admin's cards: three tiles, what to follow up, the latest admissions and the four charts. */
