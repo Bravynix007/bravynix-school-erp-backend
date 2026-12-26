@@ -35,6 +35,13 @@ export interface PlacedStudent {
   lastName: string | null;
   photoFileId: string | null;
 }
+/** Students placed, on one of the days from `from` to `to`, in one of these classes. */
+export interface PlacementFilter {
+  classIds: ReadonlySet<string>;
+  from: string;
+  to: string;
+}
+
 export type StudentChanges = Updateable<StudentsTable>;
 export type PlacementChanges = Updateable<StudentSectionPlacementsTable>;
 export type EnrolmentChanges = Updateable<StudentEnrolmentsTable>;
@@ -117,20 +124,43 @@ const SORT_COLUMN = {
 } as const;
 
 /** Queries on the student tables; every one runs in the caller's transaction, under row-level security. */
+/** Whether student `s` is one the filter describes: a placement on the days, still on the roll then. */
+function isPlaced(
+  eb: ExpressionBuilder<Database & { g: StudentGuardiansTable; s: StudentsTable }, 'g' | 's'>,
+  { classIds, from, to }: PlacementFilter,
+) {
+  return eb.exists(
+    eb
+      .selectFrom('student_section_placements as p')
+      .innerJoin('student_enrolments as e', 'e.id', 'p.student_enrolment_id')
+      .select(sql.lit(1).as('one'))
+      .whereRef('e.student_id', '=', 's.id')
+      .where('e.status', '=', 1)
+      .where('p.start_date', '<=', to)
+      .where((on) => on.or([on('p.end_date', 'is', null), on('p.end_date', '>=', from)]))
+      .where((on) => on.or([on('e.left_date', 'is', null), on('e.left_date', '>=', from)]))
+      .where('p.class_id', 'in', [...classIds]),
+  );
+}
+
 @Injectable()
 export class StudentRepository {
   /**
    * The people with an active login as a guardian of an active student, each once: of one Institution, or of the
    * whole Society for none. With `placed` only guardians of a student placed, on one of the days from `from` to `to`,
-   * in one of those classes. Read under the caller's row-level security.
+   * in one of those classes. `except` leaves out the students it describes in the same way (not their parents, who
+   * may have another child). Read under the caller's row-level security.
    */
   async guardianUserIds(
     tx: Tx,
     institutionId: string | null,
-    placed: { classIds: ReadonlySet<string>; from: string; to: string } | null,
+    placed: PlacementFilter | null,
     reachableOnly = false,
+    except: { institutionId: string | null; placed: PlacementFilter | null } | null = null,
   ): Promise<string[]> {
     if (placed?.classIds.size === 0) return [];
+    // No class is made from the ones named, so it describes nobody.
+    const leftOut = except?.placed?.classIds.size === 0 ? null : except;
     if (reachableOnly) {
       // The Institution's students section is asked once: it is the same answer for every child.
       if (institutionId === null)
@@ -147,23 +177,16 @@ export class StudentRepository {
       .where('s.status', '=', 1)
       .$if(reachableOnly, (query) => query.where('s.access_blocked_at', 'is', null))
       .$if(institutionId !== null, (query) => query.where('s.institution_id', '=', institutionId))
-      .$if(placed !== null, (query) =>
+      .$if(placed !== null, (query) => query.where((eb) => isPlaced(eb, placed!)))
+      .$if(leftOut !== null, (query) =>
         query.where((eb) =>
-          eb.exists(
-            eb
-              .selectFrom('student_section_placements as p')
-              .innerJoin('student_enrolments as e', 'e.id', 'p.student_enrolment_id')
-              .select(sql.lit(1).as('one'))
-              .whereRef('e.student_id', '=', 's.id')
-              .where('e.status', '=', 1)
-              .where('p.start_date', '<=', placed!.to)
-              .where((on) =>
-                on.or([on('p.end_date', 'is', null), on('p.end_date', '>=', placed!.from)]),
-              )
-              .where((on) =>
-                on.or([on('e.left_date', 'is', null), on('e.left_date', '>=', placed!.from)]),
-              )
-              .where('p.class_id', 'in', [...placed!.classIds]),
+          eb.not(
+            eb.and([
+              ...(leftOut!.institutionId === null
+                ? []
+                : [eb('s.institution_id', '=', leftOut!.institutionId)]),
+              ...(leftOut!.placed === null ? [] : [isPlaced(eb, leftOut!.placed)]),
+            ]),
           ),
         ),
       )

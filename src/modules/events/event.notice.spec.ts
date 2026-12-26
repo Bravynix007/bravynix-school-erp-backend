@@ -80,4 +80,19 @@ describe('eventNotice', () => {
       /inst-1|society-1|Prizes/,
     );
   });
+
+  it('tells a cancelled holiday under its own key, with its days and no screen to open', () => {
+    const notice = eventNotice(
+      { ...row, version: 4, is_holiday: true, venue: 'Main Hall' },
+      'cancelled',
+      ['a'],
+    );
+    expect(notice).toMatchObject({
+      sourceKey: 'event:event-1:v4:cancelled',
+      occurredAt: row.updated_at,
+      title: 'Holiday cancelled: Annual Day',
+      body: 'The holiday on 22 Dec 2026 to 24 Dec 2026 is cancelled for your child.',
+      target: null,
+    });
+  });
 });

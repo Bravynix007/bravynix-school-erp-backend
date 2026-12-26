@@ -75,4 +75,31 @@ describe('PeopleEventPeople', () => {
     expect(await t.people.childPlaces(tx, 'student-1', days)).toBe(spans);
     expect(t.placementSpans).toHaveBeenCalledWith(tx, 'student-1', days.from, days.to);
   });
+
+  it('names who loses a deleted holiday: everyone it kept at home', async () => {
+    const t = build();
+    const before = { institutionId: 'inst-1', predefinedClassIds: ['p-1'], days };
+    expect(await t.people.parentsLosingHoliday(tx, before, null)).toEqual(['parent-1']);
+    expect(t.guardianUserIds).toHaveBeenCalledWith(
+      tx,
+      'inst-1',
+      { classIds: new Set(['class-1']), ...days },
+      false,
+      null,
+    );
+  });
+
+  it('leaves out the students the changed holiday still keeps at home', async () => {
+    const t = build();
+    const later = { from: '2026-11-20', to: '2026-11-20' };
+    await t.people.parentsLosingHoliday(
+      tx,
+      { institutionId: null, predefinedClassIds: [], days },
+      { institutionId: 'inst-1', predefinedClassIds: ['p-1'], days: later },
+    );
+    expect(t.guardianUserIds).toHaveBeenCalledWith(tx, null, null, false, {
+      institutionId: 'inst-1',
+      placed: { classIds: new Set(['class-1']), ...later },
+    });
+  });
 });

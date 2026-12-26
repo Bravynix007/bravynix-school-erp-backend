@@ -116,6 +116,11 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
       // the worker drains the queue
     }
   };
+  /** Sends a change to an event as the Owner and lets the worker tell people of it. */
+  const changeEvent = async (path: string, send: object, method: 'patch' | 'post' = 'patch') => {
+    succeeded(await api(method, `/v1/events/${path}`, owner.token, send), 200, 'change');
+    await drain();
+  };
   const inbox = async (token: string) => {
     const tabs = await Promise.all(
       [2, 3, 4].map((tab) =>
@@ -403,6 +408,69 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
       expect(refused.status).toBe(400);
       await drain();
       expect((await inbox(tokens.teacher!)).length).toBe(before);
+    });
+
+    /** A holiday some weeks ahead, so it is not over whenever the test runs. */
+    const ahead = { startDate: '2027-01-14', endDate: '2027-01-14', durationLabel: '1 Day' };
+    it('tells the parents of a class taken off a holiday that it is cancelled, and the others of the update', async () => {
+      const made = await create(
+        holiday({ ...ahead, title: 'Sports', holidayPredefinedClassIds: [classTen, classNine] }),
+      );
+      await changeEvent(made.id, { version: 1, holidayPredefinedClassIds: [classTen] });
+      expect(await reached('Holiday cancelled: Sports')).toEqual(['parent-both', 'parent-nine']);
+      expect(await reached('Updated: Sports')).toEqual(['firstAdmin', 'parent-ten', 'teacher']);
+      const [item] = (await inbox(tokens['parent-nine']!)).filter((i) =>
+        i.title.startsWith('Holiday cancelled'),
+      );
+      expect(item).toMatchObject({
+        body: 'The holiday on 14 Jan 2027 is cancelled for your child.',
+        category: 3,
+        target: null,
+      });
+    });
+
+    it('sends only the update, with the new days, when a holiday moves', async () => {
+      const made = await create(holiday({ ...ahead, title: 'Sports' }));
+      await changeEvent(made.id, { version: 1, startDate: '2027-01-21', endDate: '2027-01-21' });
+      expect(await reached('Holiday cancelled: Sports')).toEqual([]);
+      expect(await reached('Updated: Sports')).toEqual([
+        'firstAdmin',
+        'parent-both',
+        'parent-nine',
+        'parent-ten',
+        'teacher',
+      ]);
+    });
+
+    it('tells every parent who was told of a deleted holiday, once', async () => {
+      const made = await create(holiday({ ...ahead, title: 'Sports' }));
+      succeeded(await api('delete', `/v1/events/${made.id}`, owner.token), 200, 'delete');
+      await drain();
+      expect(await reached('Holiday cancelled: Sports')).toEqual([
+        'parent-both',
+        'parent-nine',
+        'parent-ten',
+      ]);
+      expect(
+        (await inbox(tokens['parent-both']!)).filter((i) =>
+          i.title.startsWith('Holiday cancelled'),
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('tells only the schools a Society holiday leaves, and nobody when a holiday widens to the Society', async () => {
+      const wide = await create(
+        holiday({ ...ahead, title: 'Founders', scope: 1, institutionId: undefined }),
+      );
+      await changeEvent(`${wide.id}/scope`, { version: 1, scope: 2, institutionId: first }, 'post');
+      // The parent of two children loses it for the one in the second Institution.
+      expect(await reached('Holiday cancelled: Founders')).toEqual([
+        'parent-both',
+        'parent-second',
+      ]);
+      const narrow = await create(holiday({ ...ahead, title: 'Sports' }));
+      await changeEvent(`${narrow.id}/scope`, { version: 1, scope: 1 }, 'post');
+      expect(await reached('Holiday cancelled: Sports')).toEqual([]);
     });
 
     it('sends the push with the title and the days only', async () => {

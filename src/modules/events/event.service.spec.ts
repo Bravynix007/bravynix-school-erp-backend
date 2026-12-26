@@ -1,5 +1,6 @@
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
+import { FixedClock } from '../../common/time/clock.js';
 import type { AuditService } from '../../platform/audit/index.js';
 import type { DatabaseService, TenantContext, Tx } from '../../platform/database/index.js';
 import type { FileDirectory } from '../../platform/files/index.js';
@@ -149,6 +150,7 @@ function build(current: EventRow | null = event(), currentClasses: string[] = []
     .mockResolvedValue(['parent-1', 'staff-2']);
   const childTenant = vi.fn<ChildContexts['of']>().mockResolvedValue(childContext);
   const childPlaces = vi.fn<EventPeople['childPlaces']>().mockResolvedValue([]);
+  const parentsLosingHoliday = vi.fn<EventPeople['parentsLosingHoliday']>().mockResolvedValue([]);
   const forPlaces = vi
     .fn<(tx: Tx, rows: EventRow[]) => Promise<EventRow[]>>()
     .mockImplementation((_tx, rows) => Promise.resolve(rows));
@@ -168,10 +170,11 @@ function build(current: EventRow | null = event(), currentClasses: string[] = []
     } as unknown as PersonDirectory,
     { record } as unknown as AuditService,
     { notify } as unknown as Notifications,
-    { staffUserIds, parentUserIds, childPlaces } as unknown as EventPeople,
+    { staffUserIds, parentUserIds, childPlaces, parentsLosingHoliday } as unknown as EventPeople,
     { of: childTenant } as unknown as ChildContexts,
     { requireUploaded, publicUrls, institutionOf } as unknown as FileDirectory,
     { forPlaces } as unknown as HolidayCalendar,
+    new FixedClock('2026-12-01T04:30:00.000Z'),
   );
   return {
     service,
@@ -192,6 +195,7 @@ function build(current: EventRow | null = event(), currentClasses: string[] = []
     parentUserIds,
     childTenant,
     childPlaces,
+    parentsLosingHoliday,
     forPlaces,
     requireUploaded,
     publicUrls,
@@ -937,10 +941,134 @@ describe('EventService, the notice to the audience', () => {
     expect(same.notify).not.toHaveBeenCalled();
   });
 
-  it('tells nobody of a deactivated event or a moved scope', async () => {
+  it('tells nobody of a deactivated event or a moved scope that was no holiday', async () => {
     const { service, notify } = build();
     await service.deactivate(owner, 'event-1');
     await service.changeScope(owner, 'event-1', { version: 1, scope: 1 });
     expect(notify).not.toHaveBeenCalled();
+  });
+});
+
+/** The notices among those sent that tell of a cancelled holiday. */
+const cancellations = (notify: ReturnType<typeof build>['notify']) =>
+  notify.mock.calls
+    .map(([, notice]) => notice)
+    .filter((notice) => notice.title.startsWith('Holiday cancelled'));
+
+describe('EventService, the notice of a cancelled holiday', () => {
+  const holiday = (fields: Partial<EventRow> = {}) =>
+    event({
+      is_holiday: true,
+      holiday_type: 1,
+      holiday_for_students: true,
+      title: 'Annual Day',
+      ...fields,
+    });
+  const reach = { institutionId: 'inst-1', predefinedClassIds: ['c9', 'c10'], days };
+
+  function holidayOfTwoClasses(fields: Partial<EventRow> = {}) {
+    const built = build(holiday(fields), ['c9', 'c10']);
+    built.parentsLosingHoliday.mockResolvedValue(['parent-9', 'person-1']);
+    return built;
+  }
+
+  it('tells the parents of a deleted holiday, but not the person who deleted it, and links nowhere', async () => {
+    const { service, notify, parentsLosingHoliday } = holidayOfTwoClasses();
+    await service.deactivate(owner, 'event-1');
+    expect(parentsLosingHoliday).toHaveBeenCalledWith(expect.anything(), reach, null);
+    expect(cancellations(notify)).toEqual([
+      expect.objectContaining({
+        title: 'Holiday cancelled: Annual Day',
+        body: 'The holiday on 22 Dec 2026 to 24 Dec 2026 is cancelled for your child.',
+        sourceKey: 'event:event-1:v2:cancelled',
+        institutionId: 'inst-1',
+        target: null,
+        receivers: [{ userId: 'parent-9' }],
+      }),
+    ]);
+  });
+
+  it('tells the parents whose class a change takes off, apart from the update to the others', async () => {
+    const { service, notify, parentsLosingHoliday } = holidayOfTwoClasses();
+    await service.update(owner, 'event-1', edit({ holidayPredefinedClassIds: ['c10'] }));
+    expect(parentsLosingHoliday).toHaveBeenCalledWith(expect.anything(), reach, {
+      ...reach,
+      predefinedClassIds: ['c10'],
+    });
+    expect(notify.mock.calls.map(([, notice]) => notice.sourceKey)).toEqual([
+      'event:event-1:v2',
+      'event:event-1:v2:cancelled',
+    ]);
+  });
+
+  it('asks who is still off on the new days of a holiday that moves', async () => {
+    const { service, parentsLosingHoliday } = holidayOfTwoClasses();
+    await service.update(
+      owner,
+      'event-1',
+      edit({ startDate: '2026-12-28', endDate: '2026-12-30' }),
+    );
+    expect(parentsLosingHoliday).toHaveBeenCalledWith(expect.anything(), reach, {
+      ...reach,
+      days: { from: '2026-12-28', to: '2026-12-30' },
+    });
+  });
+
+  it('asks with no holiday left once it stops being one for students', async () => {
+    const students = holidayOfTwoClasses({ holiday_for_staff: true });
+    await students.service.update(
+      owner,
+      'event-1',
+      edit({ holidayForStudents: false, holidayPredefinedClassIds: [] }),
+    );
+    expect(students.parentsLosingHoliday).toHaveBeenCalledWith(expect.anything(), reach, null);
+    const none = holidayOfTwoClasses();
+    await none.service.update(owner, 'event-1', edit({ isHoliday: false }));
+    expect(none.parentsLosingHoliday).toHaveBeenCalledWith(expect.anything(), reach, null);
+  });
+
+  it('says nothing of the day off to anyone when only the audience of the notices changes', async () => {
+    const { service, parentsLosingHoliday } = holidayOfTwoClasses();
+    await service.update(owner, 'event-1', edit({ audience: 3 }));
+    // The students still have the day off, so nobody loses it.
+    expect(parentsLosingHoliday).toHaveBeenCalledWith(expect.anything(), reach, reach);
+  });
+
+  it('tells the other schools when a Society holiday moves to one Institution', async () => {
+    const { service, parentsLosingHoliday, notify } = holidayOfTwoClasses({
+      scope: 1,
+      institution_id: null,
+    });
+    await service.changeScope(owner, 'event-1', {
+      version: 1,
+      scope: 2,
+      institutionId: 'inst-1',
+    });
+    expect(parentsLosingHoliday).toHaveBeenCalledWith(
+      expect.anything(),
+      { ...reach, institutionId: null },
+      reach,
+    );
+    expect(cancellations(notify)).toEqual([expect.objectContaining({ institutionId: null })]);
+  });
+
+  it.each([
+    ['an event that was no holiday', event()],
+    ['a holiday for staff alone', holiday({ holiday_for_students: false })],
+    ['a holiday that parents were not told of', holiday({ audience: 3 })],
+    ['a holiday that is over', holiday({ start_date: '2026-11-02', end_date: '2026-11-30' })],
+  ])('tells nothing for %s', async (_name, current) => {
+    const { service, parentsLosingHoliday, notify } = build(current);
+    await service.deactivate(owner, 'event-1');
+    expect(parentsLosingHoliday).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it('still tells of a holiday on its last day', async () => {
+    const { service, parentsLosingHoliday } = build(
+      holiday({ start_date: '2026-11-30', end_date: '2026-12-01' }),
+    );
+    await service.deactivate(owner, 'event-1');
+    expect(parentsLosingHoliday).toHaveBeenCalled();
   });
 });
