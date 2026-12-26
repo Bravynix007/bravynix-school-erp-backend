@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { BASE_FONT, fontFileOf, runsOf, type ScriptFont } from './pdf-fonts.js';
+import { BASE_FONT, fontFileOf, runsOf, type ScriptFont, printsWhole } from './pdf-fonts.js';
 
 const SCRIPTS: ScriptFont[] = [
   'latinExt',
@@ -100,5 +100,18 @@ describe('the fonts of a PDF', () => {
   it('turns a letter no font here has into a question mark', () => {
     expect(runsOf('Li 李')).toEqual([{ font: BASE_FONT, text: 'Li ?' }]);
     expect(runsOf('a😀b')).toEqual([{ font: BASE_FONT, text: 'a?b' }]);
+  });
+});
+
+describe('printsWhole', () => {
+  it.each(['12 MG Road?', 'Rao – “Sharma” ₹5', 'Āśā\tಆಶಾ\nಕ್\u200dಷ', ''])(
+    'is true of %j',
+    (text) => {
+      expect(printsWhole(text)).toBe(true);
+    },
+  );
+
+  it.each(['Road 🏫', '中央路', 'Ñ مكتب'])('is false of %j', (text) => {
+    expect(printsWhole(text)).toBe(false);
   });
 });

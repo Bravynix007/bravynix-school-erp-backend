@@ -1,6 +1,7 @@
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
 import { newId } from '../../src/common/ids/ids.js';
+import { ReceiptContacts } from '../../src/modules/platform-billing/receipt-contacts.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -92,14 +93,19 @@ describe('the contact details printed on a receipt', () => {
   });
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     await forget();
     await clearLoginState(ownerDb);
     await kit.cleanup(ownerDb);
     await fixtures.cleanup();
   });
 
-  const updates = async () =>
-    (await readAuditRows(ownerDb, sql`action = 'receipt_contacts.update'`)).length;
+  const auditRows = () =>
+    readAuditRows<{ id: string; old_values: unknown; new_values: unknown }>(
+      ownerDb,
+      sql`action = 'receipt_contacts.update'`,
+    );
+  const updates = async () => (await auditRows()).length;
   const read = async () => (await api('get', PATH, admin)).body.data as unknown as Contacts;
   const save = (body: object, token = admin) => api('put', PATH, token, body);
   const saved = async (details: object) =>
@@ -130,6 +136,17 @@ describe('the contact details printed on a receipt', () => {
     );
     return id;
   };
+
+  /** The saved row, read past row-level security. */
+  const stored = () =>
+    ownerDb.transaction().execute(async (tx) => {
+      await sql`alter table receipt_contacts no force row level security`.execute(tx);
+      const { rows } = await sql<{ email: string | null; version: number }>`
+        select email, version from receipt_contacts
+      `.execute(tx);
+      await sql`alter table receipt_contacts force row level security`.execute(tx);
+      return rows[0];
+    });
 
   /** What the due keeps, read past row-level security. */
   const kept = (id: string) =>
@@ -166,6 +183,42 @@ describe('the contact details printed on a receipt', () => {
     await saved(first);
     expect((await read()).version).toBe(configured.version + 1);
     expect(await updates()).toBe(before + 1);
+  });
+
+  it('records the configured details as what the first save replaced', async () => {
+    const { email, phone, address } = await read();
+    // Entries of earlier runs stay in the log.
+    const earlier = new Set((await auditRows()).map((row) => row.id));
+    await saved(first);
+    expect((await auditRows()).filter((row) => !earlier.has(row.id))).toMatchObject([
+      { old_values: { email, phone, address }, new_values: first },
+    ]);
+  });
+
+  it('takes a change of one detail alone', async () => {
+    await saved(first);
+    const moved = { ...first, address: '4 Church Street' };
+    await saved(moved);
+    expect(await read()).toMatchObject(moved);
+  });
+
+  it('are saved once when two saves carry one version', async () => {
+    const contacts = t.app.get(ReceiptContacts);
+    const write = contacts.save.bind(contacts);
+    // Holds the winner between its read and its write, so the other save arrives in between.
+    vi.spyOn(contacts, 'save').mockImplementation(async (...args) => {
+      await new Promise((resume) => setTimeout(resume, 200));
+      return write(...args);
+    });
+    const { version } = await read();
+    const answers = await Promise.all(
+      [first, second].map((details) => save({ ...details, version })),
+    );
+    expect(answers.map(answered).toSorted()).toEqual([
+      [200, 'OK'],
+      [409, 'VERSION_CONFLICT'],
+    ]);
+    expect((await read()).version).toBe(version + 1);
   });
 
   it('refuses a detail that is not one, and anyone but Super Admin', async () => {
@@ -223,18 +276,23 @@ describe('the contact details printed on a receipt', () => {
   });
 
   it('are read and changed by nobody but Super Admin in the database', async () => {
+    await saved(first);
+    const before = await stored();
     const database = t.app.get(DatabaseService);
     const seen = await database.transaction(
       { personId: owner.person, roleCode: 2, societyId, institutionIds: [institutionId] },
       async (tx) => ({
         read: await tx.selectFrom('receipt_contacts').select('id').execute(),
-        changed: await tx
-          .updateTable('receipt_contacts')
-          .set({ email: 'owner@school.test' })
-          .returning('id')
-          .execute(),
+        // No `returning`: that would be held back by the select policy and hide a missing update policy.
+        changed: (
+          await tx
+            .updateTable('receipt_contacts')
+            .set({ email: 'owner@school.test' })
+            .executeTakeFirst()
+        ).numUpdatedRows,
       }),
     );
-    expect(seen).toEqual({ read: [], changed: [] });
+    expect(seen).toEqual({ read: [], changed: 0n });
+    expect(await stored()).toEqual(before);
   });
 });

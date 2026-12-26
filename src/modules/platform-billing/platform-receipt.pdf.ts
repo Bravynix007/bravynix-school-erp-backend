@@ -15,7 +15,11 @@ const RIGHT = 539;
 const LABEL_WIDTH = 150;
 const LOGO_SIZE = 56;
 
-/** Who the receipt is from, as the deployment is set up. A part that is not set is not printed. */
+/**
+ * Who the receipt is from. The name is the deployment's (`RECEIPT_ISSUER_NAME`). The email, phone and address are what
+ * the due kept when its receipt was issued; `RECEIPT_ISSUER_EMAIL`, `_PHONE` and `_ADDRESS` print only until details
+ * are saved in the console. A part that is not set is not printed.
+ */
 export interface ReceiptIssuer {
   name: string;
   phone?: string;

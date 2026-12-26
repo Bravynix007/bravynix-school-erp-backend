@@ -64,6 +64,7 @@ describe('the body of PLT-75', () => {
     { phone: '+91 90000 00000' },
     { phone: '(080) 2345-6789' },
     { address: '12 MG Road, Bengaluru 560001' },
+    { address: '#12, ₹ Complex – 2nd floor\nಎಂ.ಜಿ. ರಸ್ತೆ, मैसूर' },
   ])('takes %o', async (fields) => {
     await expect(refused(fields)).resolves.toEqual([]);
   });
@@ -82,6 +83,8 @@ describe('the body of PLT-75', () => {
     ['address', ''],
     ['address', '   '],
     ['address', 'a'.repeat(201)],
+    ['address', '12 MG Road 🏫'],
+    ['address', '中央路 12'],
   ])('refuses %s of %o', async (property, value) => {
     await expect(refused({ [property]: value })).resolves.toEqual([property]);
   });

@@ -165,8 +165,9 @@ export const envSchema = z
       .transform((value) => value === 'true'),
 
     /**
-     * Who a platform receipt is from (PRD 9.3). A part left empty is not printed. The phone and the address are set by
-     * the deployment, not in the repository.
+     * Who a platform receipt is from (PRD 9.3). A part left empty is not printed. The email, phone and address print
+     * only until details are saved in the console (PLT-75); from then the saved ones do. A phone or address is never
+     * put in the repository.
      */
     RECEIPT_ISSUER_NAME: z.string().min(1).default('Bravynix'),
     RECEIPT_ISSUER_EMAIL: z.email().default('support@bravynix.com'),
