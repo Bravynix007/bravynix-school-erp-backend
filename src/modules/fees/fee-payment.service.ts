@@ -23,6 +23,7 @@ import { FeeAccountAccess } from './fee-account-access.js';
 import { FeeAccountPaid } from './fee-account-paid.js';
 import { FeeAccountRepository, type FeeAccountRow } from './fee-account.repository.js';
 import { FeePeople } from './fee-people.js';
+import { FeeReceiptHead } from './fee-receipt-head.js';
 import type { RecordPaymentDto } from './fee-payment.dto.js';
 import { needsReference, paidDateProblem } from './fee-payment.rules.js';
 import { paymentRecordedNotice } from './fee-reminder.notice.js';
@@ -55,6 +56,7 @@ export class FeePaymentService {
     private readonly classes: ClassDirectory,
     private readonly sections: SectionDirectory,
     private readonly files: FileDirectory,
+    private readonly head: FeeReceiptHead,
     private readonly numbers: NumberSequenceService,
     private readonly idempotency: IdempotencyService,
     private readonly audit: AuditService,
@@ -142,9 +144,10 @@ export class FeePaymentService {
       institutionCode: institution.code,
       yearLabel,
     });
+    const head = await this.head.of(tx, account.institution_id);
     const paidAfter = toCents(account.paid_amount) + amount;
     const snapshot: ReceiptSnapshot = {
-      institution: { name: institution.name, code: institution.code },
+      institution: { name: institution.name, code: institution.code, ...head.lines },
       student: await this.studentOf(tx, account),
       academicYear: yearLabel,
       receiptNo,
@@ -170,6 +173,7 @@ export class FeePaymentService {
       note: body.note ?? null,
       proof_file_id: body.proofFileId ?? null,
       receipt_snapshot: JSON.stringify(snapshot),
+      logo_file_id: head.logoFileId,
       ...insertStamp(principal.personId),
     });
     const updated = await this.paid.set(tx, principal, account, paidAfter);

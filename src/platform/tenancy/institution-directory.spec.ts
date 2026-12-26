@@ -1,4 +1,5 @@
 import type { Tx } from '../database/index.js';
+import type { MasterReferences } from '../masters/index.js';
 import { InstitutionDirectory } from './institution-directory.js';
 import type { InstitutionRepository } from './institution.repository.js';
 import type { SocietyRepository } from './society.repository.js';
@@ -23,6 +24,7 @@ function build(institutions: [string, Ref][], societyStatus = 1) {
   const directory = new InstitutionDirectory(
     { refs } as unknown as InstitutionRepository,
     { refs: societyRefs } as unknown as SocietyRepository,
+    {} as MasterReferences,
   );
   return { directory, refs, societyRefs };
 }
@@ -81,6 +83,7 @@ const buildFind = (row: object | undefined, societyStatus = 1) => {
   return new InstitutionDirectory(
     { find } as unknown as InstitutionRepository,
     { find: societyFind } as unknown as SocietyRepository,
+    { cityName: () => Promise.resolve('Bengaluru') } as unknown as MasterReferences,
   );
 };
 
@@ -101,5 +104,32 @@ describe('InstitutionDirectory.find', () => {
     expect((await buildFind({ ...row, status: 0 }).find(tx, 'a'))!.active).toBe(false);
     expect((await buildFind(row, 0).find(tx, 'a'))!.active).toBe(false);
     expect(await buildFind(undefined).find(tx, 'a')).toBeUndefined();
+  });
+});
+
+describe('InstitutionDirectory.letterhead', () => {
+  const profile = {
+    logo_file_id: 'logo-1',
+    address_line_1: '12 Temple Road',
+    address_line_2: null,
+    city_id: 'city-1',
+    pincode: '560041',
+    country_code: '91',
+    phone_number: '9000000000',
+    telephone: null,
+  };
+
+  it('gives the logo, and the address and phone number as a page prints them', async () => {
+    expect(await buildFind(profile).letterhead(tx, 'a')).toEqual({
+      logoFileId: 'logo-1',
+      address: '12 Temple Road, Bengaluru 560041',
+      phone: '+91 90000 00000',
+    });
+  });
+
+  it('names no city for a profile without one, and is undefined when it cannot be seen', async () => {
+    const found = await buildFind({ ...profile, city_id: null }).letterhead(tx, 'a');
+    expect(found!.address).toBe('12 Temple Road, 560041');
+    expect(await buildFind(undefined).letterhead(tx, 'a')).toBeUndefined();
   });
 });

@@ -15,6 +15,7 @@ export class FeesExportTables implements OnModuleInit {
       { table: 'student_fee_account_lines', purge: 'delete' },
       { table: 'student_fee_instalments', purge: 'delete' },
       { table: 'fee_receipts', purge: 'delete' },
+      { table: 'fee_receipt_settings', purge: 'delete' },
     ]);
   }
 }

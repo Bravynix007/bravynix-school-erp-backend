@@ -1,7 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import type { Tx } from '../database/index.js';
+import { MasterReferences } from '../masters/index.js';
 import { InstitutionRepository } from './institution.repository.js';
+import { postalAddress, printedPhone, type Letterhead } from './letterhead.js';
 import { SocietyRepository } from './society.repository.js';
 
 /** An Institution as another module needs to know it. */
@@ -34,6 +36,7 @@ export class InstitutionDirectory {
   constructor(
     private readonly institutions: InstitutionRepository,
     private readonly societies: SocietyRepository,
+    private readonly masters: MasterReferences,
   ) {}
 
   async find(tx: Tx, id: string): Promise<InstitutionRef | undefined> {
@@ -46,6 +49,22 @@ export class InstitutionDirectory {
       name: institution.name,
       code: institution.code,
       active: institution.status === 1 && society?.status === 1,
+    };
+  }
+
+  /** The logo, address and phone number of the Institution's profile; `undefined` when the caller cannot see it. */
+  async letterhead(tx: Tx, id: string): Promise<Letterhead | undefined> {
+    const row = await this.institutions.find(tx, id);
+    if (!row) return undefined;
+    return {
+      logoFileId: row.logo_file_id,
+      address: postalAddress({
+        line1: row.address_line_1,
+        line2: row.address_line_2,
+        city: row.city_id === null ? undefined : await this.masters.cityName(tx, row.city_id),
+        pincode: row.pincode,
+      }),
+      phone: printedPhone(row.country_code, row.phone_number, row.telephone),
     };
   }
 

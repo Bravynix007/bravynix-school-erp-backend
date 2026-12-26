@@ -1,4 +1,5 @@
 import PDFDocument from 'pdfkit';
+import { JPEG, png } from '../../../test/support/images.js';
 import { plain, printedDate, settle } from '../../platform/pdf/index.js';
 import { receiptLines, renderReceiptPdf } from './fee-receipt.pdf.js';
 import type { ReceiptSnapshot } from './fee-receipt.snapshot.js';
@@ -53,10 +54,10 @@ describe('the receipt PDF (DDD 9.9)', () => {
       { label: 'Academic year', value: '2026-27' },
       { label: 'Payment mode', value: 'UPI' },
       { label: 'Reference', value: 'UPI-9921' },
-      { label: 'Amount received', value: 'Rs. 6000.00' },
-      { label: 'Total fee payable', value: 'Rs. 30000.00' },
-      { label: 'Total paid so far', value: 'Rs. 8000.00' },
-      { label: 'Balance', value: 'Rs. 22000.00' },
+      { label: 'Amount received', value: 'Rs. 6,000.00' },
+      { label: 'Total fee payable', value: 'Rs. 30,000.00' },
+      { label: 'Total paid so far', value: 'Rs. 8,000.00' },
+      { label: 'Balance', value: 'Rs. 22,000.00' },
     ]);
     const cash = receiptLines({ ...snapshot, paymentMode: 1, referenceNo: null });
     expect(cash.map((line) => line.label)).not.toContain('Reference');
@@ -172,6 +173,7 @@ describe('the receipt PDF (DDD 9.9)', () => {
     const pdf = await renderReceiptPdf(
       { ...snapshot, student: { ...snapshot.student, name: 'శ్రీనివాస్ Asha' } },
       null,
+      null,
       {},
     );
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
@@ -188,5 +190,36 @@ describe('the receipt PDF (DDD 9.9)', () => {
     );
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdf.toString('latin1')).not.toMatch(/NotoSans/);
+  });
+
+  it.each([
+    ['a JPEG logo', JPEG],
+    ['a PNG logo with transparency', png()],
+    ['a PNG logo without', png({ colorType: 2 })],
+  ])('draws %s at the head of the receipt', async (_name, logo) => {
+    const pdf = await renderReceiptPdf(snapshot, null, logo);
+    expect(pdf.toString('latin1')).toContain('/Subtype /Image');
+  });
+
+  it.each([
+    ['a WebP picture', Buffer.from('RIFF0000WEBPVP8 ')],
+    ['a damaged PNG', png({ lines: Buffer.alloc(3) })],
+  ])('makes the receipt without the logo when it is %s', async (_name, logo) => {
+    const pdf = await renderReceiptPdf(snapshot, null, logo);
+    expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(pdf.toString('latin1')).not.toContain('/Subtype /Image');
+  });
+
+  it('prints the address and phone number the receipt froze, with or without a logo', async () => {
+    const institution = {
+      ...snapshot.institution,
+      address: `12 Temple Road, ${'Jayanagar Fourth Block, '.repeat(8)}Bengaluru 560041`,
+      phone: '+91 90000 00000',
+    };
+    const bare = await renderReceiptPdf(snapshot, null);
+    for (const logo of [null, png()]) {
+      const pdf = await renderReceiptPdf({ ...snapshot, institution }, null, logo);
+      expect(pdf.length).toBeGreaterThan(bare.length);
+    }
   });
 });

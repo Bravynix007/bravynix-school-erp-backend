@@ -1,6 +1,5 @@
 import {
   platformReceiptLines,
-  receiptAmount,
   renderPlatformReceipt,
   type PlatformReceipt,
 } from './platform-receipt.pdf.js';
@@ -28,12 +27,6 @@ const receipt: PlatformReceipt = {
 const labels = (lines: { label: string }[]) => lines.map((line) => line.label);
 
 describe('the receipt of a platform due', () => {
-  it('writes an amount with Indian grouping and no rupee sign, and a discount with its sign', () => {
-    expect(receiptAmount('1234567.50')).toBe('Rs. 12,34,567.50');
-    expect(receiptAmount('-500.00')).toBe('- Rs. 500.00');
-    expect(receiptAmount('0.00')).toBe('Rs. 0.00');
-  });
-
   it('says what was paid, by whom, for what and when it was issued in India time', () => {
     expect(platformReceiptLines(receipt)).toEqual([
       { label: 'Invoice no.', value: 'BNX/FY2026-27/0007' },

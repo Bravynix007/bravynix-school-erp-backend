@@ -14,6 +14,7 @@ declare module '../../platform/database/schema.js' {
     student_fee_account_lines: StudentFeeAccountLinesTable;
     student_fee_instalments: StudentFeeInstalmentsTable;
     fee_receipts: FeeReceiptsTable;
+    fee_receipt_settings: FeeReceiptSettingsTable;
   }
 }
 
@@ -136,9 +137,26 @@ export interface FeeReceiptsTable {
   proof_file_id: string | null;
   receipt_pdf_file_id: string | null;
   receipt_snapshot: ColumnType<unknown, string, never>;
+  /** The logo the receipt prints, `null` when it prints none. */
+  logo_file_id: ColumnType<string | null, string | null | undefined, never>;
   /** 1 Active, 0 Cancelled. */
   receipt_status: Generated<number>;
   cancelled_at: Date | null;
   cancelled_by: string | null;
   cancel_reason: string | null;
+}
+
+/** What an Institution adds to the head of its receipts; no row until it saves a choice. */
+export interface FeeReceiptSettingsTable extends Stamped {
+  id: Generated<string>;
+  version: Generated<number>;
+  society_id: string;
+  institution_id: string;
+  show_logo: boolean;
+  show_address: boolean;
+  show_phone: boolean;
+  /** Printed instead of the profile's address; `null` follows the profile. */
+  address: string | null;
+  /** Printed instead of the profile's phone number; `null` follows the profile. */
+  phone: string | null;
 }

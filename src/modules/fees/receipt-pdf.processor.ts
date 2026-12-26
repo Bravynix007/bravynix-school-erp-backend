@@ -72,9 +72,12 @@ export class ReceiptPdfProcessor implements JobHandler, OnModuleInit {
       if (receipt.receipt_pdf_file_id !== null && !cancelled) return;
       const snapshot = receipt.receipt_snapshot as ReceiptSnapshot;
       const stamped = receipt.receipt_status === 0 && receipt.cancelled_at !== null;
+      const logo =
+        receipt.logo_file_id === null ? null : await this.files.contentOf(tx, receipt.logo_file_id);
       const bytes = await renderReceiptPdf(
         snapshot,
         stamped ? toIstDate(receipt.cancelled_at!) : null,
+        logo,
       );
       const fileId = await this.files.storeMade(tx, {
         societyId: receipt.society_id,

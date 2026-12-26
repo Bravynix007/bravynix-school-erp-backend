@@ -23,6 +23,10 @@ import { FeeReadController } from './fee-read.controller.js';
 import { FeeReadService } from './fee-read.service.js';
 import { FeeSnapshot } from './fee-snapshot.js';
 import { FeeReceiptRepository } from './fee-receipt.repository.js';
+import { FeeReceiptHead } from './fee-receipt-head.js';
+import { FeeReceiptSettingsController } from './fee-receipt-settings.controller.js';
+import { FeeReceiptSettingsRepository } from './fee-receipt-settings.repository.js';
+import { FeeReceiptSettingsService } from './fee-receipt-settings.service.js';
 import { FeeReceiptService } from './fee-receipt.service.js';
 import { FeeStructureController } from './fee-structure.controller.js';
 import { FeeStructureRepository } from './fee-structure.repository.js';
@@ -46,6 +50,7 @@ import { FeesExportTables } from './fees.export-tables.js';
     FeeReadController,
     FeeAccountEditController,
     FeePaymentController,
+    FeeReceiptSettingsController,
   ],
   providers: [
     FeesExportTables,
@@ -60,6 +65,9 @@ import { FeesExportTables } from './fees.export-tables.js';
     FeeAccountAccess,
     FeeAccountPaid,
     FeeReceiptRepository,
+    FeeReceiptSettingsRepository,
+    FeeReceiptHead,
+    FeeReceiptSettingsService,
     FeePaymentService,
     FeeReceiptService,
     ReceiptPdfProcessor,

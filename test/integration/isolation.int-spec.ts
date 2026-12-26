@@ -241,6 +241,7 @@ describe('tenant isolation', () => {
         'events',
         'exam_papers',
         'exams',
+        'fee_receipt_settings',
         'fee_receipts',
         'fee_structure_categories',
         'fee_structure_instalments',

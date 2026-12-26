@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { png } from '../../../test/support/images.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { FileDirectory } from '../../platform/files/index.js';
 import type { ClaimedJob, JobLease, JobRegistry } from '../../platform/jobs/index.js';
@@ -34,6 +35,7 @@ const receipt = (fields: Partial<FeeReceiptRow> = {}) =>
     receipt_snapshot: snapshot,
     receipt_status: 1,
     receipt_pdf_file_id: null,
+    logo_file_id: null,
     cancelled_at: null,
     ...fields,
   }) as FeeReceiptRow;
@@ -69,14 +71,15 @@ function build(found: FeeReceiptRow | undefined, fileId = 'file-new') {
   const transaction = vi.fn<(tenant: unknown, work: (tx: Tx) => unknown) => unknown>((_t, work) =>
     work(tx),
   );
+  const contentOf = vi.fn<FileDirectory['contentOf']>().mockResolvedValue(png());
   const register = vi.fn<JobRegistry['register']>();
   const processor = new ReceiptPdfProcessor(
     { transaction } as unknown as DatabaseService,
     { find, update } as unknown as FeeReceiptRepository,
-    { storeMade, discard } as unknown as FileDirectory,
+    { storeMade, discard, contentOf } as unknown as FileDirectory,
     { register } as unknown as JobRegistry,
   );
-  return { processor, order, update, storeMade, discard, transaction, register };
+  return { processor, order, update, storeMade, discard, contentOf, transaction, register };
 }
 
 describe('ReceiptPdfProcessor', () => {
@@ -119,6 +122,20 @@ describe('ReceiptPdfProcessor', () => {
     const t = build(undefined);
     await t.processor.run(job(), lease);
     expect(t.storeMade).not.toHaveBeenCalled();
+  });
+
+  it('draws the logo the receipt was made with, and reads none for a receipt without one', async () => {
+    const drawn = build(receipt({ logo_file_id: 'logo-1' }));
+    await drawn.processor.run(job(), lease);
+    expect(drawn.contentOf).toHaveBeenCalledWith(tx, 'logo-1');
+    expect(drawn.storeMade.mock.calls[0]![1].bytes.toString('latin1')).toContain('/Subtype /Image');
+
+    const plain = build(receipt());
+    await plain.processor.run(job(), lease);
+    expect(plain.contentOf).not.toHaveBeenCalled();
+    expect(plain.storeMade.mock.calls[0]![1].bytes.toString('latin1')).not.toContain(
+      '/Subtype /Image',
+    );
   });
 
   it('after a cancel draws the PDF again with the stamp, links the new file and lets the old one go', async () => {
