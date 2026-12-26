@@ -37,12 +37,36 @@ export function secondsUntilIstNextMonth(now: Date): number {
 export const monthStartOf = (date: string): string => `${date.slice(0, 7)}-01`;
 
 /**
- * What a call cost, in rupees, as an estimate for the Super Admin's usage page: Gemini 2.5 Flash at about 0.30 and
- * 2.50 US dollars a million tokens in and out, at 84 rupees a dollar (Assumed; not a bill).
+ * What a call cost, in rupees, as an estimate for the Super Admin's usage page (not a bill): Gemini 3.5 Flash-Lite at
+ * 0.30 and 2.50 US dollars a million tokens in and out, at the 95 rupees a dollar the design plans with (SDD 8.2),
+ * before 18% GST.
  */
 export function estimateCostInr(inputTokens: number, outputTokens: number): number {
-  const inr = (inputTokens * 25.2 + outputTokens * 210) / 1_000_000;
+  const inr = (inputTokens * 28.5 + outputTokens * 237.5) / 1_000_000;
   return Math.round(inr * 1_000_000) / 1_000_000;
+}
+
+/** A typical question (SDD 18.2): the rules, the child's summary and today's chat in, and a short answer out. */
+const TYPICAL_QUESTION = { inputTokens: 4000, outputTokens: 500 } as const;
+
+/** The answered questions from which the average of real calls is trusted over the typical question. */
+export const OWN_AVERAGE_MIN_QUESTIONS = 100;
+
+/** What one question costs, for working out what a number of them would (API design 10.28a). */
+export interface QuestionCost {
+  /** Rupees with four decimals. */
+  costPerQuestionInr: string;
+  /** Worked out from real use; otherwise from a typical question. */
+  costFromOwnUse: boolean;
+}
+
+/** The average cost of `questions` answered for `costInr` rupees, or the typical cost while there are too few. */
+export function questionCost(questions: number, costInr: number): QuestionCost {
+  const costFromOwnUse = questions >= OWN_AVERAGE_MIN_QUESTIONS;
+  const perQuestion = costFromOwnUse
+    ? costInr / questions
+    : estimateCostInr(TYPICAL_QUESTION.inputTokens, TYPICAL_QUESTION.outputTokens);
+  return { costPerQuestionInr: perQuestion.toFixed(4), costFromOwnUse };
 }
 
 /** The cap levels a month's questions have reached, 80 and 100 (percent), for the notices (API design 10.28a). */

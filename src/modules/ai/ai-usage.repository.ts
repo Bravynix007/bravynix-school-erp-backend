@@ -9,6 +9,8 @@ export interface AiUsageFilter {
   from: string;
   to: string;
   today: string;
+  /** The first India date whose use counts towards the average cost of a question. */
+  averageFrom: string;
   defaultCap: number;
   q?: string;
   societyId?: string;
@@ -28,7 +30,16 @@ export interface AiUsageRow {
   input_tokens_month: string;
   output_tokens_month: string;
   estimated_cost_inr: string;
+  /** The answered questions and their cost since `averageFrom`. */
+  recent_questions: number;
+  recent_cost_inr: string;
   version: number;
+}
+
+/** The answered questions of every Institution and their cost, for the platform's average. */
+export interface AiRecentUse {
+  questions: number;
+  costInr: string;
 }
 
 /** The per-Institution use of the month for PLT-46, from `ai_usage_daily` and the settings; never chat text. */
@@ -63,6 +74,17 @@ export class AiUsageRepository {
     return Number(rows[0]?.total ?? 0);
   }
 
+  /** What every Institution asked from `from` to `to`, whether or not it is still listed. */
+  async platformUse(tx: Tx, from: string, to: string): Promise<AiRecentUse> {
+    const { rows } = await sql<AiRecentUse>`
+      select coalesce(sum(question_count), 0)::int as questions,
+        coalesce(sum(estimated_cost_inr), 0)::text as "costInr"
+      from ai_usage_daily
+      where usage_date between ${from}::date and ${to}::date
+    `.execute(tx);
+    return rows[0]!;
+  }
+
   /** One Institution's row, whatever the other filters; `undefined` for an unknown or deactivated one. */
   async one(tx: Tx, filter: AiUsageFilter): Promise<AiUsageRow | undefined> {
     const { rows } = await sql<AiUsageRow>`
@@ -86,6 +108,8 @@ export class AiUsageRepository {
           coalesce(month.input_tokens, 0)::text as input_tokens_month,
           coalesce(month.output_tokens, 0)::text as output_tokens_month,
           round(coalesce(month.cost, 0), 4)::text as estimated_cost_inr,
+          coalesce(recent.questions, 0)::int as recent_questions,
+          coalesce(recent.cost, 0)::text as recent_cost_inr,
           coalesce(st.version, 1) as version
         from institutions i
         join societies s on s.id = i.society_id
@@ -100,6 +124,11 @@ export class AiUsageRepository {
           select sum(question_count) as questions from ai_usage_daily u
           where u.institution_id = i.id and u.usage_date = ${filter.today}::date
         ) today on true
+        left join lateral (
+          select sum(question_count) as questions, sum(estimated_cost_inr) as cost from ai_usage_daily u
+          where u.institution_id = i.id
+            and u.usage_date between ${filter.averageFrom}::date and ${filter.today}::date
+        ) recent on true
         where i.status = 1 and s.status = 1
           ${filter.societyId === undefined ? sql`` : sql`and s.id = ${filter.societyId}::uuid`}
           ${filter.institutionId === undefined ? sql`` : sql`and i.id = ${filter.institutionId}::uuid`}

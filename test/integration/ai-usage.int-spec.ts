@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
+import { addDays } from '../../src/common/time/calendar-days.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -46,6 +47,8 @@ interface UsageRow {
   inputTokensThisMonth: number;
   outputTokensThisMonth: number;
   estimatedCostInr: string;
+  costPerQuestionInr: string;
+  costFromOwnUse: boolean;
   capUsedPercent: number;
   version: number;
 }
@@ -90,6 +93,26 @@ describe('AI usage and caps (PRD 7.15)', () => {
     const res = succeeded(await usage(query), 200, 'usage');
     return (res.body.data as unknown as UsageRow[]).find((row) => row.institutionId === id)!;
   };
+  /**
+   * Makes the day `daysAgo` before today the only use there is: `count` answers of the Institution at `costInr` rupees
+   * each. Written past the policies, because only the call record writes this table and there is no partition for a
+   * call months old; `add` keeps what is there.
+   */
+  const used = (daysAgo: number, count: number, costInr: number, add = false) =>
+    ownerDb.transaction().execute(async (tx) => {
+      await sql`alter table ai_usage_daily no force row level security`.execute(tx);
+      if (!add) await sql`delete from ai_usage_daily`.execute(tx);
+      await sql`
+        insert into ai_usage_daily (usage_date, institution_id, society_id, question_count, estimated_cost_inr)
+        values (${addDays(TODAY, -daysAgo)}, ${institutionId}, ${societyId}, ${count}, ${count * costInr})
+        on conflict (usage_date, institution_id) do update set
+          question_count = ai_usage_daily.question_count + excluded.question_count,
+          estimated_cost_inr = ai_usage_daily.estimated_cost_inr + excluded.estimated_cost_inr
+      `.execute(tx);
+      await sql`alter table ai_usage_daily force row level security`.execute(tx);
+    });
+  const platform = async () =>
+    (succeeded(await usage(), 200, 'usage').body.meta as unknown as { platform: object }).platform;
   const listed = async () =>
     (succeeded(await usage(), 200, 'usage').body.data as unknown as UsageRow[]).map(
       (row) => row.institutionId,
@@ -185,7 +208,7 @@ describe('AI usage and caps (PRD 7.15)', () => {
       expect(res.body.meta).toMatchObject({
         page: 1,
         totalItems: 2,
-        platform: { defaultMonthlyQuestionCap: 3000, paused: false },
+        platform: { defaultMonthlyQuestionCap: 3000, paused: false, costFromOwnUse: false },
       });
       const rows = res.body.data as unknown as UsageRow[];
       // The Institution with the use comes first.
@@ -198,6 +221,8 @@ describe('AI usage and caps (PRD 7.15)', () => {
         questionsToday: 2,
         questionsThisMonth: 2,
         capUsedPercent: 0.1,
+        costPerQuestionInr: '0.2328',
+        costFromOwnUse: false,
         version: 1,
       });
       expect(rows[0]!.inputTokensThisMonth).toBeGreaterThan(0);
@@ -257,6 +282,34 @@ describe('AI usage and caps (PRD 7.15)', () => {
         [institutionId, 200],
         [otherInstitutionId, 100],
       ]);
+    });
+
+    it('prices a question from real use once there are 100, for a school and for all of them', async () => {
+      await used(0, 99, 0.15);
+      expect(await rowOf(institutionId)).toMatchObject({ costFromOwnUse: false });
+      expect(await platform()).toMatchObject({ costFromOwnUse: false });
+      await used(0, 1, 0.15, true);
+      const own = { costPerQuestionInr: '0.1500', costFromOwnUse: true };
+      expect(await rowOf(institutionId)).toMatchObject(own);
+      expect(await platform()).toMatchObject(own);
+      // The other school has asked nothing, so it is priced by a typical question.
+      expect(await rowOf(otherInstitutionId)).toMatchObject({
+        costPerQuestionInr: '0.2328',
+        costFromOwnUse: false,
+      });
+    });
+
+    it('averages the last 90 days, today included, whatever the month', async () => {
+      // One day too old: neither the school’s price nor the platform’s is from real use.
+      await used(90, 100, 5);
+      const typical = { costPerQuestionInr: '0.2328', costFromOwnUse: false };
+      expect(await rowOf(institutionId)).toMatchObject(typical);
+      expect(await platform()).toMatchObject(typical);
+      // The first day that counts, in an earlier month than this one.
+      await used(89, 100, 0.3, true);
+      const own = { costPerQuestionInr: '0.3000', costFromOwnUse: true };
+      expect(await rowOf(institutionId)).toMatchObject({ ...own, questionsThisMonth: 0 });
+      expect(await platform()).toMatchObject(own);
     });
 
     it('lists only active Institutions of active Societies, and says 404 to PLT-47 for the others', async () => {

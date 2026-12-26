@@ -3,6 +3,7 @@ import {
   capUsedPercent,
   estimateCostInr,
   monthStartOf,
+  questionCost,
   secondsUntilIstMidnight,
   secondsUntilIstNextMonth,
 } from './ai.rules.js';
@@ -28,9 +29,19 @@ describe('the assistant’s time and cost rules', () => {
 
   it('estimates a call’s cost in rupees from the tokens in and out', () => {
     expect(estimateCostInr(0, 0)).toBe(0);
-    expect(estimateCostInr(1_000_000, 0)).toBe(25.2);
-    expect(estimateCostInr(0, 1_000_000)).toBe(210);
-    expect(estimateCostInr(2000, 60)).toBeCloseTo(0.063, 4);
+    expect(estimateCostInr(1_000_000, 0)).toBe(28.5);
+    expect(estimateCostInr(0, 1_000_000)).toBe(237.5);
+    expect(estimateCostInr(2000, 60)).toBe(0.07125);
+  });
+
+  it('prices a typical question until there are 100 real ones to average', () => {
+    expect(questionCost(0, 0)).toEqual({ costPerQuestionInr: '0.2328', costFromOwnUse: false });
+    expect(questionCost(99, 9.9)).toEqual({ costPerQuestionInr: '0.2328', costFromOwnUse: false });
+    expect(questionCost(100, 12.34)).toEqual({
+      costPerQuestionInr: '0.1234',
+      costFromOwnUse: true,
+    });
+    expect(questionCost(3000, 450)).toEqual({ costPerQuestionInr: '0.1500', costFromOwnUse: true });
   });
 
   it('works out the cap levels a month has reached', () => {

@@ -12,6 +12,7 @@ import type { AiUsageQueryDto, UpdateAiSettingsDto } from './ai-usage.dto.js';
 import { AiUsageRepository, type AiUsageFilter } from './ai-usage.repository.js';
 import { aiUsageResource, type AiUsageMeta, type AiUsageResource } from './ai-usage.resource.js';
 import {
+  averageFrom,
   monthOf,
   monthRange,
   requireSetting,
@@ -20,6 +21,7 @@ import {
   type AiSettingsValues,
 } from './ai-usage.rules.js';
 import { AiSettingsRepository } from './ai-settings.repository.js';
+import { questionCost } from './ai.rules.js';
 
 const auditView = (values: AiSettingsValues): AuditValues => ({
   ai_enabled: values.aiEnabled,
@@ -47,7 +49,7 @@ export class AiUsageService {
     const filter = this.filter(monthRange(query.month ?? monthOf(today)), today);
     filter.q = query.q;
     filter.societyId = query.societyId;
-    const { rows, total } = await this.database.transaction(
+    const { rows, total, use } = await this.database.transaction(
       platformTenant(principal),
       async (tx) => ({
         rows: await this.usage.page(
@@ -58,11 +60,12 @@ export class AiUsageService {
           query.limit,
         ),
         total: await this.usage.count(tx, filter),
+        use: await this.usage.platformUse(tx, filter.averageFrom, today),
       }),
     );
     const meta: AiUsageMeta = {
       ...pageMeta(query.page, query.limit, total),
-      platform: this.platform(),
+      platform: { ...this.platform(), ...questionCost(use.questions, Number(use.costInr)) },
     };
     return ApiResult.list(rows.map(aiUsageResource), meta);
   }
@@ -127,10 +130,15 @@ export class AiUsageService {
   }
 
   private filter(range: { from: string; to: string }, today: string): AiUsageFilter {
-    return { ...range, today, defaultCap: this.config.env.AI_DEFAULT_MONTHLY_QUESTIONS };
+    return {
+      ...range,
+      today,
+      averageFrom: averageFrom(today),
+      defaultCap: this.config.env.AI_DEFAULT_MONTHLY_QUESTIONS,
+    };
   }
 
-  private platform(): AiUsageMeta['platform'] {
+  private platform() {
     const { env } = this.config;
     return { defaultMonthlyQuestionCap: env.AI_DEFAULT_MONTHLY_QUESTIONS, paused: env.AI_PAUSED };
   }
