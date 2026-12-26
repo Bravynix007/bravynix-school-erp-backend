@@ -3,6 +3,7 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -155,6 +156,21 @@ export class MarkDuePaidDto extends PaymentDto {
   @IsOptional()
   @IsUUID()
   proofFileId?: string | null;
+
+  @ApiPropertyOptional({
+    description:
+      'Show the proof to the Society’s Owners; only with `proofFileId`. Left out, it is not',
+  })
+  @WhenPresent()
+  @IsBoolean()
+  showProofToSchool?: boolean;
+}
+
+/** PLT-73 body: whether the Society's Owners are shown the proof. */
+export class ShowDueProofDto {
+  @ApiProperty()
+  @IsBoolean()
+  showToSchool!: boolean;
 }
 
 /** PLT-65 body: the proof of a Paid due, in place of any it has. */
@@ -165,6 +181,13 @@ export class AttachDueProofDto {
   })
   @IsUUID()
   fileId!: string;
+
+  @ApiPropertyOptional({
+    description: 'Show it to the Society’s Owners. Left out, a new proof is not shown',
+  })
+  @WhenPresent()
+  @IsBoolean()
+  showToSchool?: boolean;
 }
 
 /** PLT-24 query: the period to prefill a due for. Query values are strings. */

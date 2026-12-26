@@ -4,6 +4,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { DatabaseService, type Tx } from '../../platform/database/index.js';
 import type { FileLinks } from '../../platform/files/index.js';
 import { InstitutionDirectory, ScopeService } from '../../platform/tenancy/index.js';
+import { DueProofs } from './due-proofs.js';
 import { DueReceipts } from './due-receipts.js';
 import { DueRepository, type DueRow } from './due.repository.js';
 import { ownerDue, ownerDueLine, type OwnerDue, type OwnerDues } from './due.resource.js';
@@ -12,9 +13,9 @@ import { outstandingAmount } from './due.rules.js';
 const NOTHING_DUE = '0.00';
 
 /**
- * BIL-01, BIL-02 and BIL-04 (PRD 9.3): a Society Owner reads what BravyNix has charged
- * their Society. Nothing here changes a due. The database shows an Owner their own Society's
- * dues and no others, so a due of another Society is simply not found (404).
+ * BIL-01, BIL-02, BIL-04 and BIL-05 (PRD 9.3): a Society Owner reads what BravyNix has
+ * charged their Society. Nothing here changes a due. The database shows an Owner their own
+ * Society's dues and no others, so a due of another Society is simply not found (404).
  */
 @Injectable()
 export class OwnerDueService {
@@ -24,6 +25,7 @@ export class OwnerDueService {
     private readonly institutions: InstitutionDirectory,
     private readonly scope: ScopeService,
     private readonly receipts: DueReceipts,
+    private readonly proofs: DueProofs,
   ) {}
 
   /** BIL-01: the total still due, whether any money is owed, and every due newest first. */
@@ -43,11 +45,9 @@ export class OwnerDueService {
 
   /** BIL-02: 404 for an unknown due or one of another Society. */
   async get(principal: Principal, dueId: string): Promise<OwnerDue> {
-    const { tenant } = await this.scope.forPrincipal(principal);
-    return this.database.transaction(tenant, async (tx) => {
-      const row = await this.mustFind(tx, dueId);
-      return ownerDue(row, await this.namesOf(tx, [row]));
-    });
+    return this.onDue(principal, dueId, async (tx, row) =>
+      ownerDue(row, await this.namesOf(tx, [row]), await this.proofs.isShown(tx, row.id)),
+    );
   }
 
   /** BIL-04: links to the receipt of a Paid due; 404 also once BravyNix has taken it back. */
@@ -55,9 +55,15 @@ export class OwnerDueService {
     return this.onDue(principal, dueId, (tx, row) => this.receipts.links(tx, row));
   }
 
+  /** BIL-05: links to the proof of the payment, recorded; 404 unless BravyNix shows it to the school. */
+  async paymentProof(principal: Principal, dueId: string): Promise<FileLinks> {
+    return this.onDue(principal, dueId, (tx, row) => this.proofs.shownLinks(tx, row));
+  }
+
   /**
    * Runs `work` on a due of the Owner's Society, in a transaction that names the due's own Institution: the Owner's
-   * tenant holds only the active ones, and a school that was deactivated still has its receipts. 404 for any other due.
+   * tenant holds only the active ones, and a school that was deactivated still has its receipts and proofs. 404 for
+   * any other due.
    */
   private async onDue<Result>(
     principal: Principal,
