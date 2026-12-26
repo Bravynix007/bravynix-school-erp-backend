@@ -1,8 +1,22 @@
 import type { Tx } from '../../platform/database/index.js';
 
+/** The days from `from` to `to`, both included. */
+export interface Days {
+  from: string;
+  to: string;
+}
+
+/** A class a child sat in, from a day to a day, or still (`endDate` null). */
+export interface ClassPlace {
+  classId: string;
+  startDate: string;
+  endDate: string | null;
+}
+
 /**
- * What Events asks of People: who the people of an audience are. The staff and guardians belong to People, which provides this (SDD 9.3 rules 1 and 7); every call runs in
- * the caller's transaction, under row-level security.
+ * What Events asks of People: who the people of an audience are, and where a child sat. The staff, guardians and
+ * students belong to People, which provides this (SDD 9.3 rules 1 and 7); every call runs in the caller's transaction,
+ * under row-level security.
  */
 export abstract class EventPeople {
   /**
@@ -17,11 +31,15 @@ export abstract class EventPeople {
 
   /**
    * The people who guard an active student of the Institution, or of the whole Society for none, each once. With
-   * predefined classes only those who guard a student now placed in a class made from one of them.
+   * predefined classes only those who guard a student placed, on one of the days, in a class made from one of them.
    */
   abstract parentUserIds(
     tx: Tx,
     institutionId: string | null,
     predefinedClassIds: readonly string[],
+    days: Days,
   ): Promise<readonly string[]>;
+
+  /** The classes the student sat in on any of the days. */
+  abstract childPlaces(tx: Tx, studentId: string, days: Days): Promise<readonly ClassPlace[]>;
 }

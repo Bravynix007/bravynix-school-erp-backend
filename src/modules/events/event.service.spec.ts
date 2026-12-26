@@ -16,6 +16,7 @@ import type { EventPeople } from './event-people.js';
 import type { CreateEventDto, UpdateEventDto } from './event.dto.js';
 import type { EventRepository, EventRow } from './event.repository.js';
 import { EventService } from './event.service.js';
+import type { HolidayCalendar } from './holiday-calendar.js';
 
 const principal = (roleCode: number) =>
   ({
@@ -147,6 +148,10 @@ function build(current: EventRow | null = event(), currentClasses: string[] = []
     .fn<EventPeople['parentUserIds']>()
     .mockResolvedValue(['parent-1', 'staff-2']);
   const childTenant = vi.fn<ChildContexts['of']>().mockResolvedValue(childContext);
+  const childPlaces = vi.fn<EventPeople['childPlaces']>().mockResolvedValue([]);
+  const forPlaces = vi
+    .fn<(tx: Tx, rows: EventRow[]) => Promise<EventRow[]>>()
+    .mockImplementation((_tx, rows) => Promise.resolve(rows));
   const requireUploaded = vi.fn<FileDirectory['requireUploaded']>().mockResolvedValue();
   const institutionOf = vi.fn<FileDirectory['institutionOf']>().mockResolvedValue('inst-1');
   const publicUrls = vi
@@ -163,9 +168,10 @@ function build(current: EventRow | null = event(), currentClasses: string[] = []
     } as unknown as PersonDirectory,
     { record } as unknown as AuditService,
     { notify } as unknown as Notifications,
-    { staffUserIds, parentUserIds } as unknown as EventPeople,
+    { staffUserIds, parentUserIds, childPlaces } as unknown as EventPeople,
     { of: childTenant } as unknown as ChildContexts,
     { requireUploaded, publicUrls, institutionOf } as unknown as FileDirectory,
+    { forPlaces } as unknown as HolidayCalendar,
   );
   return {
     service,
@@ -185,6 +191,8 @@ function build(current: EventRow | null = event(), currentClasses: string[] = []
     staffUserIds,
     parentUserIds,
     childTenant,
+    childPlaces,
+    forPlaces,
     requireUploaded,
     publicUrls,
     institutionOf,
@@ -195,6 +203,19 @@ const edit = (fields: Partial<UpdateEventDto> = {}): UpdateEventDto => ({
   version: 1,
   ...fields,
 });
+
+const ofSomeClasses = (id: string, start: string, end: string) =>
+  event({
+    id,
+    start_date: start,
+    end_date: end,
+    is_holiday: true,
+    holiday_type: 1,
+    holiday_for_students: true,
+  });
+
+/** The days of the event the specs make. */
+const days = { from: '2026-12-22', to: '2026-12-24' };
 
 describe('EventService.list', () => {
   it('reads the Society’s tenant for the audiences of the role, and by default holidays and plain events', async () => {
@@ -749,6 +770,65 @@ describe('EventService, a parent’s reads', () => {
     ).toMatchObject({ status: 404 });
   });
 
+  it('leaves out of a parent’s list what the classes of the child’s days do not cover', async () => {
+    const built = build();
+    const rows = [
+      event(),
+      ofSomeClasses('first', '2026-12-28', '2026-12-28'),
+      // The longest is neither first nor last, so the days asked about are not those of one end of the list.
+      ofSomeClasses('longest', '2026-12-30', '2027-01-30'),
+      ofSomeClasses('last', '2027-01-04', '2027-01-09'),
+    ];
+    built.list.mockResolvedValue(rows);
+    const limits = new Map([
+      ['first', ['c1']],
+      ['longest', ['c2']],
+      ['last', ['c1']],
+    ]);
+    built.classesOf.mockResolvedValue(limits);
+    const places = [{ classId: 'class-1', startDate: '2026-06-01', endDate: null }];
+    built.childPlaces.mockResolvedValue(places);
+    built.forPlaces.mockResolvedValue([rows[0]!, rows[2]!]);
+    const result = await built.service.list(parent, {
+      studentId: 'child-1',
+      from: '2026-12-01',
+      to: '2027-01-31',
+    });
+    expect(built.childPlaces).toHaveBeenCalledWith(expect.anything(), 'child-1', {
+      from: '2026-12-28',
+      to: '2027-01-30',
+    });
+    expect(built.forPlaces).toHaveBeenCalledWith(expect.anything(), rows, limits, places);
+    expect((result.data as { id: string }[]).map((e) => e.id)).toEqual(['event-1', 'longest']);
+  });
+
+  it('asks where the child sat only for a holiday limited to classes, and never for staff', async () => {
+    const plain = build();
+    plain.classesOf.mockResolvedValue(new Map());
+    await plain.service.list(parent, {
+      studentId: 'child-1',
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+    expect(plain.childPlaces).not.toHaveBeenCalled();
+    const staff = build();
+    staff.classesOf.mockResolvedValue(new Map([['event-1', ['c1']]]));
+    await staff.service.list(teacher, { from: '2026-12-01', to: '2026-12-31' });
+    expect(staff.childPlaces).not.toHaveBeenCalled();
+    expect(staff.forPlaces).not.toHaveBeenCalled();
+  });
+
+  it('is 404 to a parent for a holiday of classes their child is not in, and staff still read it', async () => {
+    const limited = ofSomeClasses('event-1', '2026-12-22', '2026-12-24');
+    const built = build(limited, ['c2']);
+    built.forPlaces.mockResolvedValue([]);
+    expect(
+      await refusal(built.service.get(parent, 'event-1', { studentId: 'child-1' })),
+    ).toMatchObject({ status: 404 });
+    expect(built.childPlaces).toHaveBeenCalledWith(expect.anything(), 'child-1', days);
+    expect((await built.service.get(teacher, 'event-1', {})).id).toBe('event-1');
+  });
+
   it('refuses a parent every change, and a staff list that names a child', async () => {
     const { service } = build();
     expect(
@@ -766,7 +846,7 @@ describe('EventService, the notice to the audience', () => {
     const { service, notify, staffUserIds, parentUserIds } = build();
     await service.create(owner, created);
     expect(staffUserIds).toHaveBeenCalledWith(expect.anything(), 'society-1', 'inst-1');
-    expect(parentUserIds).toHaveBeenCalledWith(expect.anything(), 'inst-1', []);
+    expect(parentUserIds).toHaveBeenCalledWith(expect.anything(), 'inst-1', [], days);
     expect(notify).toHaveBeenCalledTimes(1);
     const [, notice, startedBy] = notify.mock.calls[0]!;
     expect(notice).toMatchObject({
@@ -798,7 +878,7 @@ describe('EventService, the notice to the audience', () => {
     const { service, staffUserIds, parentUserIds } = build();
     await service.create(owner, { ...created, scope: 1, institutionId: undefined });
     expect(staffUserIds).toHaveBeenCalledWith(expect.anything(), 'society-1', null);
-    expect(parentUserIds).toHaveBeenCalledWith(expect.anything(), null, []);
+    expect(parentUserIds).toHaveBeenCalledWith(expect.anything(), null, [], days);
   });
 
   it('limits the parents of a holiday for students to its classes, and leaves out parents for a holiday for staff alone', async () => {
@@ -810,7 +890,12 @@ describe('EventService, the notice to the audience', () => {
       holidayForStudents: true,
       holidayPredefinedClassIds: ['c1', 'c2'],
     });
-    expect(students.parentUserIds).toHaveBeenCalledWith(expect.anything(), 'inst-1', ['c1', 'c2']);
+    expect(students.parentUserIds).toHaveBeenCalledWith(
+      expect.anything(),
+      'inst-1',
+      ['c1', 'c2'],
+      days,
+    );
     const staff = build();
     await staff.service.create(owner, {
       ...created,

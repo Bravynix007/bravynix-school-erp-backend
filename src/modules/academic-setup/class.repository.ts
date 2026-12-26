@@ -134,6 +134,18 @@ export class ClassRepository {
     return rows.map((row) => row.id);
   }
 
+  /** The predefined class each of these active classes is made from, by class ID. */
+  async predefinedIdsOf(tx: Tx, classIds: readonly string[]): Promise<Map<string, string>> {
+    if (classIds.length === 0) return new Map();
+    const rows = await tx
+      .selectFrom('classes')
+      .select(['id', 'predefined_class_id'])
+      .where('status', '=', 1)
+      .where('id', 'in', classIds)
+      .execute();
+    return new Map(rows.map((row) => [row.id, row.predefined_class_id]));
+  }
+
   /** The classes with these IDs, with their names, in the order of the lists. */
   views(tx: Tx, ids: readonly string[]): Promise<ClassView[]> {
     return this.view(tx)

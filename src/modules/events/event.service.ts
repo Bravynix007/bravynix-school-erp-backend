@@ -40,6 +40,7 @@ import {
 import { EventPeople } from './event-people.js';
 import { eventNotice, type EventNoticeKind } from './event.notice.js';
 import { eventResource, type EventResource } from './event.resource.js';
+import { HolidayCalendar } from './holiday-calendar.js';
 import {
   EventScope,
   audienceGroups,
@@ -96,6 +97,7 @@ export class EventService {
     private readonly audience: EventPeople,
     private readonly children: ChildContexts,
     private readonly files: FileDirectory,
+    private readonly holidays: HolidayCalendar,
   ) {}
 
   /**
@@ -114,14 +116,12 @@ export class EventService {
         audiences: visibleAudiences(principal.roleCode),
         forStudents: parent,
       });
-      return {
-        rows: found,
-        classes: await this.events.classesOf(
-          tx,
-          found.map((row) => row.id),
-        ),
-        images: await this.imagesOf(tx, found),
-      };
+      const limits = await this.events.classesOf(
+        tx,
+        found.map((row) => row.id),
+      );
+      const shown = parent ? await this.forChild(tx, query.studentId!, found, limits) : found;
+      return { rows: shown, classes: limits, images: await this.imagesOf(tx, shown) };
     });
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
@@ -134,7 +134,8 @@ export class EventService {
 
   /**
    * EVT-03: one active event the caller reads; one that is not theirs, or not for their audience, is 404. A parent
-   * names their child, and reads the Society's events and their child's Institution's for the parents' audiences.
+   * names their child, and reads the Society's events and their child's Institution's for the parents' audiences,
+   * without the holidays of classes the child is not in.
    */
   async get(principal: Principal, id: string, query: GetEventQueryDto): Promise<EventResource> {
     const tenant = await this.readTenant(principal, query);
@@ -152,11 +153,14 @@ export class EventService {
       ) {
         throw AppException.notFound();
       }
-      return {
-        row,
-        classIds: (await this.events.classesOf(tx, [id])).get(id) ?? [],
-        images: await this.imagesOf(tx, [row]),
-      };
+      const limits = await this.events.classesOf(tx, [id]);
+      if (
+        principal.roleCode === RoleCode.StudentParent &&
+        (await this.forChild(tx, query.studentId!, [row], limits)).length === 0
+      ) {
+        throw AppException.notFound();
+      }
+      return { row, classIds: limits.get(id) ?? [], images: await this.imagesOf(tx, [row]) };
     });
     return this.resource(principal, found.row, found.classIds, found.images);
   }
@@ -390,6 +394,25 @@ export class EventService {
       : scope.tenant;
   }
 
+  /**
+   * What a parent reads for their child: a holiday limited to classes is left out unless the child is in one of them on
+   * one of its days (PRD 7.12), as their attendance calendar and the holiday's notice have it.
+   */
+  private async forChild(
+    tx: Tx,
+    studentId: string,
+    rows: readonly EventRow[],
+    limits: ReadonlyMap<string, readonly string[]>,
+  ): Promise<readonly EventRow[]> {
+    const limited = rows.filter((row) => limits.has(row.id));
+    if (limited.length === 0) return rows;
+    const places = await this.audience.childPlaces(tx, studentId, {
+      from: limited.map((row) => row.start_date).reduce((a, b) => (a < b ? a : b)),
+      to: limited.map((row) => row.end_date).reduce((a, b) => (a > b ? a : b)),
+    });
+    return this.holidays.forPlaces(tx, rows, limits, places);
+  }
+
   /** The days a list covers: the dates asked for, or the academic year named (400 `REQUIRED` for what is missing). */
   private async span(tx: Tx, query: ListEventsQueryDto): Promise<Pick<EventFilter, 'from' | 'to'>> {
     if (query.academicYearId !== undefined) {
@@ -536,8 +559,8 @@ export class EventService {
   /**
    * Tells the people the event is for, in the transaction of the change (SDD 9.3 rule 4, PRD 7.12): the staff, the
    * parents, or both, of the Institution or of the whole Society, except the person who made the change. The parents
-   * of a holiday limited to classes are those of children in those classes; a holiday for staff alone is not told to
-   * parents. A large audience is sent as several notices.
+   * of a holiday limited to classes are those of children in those classes on its days, who are also the ones that read
+   * it; a holiday for staff alone is not told to parents. A large audience is sent as several notices.
    */
   private async announce(
     tx: Tx,
@@ -560,6 +583,7 @@ export class EventService {
             tx,
             event.institution_id,
             event.is_holiday && event.holiday_for_students ? predefinedClassIds : [],
+            { from: event.start_date, to: event.end_date },
           )
         : Promise.resolve([]),
     ]);

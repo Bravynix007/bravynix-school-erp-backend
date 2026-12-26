@@ -2,11 +2,11 @@ import { Injectable } from '@nestjs/common';
 import type { Tx } from '../../platform/database/index.js';
 import { GrantDirectory } from '../../platform/identity/index.js';
 import { ClassDirectory } from '../academic-setup/index.js';
-import { EventPeople } from '../events/index.js';
+import { EventPeople, type ClassPlace, type Days } from '../events/index.js';
 import { StaffRepository } from './staff.repository.js';
 import { StudentRepository } from './student.repository.js';
 
-/** What People tells Events (`EventPeople`): the staff and the parents of an audience. */
+/** What People tells Events (`EventPeople`): the staff and the parents of an audience, and where a child sat. */
 @Injectable()
 export class PeopleEventPeople extends EventPeople {
   constructor(
@@ -34,11 +34,16 @@ export class PeopleEventPeople extends EventPeople {
     tx: Tx,
     institutionId: string | null,
     predefinedClassIds: readonly string[],
+    days: Days,
   ): Promise<readonly string[]> {
-    const classIds =
+    const placed =
       predefinedClassIds.length === 0
         ? null
-        : await this.classes.ofPredefined(tx, predefinedClassIds);
-    return this.students.guardianUserIds(tx, institutionId, classIds);
+        : { classIds: await this.classes.ofPredefined(tx, predefinedClassIds), ...days };
+    return this.students.guardianUserIds(tx, institutionId, placed);
+  }
+
+  childPlaces(tx: Tx, studentId: string, days: Days): Promise<readonly ClassPlace[]> {
+    return this.students.placementSpans(tx, studentId, days.from, days.to);
   }
 }
