@@ -503,7 +503,7 @@ describe('worker sweeps', () => {
   describe('partitions (DDD 9.8, 14.5)', () => {
     it('makes the inbox partitions three months ahead, when they are missing', async () => {
       const ahead = await monthName('inbox_items', 3);
-      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      await sql`drop table if exists ${sql.table(ahead)}`.execute(ownerDb);
       expect((await sweeps.sweep()).inboxPartitionsMade).toBe(1);
       expect(await exists(ahead)).toBe(true);
       expect((await sweeps.sweep()).inboxPartitionsMade).toBe(0);
@@ -511,7 +511,7 @@ describe('worker sweeps', () => {
 
     it('makes the attendance partitions of last year, this year and the next, when they are missing', async () => {
       const year = new Date().getUTCFullYear();
-      await sql`drop table ${sql.table(partitionOfYear(year - 1))}, ${sql.table(partitionOfYear(year + 1))}`.execute(
+      await sql`drop table if exists ${sql.table(partitionOfYear(year - 1))}, ${sql.table(partitionOfYear(year + 1))}`.execute(
         ownerDb,
       );
       expect((await sweeps.sweep()).attendancePartitionsMade).toBe(2);
@@ -528,7 +528,7 @@ describe('worker sweeps', () => {
           `.execute(ownerDb)
         ).rows[0]!.name;
       const ahead = await day(3);
-      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      await sql`drop table if exists ${sql.table(ahead)}`.execute(ownerDb);
       expect((await sweeps.sweep()).aiChatPartitionsMade).toBe(1);
       expect(await exists(ahead)).toBe(true);
       expect((await sweeps.sweep()).aiChatPartitionsMade).toBe(0);
@@ -551,7 +551,7 @@ describe('worker sweeps', () => {
           `.execute(ownerDb)
         ).rows[0]!.name;
       const ahead = await month(3);
-      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      await sql`drop table if exists ${sql.table(ahead)}`.execute(ownerDb);
       expect((await sweeps.sweep()).aiUsagePartitionsMade).toBe(1);
       expect(await exists(ahead)).toBe(true);
 
