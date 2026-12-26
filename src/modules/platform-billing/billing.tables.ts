@@ -10,6 +10,7 @@ declare module '../../platform/database/schema.js' {
     institution_price_rates: InstitutionPriceRatesTable;
     platform_dues: PlatformDuesTable;
     platform_due_proofs: PlatformDueProofsTable;
+    receipt_contacts: ReceiptContactsTable;
   }
 }
 
@@ -71,6 +72,10 @@ export interface PlatformDuesTable {
   paid_marked_at: Date | null;
   /** When Super Admin took the receipt back; null while the Society may have it. */
   receipt_withdrawn_at: Date | null;
+  /** The contact details the receipt was issued with (migration 0095); null for one that kept none. */
+  receipt_email: string | null;
+  receipt_phone: string | null;
+  receipt_address: string | null;
   cancelled_at: Date | null;
   cancelled_by: string | null;
   cancel_reason: string | null;
@@ -89,4 +94,18 @@ export interface PlatformDueProofsTable {
   due_id: ColumnType<string, string, never>;
   file_id: ColumnType<string, string, never>;
   shown_to_school: Generated<boolean>;
+}
+
+/** The contact details Super Admin saved for receipts (DDD 9.10): one row, made by the migration. */
+export interface ReceiptContactsTable {
+  id: Generated<string>;
+  created_at: ColumnType<Date, never, never>;
+  created_by: ColumnType<string | null, never, never>;
+  updated_at: ColumnType<Date, never, never>;
+  updated_by: string | null;
+  version: ColumnType<number, never, never>;
+  /** Null until the first save, as are the two others. */
+  email: string | null;
+  phone: string | null;
+  address: string | null;
 }

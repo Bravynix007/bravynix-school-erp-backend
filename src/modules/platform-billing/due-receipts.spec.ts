@@ -9,6 +9,17 @@ import type {
 } from '../../platform/tenancy/index.js';
 import { DueReceipts } from './due-receipts.js';
 import type { DueRow } from './due.repository.js';
+import type * as ReceiptPdf from './platform-receipt.pdf.js';
+import { renderPlatformReceipt } from './platform-receipt.pdf.js';
+import { ReceiptContacts } from './receipt-contacts.js';
+
+vi.mock('./platform-receipt.pdf.js', async (original) => {
+  const actual = await original<typeof ReceiptPdf>();
+  return {
+    ...actual,
+    renderPlatformReceipt: vi.fn<typeof actual.renderPlatformReceipt>(actual.renderPlatformReceipt),
+  };
+});
 
 const tx = {} as Tx;
 
@@ -32,6 +43,9 @@ const paidDue = (overrides: Partial<DueRow> = {}): DueRow =>
     payment_reference: null,
     paid_marked_at: new Date('2026-05-10T06:00:00.000Z'),
     receipt_withdrawn_at: null,
+    receipt_email: null,
+    receipt_phone: null,
+    receipt_address: null,
     updated_at: new Date('2026-05-12T06:00:00.000Z'),
     ...overrides,
   }) as DueRow;
@@ -58,13 +72,15 @@ function build() {
   const holdBeforePurge = vi
     .fn<SocietyDeletionRecords['holdBeforePurge']>()
     .mockResolvedValue(true);
+  const config = {
+    env: { RECEIPT_ISSUER_NAME: 'Bravynix', RECEIPT_ISSUER_EMAIL: 'support@bravynix.com' },
+  } as unknown as AppConfig;
   const receipts = new DueReceipts(
     { storeMade, previewAndDownload } as unknown as FileDirectory,
     { names } as unknown as InstitutionDirectory,
     { holdBeforePurge } as unknown as SocietyDeletionRecords,
-    {
-      env: { RECEIPT_ISSUER_NAME: 'Bravynix', RECEIPT_ISSUER_EMAIL: 'support@bravynix.com' },
-    } as unknown as AppConfig,
+    config,
+    new ReceiptContacts(config),
   );
   return { receipts, storeMade, previewAndDownload, holdBeforePurge, links };
 }
@@ -90,6 +106,24 @@ describe('DueReceipts', () => {
       16,
       'receipt-BNX-FY2026-27-0007',
     );
+  });
+
+  it.each([
+    [
+      'the details it was issued with',
+      { receipt_email: 'accounts@bravynix.test', receipt_address: '12 MG Road' },
+      { email: 'accounts@bravynix.test', address: '12 MG Road' },
+    ],
+    ['the configured ones when it kept none', {}, { email: 'support@bravynix.com' }],
+  ])('prints %s', async (_name, fields, printed) => {
+    const t = build();
+    await t.receipts.links(tx, paidDue(fields));
+    expect(vi.mocked(renderPlatformReceipt).mock.lastCall![0].issuer).toStrictEqual({
+      name: 'Bravynix',
+      phone: undefined,
+      address: undefined,
+      ...printed,
+    });
   });
 
   it.each([

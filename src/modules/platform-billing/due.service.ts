@@ -31,6 +31,7 @@ import { InstitutionDirectory, type InstitutionRef } from '../../platform/tenanc
 import { dueRaisedEmail } from './due-email.js';
 import { DueProofs, type ProofRecord } from './due-proofs.js';
 import { DueReceipts } from './due-receipts.js';
+import { NO_KEPT_CONTACTS, ReceiptContacts } from './receipt-contacts.js';
 import { dueRaisedNotice } from './due.notice.js';
 import {
   DUE_SORT_FIELDS,
@@ -96,6 +97,9 @@ function auditView(row: DueRow): AuditValues {
     payment_mode: row.payment_mode,
     payment_reference: row.payment_reference,
     receipt_withdrawn_at: row.receipt_withdrawn_at,
+    receipt_email: row.receipt_email,
+    receipt_phone: row.receipt_phone,
+    receipt_address: row.receipt_address,
     cancelled_at: row.cancelled_at,
     cancel_reason: row.cancel_reason,
   };
@@ -125,6 +129,7 @@ export class DueService {
     private readonly notifications: Notifications,
     private readonly proofs: DueProofs,
     private readonly receipts: DueReceipts,
+    private readonly contacts: ReceiptContacts,
     private readonly clock: Clock,
   ) {}
 
@@ -367,29 +372,35 @@ export class DueService {
         fieldError('showProofToSchool', FieldErrorCode.INVALID_VALUE),
       ]);
     }
-    return this.change(principal, dueId, { version: body.version, only: requireDue }, () => {
-      requirePaidBy(body.paidDate, this.clock.todayIst());
-      return {
-        action: 'platform_due.mark_paid',
-        changes: {
-          due_status: DueStatus.Paid,
-          paid_date: body.paidDate,
-          payment_mode: body.paymentMode,
-          payment_reference: body.paymentReference ?? null,
-          paid_marked_at: this.clock.now(),
-        },
-        afterwards: proofFileId
-          ? (tx: Tx, paid: DueRow) =>
-              this.proofs.set(
-                tx,
-                principal,
-                paid,
-                { fileId: proofFileId, showToSchool: showProofToSchool },
-                'proofFileId',
-              )
-          : undefined,
-      };
-    });
+    return this.change(
+      principal,
+      dueId,
+      { version: body.version, only: requireDue },
+      async (inTx) => {
+        requirePaidBy(body.paidDate, this.clock.todayIst());
+        return {
+          action: 'platform_due.mark_paid',
+          changes: {
+            due_status: DueStatus.Paid,
+            paid_date: body.paidDate,
+            payment_mode: body.paymentMode,
+            payment_reference: body.paymentReference ?? null,
+            paid_marked_at: this.clock.now(),
+            ...(await this.contacts.toKeep(inTx)),
+          },
+          afterwards: proofFileId
+            ? (tx: Tx, paid: DueRow) =>
+                this.proofs.set(
+                  tx,
+                  principal,
+                  paid,
+                  { fileId: proofFileId, showToSchool: showProofToSchool },
+                  'proofFileId',
+                )
+            : undefined,
+        };
+      },
+    );
   }
 
   /**
@@ -442,6 +453,7 @@ export class DueService {
         payment_reference: null,
         paid_marked_at: null,
         receipt_withdrawn_at: null,
+        ...NO_KEPT_CONTACTS,
       },
       afterwards: (tx: Tx, due: DueRow) => this.proofs.clearAny(tx, due),
     }));
@@ -466,14 +478,21 @@ export class DueService {
     });
   }
 
-  /** PLT-69: gives the receipt back after PLT-68; a receipt that was not taken back is left as it is. */
+  /**
+   * PLT-69: gives the receipt back after PLT-68, with the contact details in force now; a receipt that was not taken
+   * back is left as it is.
+   */
   async issueReceipt(principal: Principal, dueId: string): Promise<DueResource> {
-    return this.change(principal, dueId, { only: requirePaid }, (_tx, current) =>
+    return this.change(principal, dueId, { only: requirePaid }, async (tx, current) =>
       current.receipt_withdrawn_at === null
         ? undefined
         : {
             action: 'platform_due.issue_receipt',
-            changes: { receipt_withdrawn_at: null, paid_marked_at: receiptIssuedAt(current) },
+            changes: {
+              receipt_withdrawn_at: null,
+              paid_marked_at: receiptIssuedAt(current),
+              ...(await this.contacts.toKeep(tx)),
+            },
           },
     );
   }

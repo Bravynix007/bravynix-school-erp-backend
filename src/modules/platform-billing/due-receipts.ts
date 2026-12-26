@@ -9,6 +9,7 @@ import { InstitutionDirectory, SocietyDeletionRecords } from '../../platform/ten
 import type { DueRow } from './due.repository.js';
 import { dueFileName, receiptIssuedAt, requirePaid } from './due.rules.js';
 import { renderPlatformReceipt } from './platform-receipt.pdf.js';
+import { ReceiptContacts } from './receipt-contacts.js';
 
 /**
  * The receipt of a paid due (PRD 9.3): drawn from the due as it is each time it is asked for, so a corrected payment
@@ -21,6 +22,7 @@ export class DueReceipts {
     private readonly institutions: InstitutionDirectory,
     private readonly deletions: SocietyDeletionRecords,
     private readonly config: AppConfig,
+    private readonly contacts: ReceiptContacts,
   ) {}
 
   /**
@@ -35,13 +37,13 @@ export class DueReceipts {
       throw AppException.conflict(ErrorCode.INVALID_STATE);
     }
     const names = (await this.institutions.names(tx, [due.institution_id])).get(due.institution_id);
-    const { env } = this.config;
+    const { email, phone, address } = this.contacts.printedFor(due);
     const bytes = await renderPlatformReceipt({
       issuer: {
-        name: env.RECEIPT_ISSUER_NAME,
-        phone: env.RECEIPT_ISSUER_PHONE,
-        email: env.RECEIPT_ISSUER_EMAIL,
-        address: env.RECEIPT_ISSUER_ADDRESS,
+        name: this.config.env.RECEIPT_ISSUER_NAME,
+        phone: phone ?? undefined,
+        email,
+        address: address ?? undefined,
       },
       invoiceNo: due.invoice_no,
       issuedAt: receiptIssuedAt(due),
