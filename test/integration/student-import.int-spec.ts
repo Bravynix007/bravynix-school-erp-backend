@@ -266,16 +266,16 @@ describe('student and staff CSV import', () => {
     await fixtures.cleanup();
   });
 
-  const sample = (token: string) =>
+  const download = (kind: 'students' | 'staff') => (token: string) =>
     request(t.app.getHttpServer())
-      .get('/v1/imports/templates/students')
+      .get(`/v1/imports/templates/${kind}`)
       .set('Authorization', `Bearer ${token}`);
+  const sample = download('students');
+  const staffSample = download('staff');
 
   describe('IMP-01 the sample file', () => {
     it('sends the header and two rows as text/csv, outside the envelope', async () => {
-      const res = await request(t.app.getHttpServer())
-        .get('/v1/imports/templates/students')
-        .set('Authorization', `Bearer ${owner.token}`);
+      const res = await sample(owner.token);
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toMatch(/^text\/csv/);
       expect(res.headers['content-disposition']).toContain('students-import-sample.csv');
@@ -284,11 +284,7 @@ describe('student and staff CSV import', () => {
     });
 
     it('IMP-05 sends the staff sample the same way, to the same people', async () => {
-      const get = (token: string) =>
-        request(t.app.getHttpServer())
-          .get('/v1/imports/templates/staff')
-          .set('Authorization', `Bearer ${token}`);
-      const res = await get(institutionAdmin.token);
+      const res = await staffSample(institutionAdmin.token);
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toMatch(/^text\/csv/);
       expect(res.headers['content-disposition']).toContain('staff-import-sample.csv');
@@ -296,7 +292,7 @@ describe('student and staff CSV import', () => {
       expect(res.text.trim().split('\r\n')).toHaveLength(3);
       const staff = await kit.staff(owner.token, first, categoryId);
       const teacher = await kit.actingAs(staff.person.email, TEACHER, societyId, '10.0.0.10');
-      expect((await get(teacher)).status).toBe(403);
+      expect((await staffSample(teacher)).status).toBe(403);
     });
 
     it('is open to an Institution Admin and closed to a Teacher', async () => {
@@ -873,16 +869,15 @@ describe('student and staff CSV import', () => {
   });
 
   describe('a check before saving', () => {
-    const file = () =>
-      csv(
-        row('Asha Rao', '1', 'asha@parent.test'),
-        row('', '2'),
-        row('Kabir Rao', '3', 'kabir@parent.test'),
-      );
+    const FILE = csv(
+      row('Asha Rao', '1', 'asha@parent.test'),
+      row('', '2'),
+      row('Kabir Rao', '3', 'kabir@parent.test'),
+    );
 
     it('says what a real run would refuse and saves nothing: no student, no login, no mail', async () => {
       await importFile(csv(row('Taken Roll', '3')));
-      const checked = await importFile(file(), owner.token, { checkOnly: true });
+      const checked = await importFile(FILE, owner.token, { checkOnly: true });
       expect(checked).toMatchObject({ runStatus: 3, checkOnly: true, importType: 1 });
       expect(checked.result).toMatchObject({
         totalRows: 3,
@@ -908,7 +903,7 @@ describe('student and staff CSV import', () => {
         ]),
       );
 
-      const saved = await importFile(file());
+      const saved = await importFile(FILE);
       expect(saved).toMatchObject({ checkOnly: false });
       expect(saved.result.rowErrors).toEqual(checked.result.rowErrors);
       expect(saved.result).toMatchObject({ importedRows: 1, skippedRows: 2 });
@@ -946,9 +941,7 @@ describe('student and staff CSV import', () => {
     });
 
     it('is a file the importer takes as it is', async () => {
-      const file = await request(t.app.getHttpServer())
-        .get('/v1/imports/templates/staff')
-        .set('Authorization', `Bearer ${owner.token}`);
+      const file = await staffSample(owner.token);
       const run = await importStaff(Buffer.from(file.text));
       expect(run).toMatchObject({ runStatus: 3, importType: 2 });
       expect(run.result).toMatchObject({
