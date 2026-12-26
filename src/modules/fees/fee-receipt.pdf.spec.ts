@@ -127,6 +127,30 @@ describe('the receipt PDF (DDD 9.9)', () => {
     }
   });
 
+  // pdfkit measures the later runs of a line with the features of the first, so these once stopped fontkit (`abvm`).
+  it.each([
+    ['Guru Nanak Public School, ਪੰਜਾਬ', 'NotoSansGurmukhi'],
+    ['DAV School ਅੰਮ੍ਰਿਤਸਰ', 'NotoSansGurmukhi'],
+    ['Harpreet (ਹਰਪ੍ਰੀਤ) Singh', 'NotoSansGurmukhi'],
+    ['Sri Chaitanya (శ్రీ చైతన్య)', 'NotoSansTelugu'],
+    ['Sri శ్రీనివాస్ Reddy', 'NotoSansTelugu'],
+    ['A தமிழ் ਪੰਜਾਬ', 'NotoSansGurmukhi'],
+    [
+      `${'Guru Nanak Public School '.repeat(4)}ਅੰਮ੍ਰਿਤਸਰ ${'శ్రీ చైతన్య '.repeat(6)}`,
+      'NotoSansTelugu',
+    ],
+  ])('draws %s, which starts in one script and goes on in another', async (name, font) => {
+    const pdf = await renderReceiptPdf(
+      {
+        ...snapshot,
+        institution: { ...snapshot.institution, name },
+        student: { ...snapshot.student, name },
+      },
+      null,
+    );
+    expect(pdf.toString('latin1')).toContain(font);
+  });
+
   it('sets a Gurmukhi and a Telugu name in their own fonts, with no question mark', () => {
     const cases: [string, string][] = [
       ['ਹਰਪ੍ਰੀਤ ਸਿੰਘ', 'noto-gurmukhi'],

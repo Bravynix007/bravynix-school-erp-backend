@@ -63,6 +63,21 @@ describe('the receipt of a platform due', () => {
     expect(JSON.stringify(lines)).not.toMatch(/gst|tax/i);
   });
 
+  it.each([
+    ['Guru Nanak Public School, ਪੰਜਾਬ', 'NotoSansGurmukhi'],
+    ['Harpreet (ਹਰਪ੍ਰੀਤ) Singh Trust', 'NotoSansGurmukhi'],
+    ['Sri Chaitanya (శ్రీ చైతన్య) Trust', 'NotoSansTelugu'],
+    ['A தமிழ் ਪੰਜਾਬ', 'NotoSansGurmukhi'],
+  ])('draws a Society and a school named %s', async (name, font) => {
+    const pdf = await renderPlatformReceipt({
+      ...receipt,
+      societyName: name,
+      institutionName: name,
+      adjustmentNote: name,
+    });
+    expect(pdf.toString('latin1')).toContain(font);
+  });
+
   it('draws a one-page PDF with the logo, with or without contact details', async () => {
     for (const issuer of [
       receipt.issuer,
