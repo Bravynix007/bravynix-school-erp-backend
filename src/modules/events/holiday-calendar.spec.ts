@@ -15,11 +15,16 @@ function build(holidays: EventRow[], limits: Record<string, string[]> = {}) {
       .fn<EventRepository['classesOf']>()
       .mockResolvedValue(new Map(Object.entries(limits))),
   };
+  const madeFrom = new Map([
+    ['class-8a', 'pre-8'],
+    ['class-8b', 'pre-8'],
+    ['class-12', 'pre-12'],
+  ]);
   const classes = {
-    ofPredefined: vi
-      .fn<ClassDirectory['ofPredefined']>()
+    predefinedOf: vi
+      .fn<ClassDirectory['predefinedOf']>()
       .mockImplementation((_tx, ids) =>
-        Promise.resolve(new Set(ids.includes('pre-8') ? ['class-8a', 'class-8b'] : ['class-12'])),
+        Promise.resolve(new Map([...madeFrom].filter(([classId]) => ids.includes(classId)))),
       ),
   };
   return {
@@ -143,6 +148,17 @@ describe('HolidayCalendar.forPlaces', () => {
     expect(await shown(place('class-8a', '2026-06-01'))).toEqual(['all', 'eighth']);
     expect(await shown(place('class-12', '2026-06-01'))).toEqual(['all']);
     expect(await shown()).toEqual(['all']);
+  });
+
+  it('reads the classes once, however many holidays are limited', async () => {
+    const { calendar, classes } = build([]);
+    const many = ['a', 'b', 'c'].map((id) => holiday(id, id, '2026-11-20'));
+    await calendar.forPlaces(tx, many, new Map(many.map((h) => [h.id, ['pre-8']])), [
+      place('class-8a', '2026-06-01', '2026-10-31'),
+      place('class-8a', '2026-11-01'),
+    ]);
+    expect(classes.predefinedOf).toHaveBeenCalledTimes(1);
+    expect(classes.predefinedOf).toHaveBeenCalledWith(tx, ['class-8a']);
   });
 
   it('counts a class the child sits in on any of the holiday’s days, both ends included', async () => {

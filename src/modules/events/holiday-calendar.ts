@@ -12,6 +12,22 @@ export interface ClassHoliday {
 }
 
 /**
+ * Whether a holiday limited to these predefined classes (none is every class) keeps one of these classes at home.
+ * `madeFrom` is the predefined class of each class.
+ */
+function covers(
+  predefined: readonly string[],
+  classIds: readonly string[],
+  madeFrom: ReadonlyMap<string, string>,
+): boolean {
+  if (predefined.length === 0) return true;
+  return classIds.some((classId) => {
+    const own = madeFrom.get(classId);
+    return own !== undefined && predefined.includes(own);
+  });
+}
+
+/**
  * What Events tells other modules about holidays (PRD 7.12): whether a class has the day off. A holiday for students
  * covers a class when it names no class, or when the class is made from one of the predefined classes it names
  * ("Holiday up to 8th Grade"). The events stay private to this module (SDD 9.3 rule 1). It reads under the caller's
@@ -71,8 +87,10 @@ export class HolidayCalendar {
     limits: ReadonlyMap<string, readonly string[]>,
     places: readonly ClassPlace[],
   ): Promise<T[]> {
-    const applying: T[] = [];
-    for (const event of events) {
+    const madeFrom = await this.classes.predefinedOf(tx, [
+      ...new Set(places.map((place) => place.classId)),
+    ]);
+    return events.filter((event) => {
       const classIds = places
         .filter(
           (place) =>
@@ -80,20 +98,8 @@ export class HolidayCalendar {
             (place.endDate === null || place.endDate >= event.start_date),
         )
         .map((place) => place.classId);
-      if (await this.covers(tx, limits.get(event.id) ?? [], classIds)) applying.push(event);
-    }
-    return applying;
-  }
-
-  /** Whether a holiday limited to these predefined classes (none is every class) keeps one of `classIds` at home. */
-  private async covers(
-    tx: Tx,
-    predefined: readonly string[],
-    classIds: readonly string[],
-  ): Promise<boolean> {
-    if (predefined.length === 0) return true;
-    const covered = await this.classes.ofPredefined(tx, predefined);
-    return classIds.some((classId) => covered.has(classId));
+      return covers(limits.get(event.id) ?? [], classIds, madeFrom);
+    });
   }
 
   /** The holidays that cover the class, in the order given. */
@@ -107,12 +113,9 @@ export class HolidayCalendar {
       tx,
       holidays.map((holiday) => holiday.id),
     );
-    const covering: ClassHoliday[] = [];
-    for (const holiday of holidays) {
-      if (await this.covers(tx, limits.get(holiday.id) ?? [], [classId])) {
-        covering.push({ eventId: holiday.id, title: holiday.title });
-      }
-    }
-    return covering;
+    const madeFrom = await this.classes.predefinedOf(tx, limits.size === 0 ? [] : [classId]);
+    return holidays
+      .filter((holiday) => covers(limits.get(holiday.id) ?? [], [classId], madeFrom))
+      .map((holiday) => ({ eventId: holiday.id, title: holiday.title }));
   }
 }

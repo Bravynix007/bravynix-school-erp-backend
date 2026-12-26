@@ -774,18 +774,21 @@ describe('EventService, a parent’s reads', () => {
     const built = build();
     const rows = [
       event(),
-      ofSomeClasses('later', '2027-01-04', '2027-01-09'),
-      ofSomeClasses('sooner', '2026-12-28', '2026-12-28'),
+      ofSomeClasses('first', '2026-12-28', '2026-12-28'),
+      // The longest is neither first nor last, so the days asked about are not those of one end of the list.
+      ofSomeClasses('longest', '2026-12-30', '2027-01-30'),
+      ofSomeClasses('last', '2027-01-04', '2027-01-09'),
     ];
     built.list.mockResolvedValue(rows);
     const limits = new Map([
-      ['later', ['c1']],
-      ['sooner', ['c2']],
+      ['first', ['c1']],
+      ['longest', ['c2']],
+      ['last', ['c1']],
     ]);
     built.classesOf.mockResolvedValue(limits);
     const places = [{ classId: 'class-1', startDate: '2026-06-01', endDate: null }];
     built.childPlaces.mockResolvedValue(places);
-    built.forPlaces.mockResolvedValue([rows[0]!, rows[1]!]);
+    built.forPlaces.mockResolvedValue([rows[0]!, rows[2]!]);
     const result = await built.service.list(parent, {
       studentId: 'child-1',
       from: '2026-12-01',
@@ -793,10 +796,10 @@ describe('EventService, a parent’s reads', () => {
     });
     expect(built.childPlaces).toHaveBeenCalledWith(expect.anything(), 'child-1', {
       from: '2026-12-28',
-      to: '2027-01-09',
+      to: '2027-01-30',
     });
     expect(built.forPlaces).toHaveBeenCalledWith(expect.anything(), rows, limits, places);
-    expect((result.data as { id: string }[]).map((e) => e.id)).toEqual(['event-1', 'later']);
+    expect((result.data as { id: string }[]).map((e) => e.id)).toEqual(['event-1', 'longest']);
   });
 
   it('asks where the child sat only for a holiday limited to classes, and never for staff', async () => {
