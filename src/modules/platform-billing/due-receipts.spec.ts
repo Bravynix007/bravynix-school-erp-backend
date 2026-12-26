@@ -1,0 +1,96 @@
+import type { AppException } from '../../common/http/app-exception.js';
+import type { AppConfig } from '../../config/app-config.js';
+import type { Tx } from '../../platform/database/index.js';
+import type { FileDirectory } from '../../platform/files/index.js';
+import type { InstitutionDirectory, InstitutionName } from '../../platform/tenancy/index.js';
+import { DueReceipts } from './due-receipts.js';
+import type { DueRow } from './due.repository.js';
+
+const tx = {} as Tx;
+
+const paidDue = (overrides: Partial<DueRow> = {}): DueRow =>
+  ({
+    id: 'due-1',
+    society_id: 'society-1',
+    institution_id: 'inst-1',
+    invoice_no: 'BNX/FY2026-27/0007',
+    period_start_date: '2026-04-01',
+    period_end_date: '2027-03-31',
+    student_count: 300,
+    rate_per_student_amount: '50.00',
+    base_amount: '15000.00',
+    adjustment_amount: '0.00',
+    adjustment_note: null,
+    total_amount: '15000.00',
+    due_status: 2,
+    paid_date: '2026-05-10',
+    payment_mode: 2,
+    payment_reference: null,
+    paid_marked_at: new Date('2026-05-10T06:00:00.000Z'),
+    receipt_withdrawn_at: null,
+    updated_at: new Date('2026-05-12T06:00:00.000Z'),
+    ...overrides,
+  }) as DueRow;
+
+function build() {
+  const storeMade = vi.fn<FileDirectory['storeMade']>().mockResolvedValue('file-1');
+  const links = { previewUrl: 'p', downloadUrl: 'd', contentType: 'application/pdf' };
+  const previewAndDownload = vi
+    .fn<FileDirectory['previewAndDownload']>()
+    .mockResolvedValue(links as never);
+  const names = vi.fn<InstitutionDirectory['names']>().mockResolvedValue(
+    new Map<string, InstitutionName>([
+      [
+        'inst-1',
+        {
+          id: 'inst-1',
+          name: 'Green Valley',
+          societyId: 'society-1',
+          societyName: 'Sunrise Trust',
+        },
+      ],
+    ]),
+  );
+  const receipts = new DueReceipts(
+    { storeMade, previewAndDownload } as unknown as FileDirectory,
+    { names } as unknown as InstitutionDirectory,
+    {
+      env: { RECEIPT_ISSUER_NAME: 'Bravynix', RECEIPT_ISSUER_EMAIL: 'support@bravynix.com' },
+    } as unknown as AppConfig,
+  );
+  return { receipts, storeMade, previewAndDownload, links };
+}
+
+describe('DueReceipts', () => {
+  it('stores a freshly drawn PDF for the Institution of the due and gives its links', async () => {
+    const t = build();
+    await expect(t.receipts.links(tx, paidDue())).resolves.toBe(t.links);
+    await t.receipts.links(tx, paidDue());
+    const [first, second] = t.storeMade.mock.calls.map(([, made]) => made);
+    expect(first).toMatchObject({
+      societyId: 'society-1',
+      institutionId: 'inst-1',
+      purpose: 16,
+      fileName: 'receipt-BNX-FY2026-27-0007.pdf',
+    });
+    expect(first!.bytes.subarray(0, 5).toString()).toBe('%PDF-');
+    // Never the file of an earlier drawing: the due may have changed since.
+    expect(second!.token).not.toBe(first!.token);
+    expect(t.previewAndDownload).toHaveBeenCalledWith(
+      tx,
+      'file-1',
+      16,
+      'receipt-BNX-FY2026-27-0007',
+    );
+  });
+
+  it.each([
+    ['not Paid', { due_status: 1 }, 409],
+    ['taken back', { receipt_withdrawn_at: new Date() }, 404],
+  ])('draws nothing for a due %s', async (_name, fields, status) => {
+    const t = build();
+    const error = await t.receipts.links(tx, paidDue(fields)).catch((e: unknown) => e);
+    expect((error as AppException).status).toBe(status);
+    expect(t.storeMade).not.toHaveBeenCalled();
+  });
+});

@@ -23,9 +23,6 @@ export const STUDENT_COUNT_AUTO = 0;
 export const DueStatus = { Cancelled: 0, Due: 1, Paid: 2 } as const;
 export type DueStatus = (typeof DueStatus)[keyof typeof DueStatus];
 
-/** How a due was paid (PRD 11.4): 1 Cash, 2 Bank transfer, 3 UPI, 4 Cheque. */
-export const PAYMENT_MODES = [1, 2, 3, 4] as const;
-
 /** The period runs forward: the end is on or after the start, else 400 on `periodEndDate`. */
 export function requirePeriod(periodStartDate: string, periodEndDate: string): void {
   if (periodEndDate < periodStartDate) {
@@ -41,6 +38,22 @@ export function requireDue(status: number): void {
 /** A proof is of money that arrived, so only a Paid due takes one, else 409 `INVALID_STATE`. */
 export function requirePaid(status: number): void {
   if (status !== DueStatus.Paid) throw AppException.conflict(ErrorCode.INVALID_STATE);
+}
+
+/**
+ * When the receipt of a Paid due was issued: when it was marked paid. A due paid before that was kept has not changed
+ * since, so its last change is that time.
+ */
+export function receiptIssuedAt(due: { paid_marked_at: Date | null; updated_at: Date }): Date {
+  return due.paid_marked_at ?? due.updated_at;
+}
+
+/** Whether the Society may have the receipt: the due is Paid and the receipt was not taken back. */
+export function hasReceipt(due: {
+  due_status: number;
+  receipt_withdrawn_at: Date | null;
+}): boolean {
+  return due.due_status === DueStatus.Paid && due.receipt_withdrawn_at === null;
 }
 
 /** Money cannot have arrived tomorrow: the paid date is today (India) or earlier, else 400 on `paidDate`. */

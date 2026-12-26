@@ -17,9 +17,16 @@ import type {
   InstitutionName,
   InstitutionRef,
 } from '../../platform/tenancy/index.js';
-import type { ListDuesQueryDto, MarkDuePaidDto, RaiseDueDto, UpdateDueDto } from './due.dto.js';
+import type {
+  ListDuesQueryDto,
+  MarkDuePaidDto,
+  PaymentDto,
+  RaiseDueDto,
+  UpdateDueDto,
+} from './due.dto.js';
 import type { DueRepository, DueRow, NewDue } from './due.repository.js';
 import type { DueProofs } from './due-proofs.js';
+import type { DueReceipts } from './due-receipts.js';
 import { DueService } from './due.service.js';
 import type { Notifications } from '../../platform/notifications/index.js';
 import type { PriceRateRepository, PriceRateRow } from './price-rate.repository.js';
@@ -28,6 +35,12 @@ const admin = { personId: 'admin-1', roleCode: 1, societyId: null } as unknown a
 const owner = { personId: 'owner-1', roleCode: 2, societyId: 'society-1' } as unknown as Principal;
 const tx = {} as Tx;
 const now = '2026-11-01T10:00:00.000Z';
+const links = {
+  previewUrl: 'https://files.test/preview',
+  downloadUrl: 'https://files.test/download',
+  contentType: 'application/pdf',
+  expiresAt: new Date(now),
+};
 
 const rate = (overrides: Partial<PriceRateRow> = {}): PriceRateRow => ({
   id: 'rate-1',
@@ -166,6 +179,8 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
   const notify = vi.fn<Notifications['notify']>().mockResolvedValue('job-1');
   const setProof = vi.fn<DueProofs['set']>().mockResolvedValue(undefined);
   const viewProof = vi.fn<DueProofs['view']>().mockResolvedValue(null);
+  const clearProof = vi.fn<DueProofs['clearAny']>().mockResolvedValue(undefined);
+  const receiptLinks = vi.fn<DueReceipts['links']>().mockResolvedValue(links);
   const service = new DueService(
     { transaction } as unknown as DatabaseService,
     { insert, find, update, page } as unknown as DueRepository,
@@ -178,7 +193,8 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     { societyOwners: owners } as unknown as GrantDirectory,
     { send } as unknown as BackgroundMailer,
     { notify } as unknown as Notifications,
-    { set: setProof, view: viewProof } as unknown as DueProofs,
+    { set: setProof, view: viewProof, clearAny: clearProof } as unknown as DueProofs,
+    { links: receiptLinks } as unknown as DueReceipts,
     new FixedClock(now),
   );
   return {
@@ -198,6 +214,8 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     nextPlatformInvoice,
     setProof,
     viewProof,
+    clearProof,
+    receiptLinks,
     describe,
   };
 }
@@ -232,6 +250,15 @@ async function refusal(work: Promise<unknown>): Promise<AppException> {
   }
   throw new Error('expected the call to be refused');
 }
+
+const correction = (overrides: Partial<PaymentDto> = {}) =>
+  ({
+    version: 2,
+    paidDate: '2026-10-29',
+    paymentMode: 3,
+    paymentReference: 'UPI 17',
+    ...overrides,
+  }) as PaymentDto;
 
 describe('DueService', () => {
   describe('quote (PLT-24)', () => {
@@ -849,6 +876,7 @@ describe('DueService', () => {
           paid_date: '2026-10-30',
           payment_mode: 2,
           payment_reference: 'UTR 4821',
+          paid_marked_at: new Date(now),
           updated_by: 'admin-1',
         });
         expect(t.record).toHaveBeenCalledWith(
@@ -927,6 +955,165 @@ describe('DueService', () => {
         await t.service.cancel(admin, 'due-1', cancelBody());
         expect(t.send).not.toHaveBeenCalled();
       });
+    });
+  });
+
+  describe('a wrong payment and the receipt (PLT-68 to PLT-72)', () => {
+    const markedAt = new Date('2026-10-30T06:00:00.000Z');
+    const paidDue = (overrides: Partial<DueRow> = {}) =>
+      stored({
+        due_status: 2,
+        paid_date: '2026-10-30',
+        payment_mode: 2,
+        payment_reference: 'UTR 4821',
+        paid_marked_at: markedAt,
+        receipt_withdrawn_at: null,
+        updated_at: markedAt,
+        version: 2,
+        ...overrides,
+      });
+
+    it('corrects the payment of a Paid due, keeping when it was issued, and audits it', async () => {
+      const t = arrangeDue(paidDue(), { paid_date: '2026-10-29', payment_mode: 3, version: 3 });
+      await t.service.correctPayment(admin, 'due-1', correction());
+      expect(t.update).toHaveBeenCalledWith(tx, 'due-1', {
+        paid_date: '2026-10-29',
+        payment_mode: 3,
+        payment_reference: 'UPI 17',
+        paid_marked_at: markedAt,
+        updated_by: 'admin-1',
+      });
+      expect(t.record).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ action: 'platform_due.correct_payment' }),
+      );
+    });
+
+    it('takes the last change of a due paid before the time was kept as when it was issued', async () => {
+      const t = arrangeDue(paidDue({ paid_marked_at: null }));
+      await t.service.correctPayment(admin, 'due-1', correction({ paymentReference: undefined }));
+      expect(t.update).toHaveBeenCalledWith(
+        tx,
+        'due-1',
+        expect.objectContaining({ paid_marked_at: markedAt, payment_reference: null }),
+      );
+    });
+
+    it('writes nothing for the same payment, and refuses a payment date after today', async () => {
+      const same = arrangeDue(paidDue());
+      await same.service.correctPayment(
+        admin,
+        'due-1',
+        correction({ paidDate: '2026-10-30', paymentMode: 2, paymentReference: 'UTR 4821' }),
+      );
+      expect(same.update).not.toHaveBeenCalled();
+      const late = arrangeDue(paidDue());
+      const error = await refusal(
+        late.service.correctPayment(admin, 'due-1', correction({ paidDate: '2026-11-02' })),
+      );
+      expect(error.status).toBe(400);
+      expect(late.update).not.toHaveBeenCalled();
+    });
+
+    it('undoes a payment: the due is Due again, with no payment, receipt or proof', async () => {
+      const t = arrangeDue(paidDue({ receipt_withdrawn_at: markedAt }), {
+        due_status: 1,
+        paid_date: null,
+        payment_mode: null,
+        payment_reference: null,
+        paid_marked_at: null,
+        receipt_withdrawn_at: null,
+        version: 3,
+      });
+      const result = await t.service.undoPayment(admin, 'due-1', 2);
+      expect(t.update).toHaveBeenCalledWith(tx, 'due-1', {
+        due_status: 1,
+        paid_date: null,
+        payment_mode: null,
+        payment_reference: null,
+        paid_marked_at: null,
+        receipt_withdrawn_at: null,
+        updated_by: 'admin-1',
+      });
+      expect(t.clearProof).toHaveBeenCalledOnce();
+      expect(t.record).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ action: 'platform_due.undo_payment' }),
+      );
+      expect(result).toMatchObject({ dueStatus: 1, receipt: null });
+    });
+
+    it('takes a receipt back and gives it again, and shows which on the due', async () => {
+      const taken = arrangeDue(paidDue(), { receipt_withdrawn_at: new Date(now) });
+      const withdrawn = await taken.service.withdrawReceipt(admin, 'due-1');
+      expect(taken.update).toHaveBeenCalledWith(tx, 'due-1', {
+        receipt_withdrawn_at: new Date(now),
+        paid_marked_at: markedAt,
+        updated_by: 'admin-1',
+      });
+      expect(withdrawn.receipt).toEqual({ issuedAt: markedAt.toISOString(), withdrawnAt: now });
+
+      const back = arrangeDue(paidDue({ receipt_withdrawn_at: new Date(now) }), {
+        receipt_withdrawn_at: null,
+      });
+      const issued = await back.service.issueReceipt(admin, 'due-1');
+      expect(back.update).toHaveBeenCalledWith(tx, 'due-1', {
+        receipt_withdrawn_at: null,
+        paid_marked_at: markedAt,
+        updated_by: 'admin-1',
+      });
+      expect(issued.receipt).toEqual({ issuedAt: markedAt.toISOString(), withdrawnAt: null });
+    });
+
+    it('answers 404 to taking back a receipt twice, and leaves one that was not taken back', async () => {
+      const twice = arrangeDue(paidDue({ receipt_withdrawn_at: markedAt }));
+      expect((await refusal(twice.service.withdrawReceipt(admin, 'due-1'))).status).toBe(404);
+      const there = arrangeDue(paidDue());
+      await there.service.issueReceipt(admin, 'due-1');
+      expect(there.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        'correct',
+        (t: ReturnType<typeof build>) =>
+          t.service.correctPayment(admin, 'due-1', correction({ version: 1 })),
+      ],
+      ['undo', (t: ReturnType<typeof build>) => t.service.undoPayment(admin, 'due-1', 1)],
+      [
+        'take back the receipt of',
+        (t: ReturnType<typeof build>) => t.service.withdrawReceipt(admin, 'due-1'),
+      ],
+      [
+        'issue the receipt of',
+        (t: ReturnType<typeof build>) => t.service.issueReceipt(admin, 'due-1'),
+      ],
+    ])('may not %s a due that is not Paid', async (_name, call) => {
+      for (const status of [0, 1]) {
+        const t = arrangeDue(stored({ due_status: status }));
+        const error = await refusal(call(t));
+        expect([error.status, error.code]).toEqual([409, 'INVALID_STATE']);
+        expect(t.update).not.toHaveBeenCalled();
+      }
+    });
+
+    it('checks the version read before correcting or undoing', async () => {
+      for (const call of [
+        (t: ReturnType<typeof build>) =>
+          t.service.correctPayment(admin, 'due-1', correction({ version: 1 })),
+        (t: ReturnType<typeof build>) => t.service.undoPayment(admin, 'due-1', 1),
+      ]) {
+        const t = arrangeDue(paidDue());
+        expect((await refusal(call(t))).code).toBe('VERSION_CONFLICT');
+        expect(t.update).not.toHaveBeenCalled();
+      }
+    });
+
+    it('gives the links of the receipt, drawn for the locked due in its own tenant', async () => {
+      const t = arrangeDue(paidDue());
+      await expect(t.service.receiptLinks(admin, 'due-1')).resolves.toBe(links);
+      expect(t.receiptLinks).toHaveBeenCalledWith(tx, expect.objectContaining({ due_status: 2 }));
+      expect(t.tenants.at(-1)).toMatchObject({ societyId: 'society-1' });
     });
   });
 });

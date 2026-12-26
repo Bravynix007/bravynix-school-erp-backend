@@ -1,5 +1,6 @@
 import PDFDocument from 'pdfkit';
-import { plain, receiptDate, receiptLines, renderReceiptPdf, settle } from './fee-receipt.pdf.js';
+import { plain, printedDate, settle } from '../../platform/pdf/index.js';
+import { receiptLines, renderReceiptPdf } from './fee-receipt.pdf.js';
 import type { ReceiptSnapshot } from './fee-receipt.snapshot.js';
 
 const snapshot: ReceiptSnapshot = {
@@ -18,7 +19,7 @@ const snapshot: ReceiptSnapshot = {
 
 describe('the receipt PDF (DDD 9.9)', () => {
   it('writes a date as day-month-year', () => {
-    expect(receiptDate('2026-06-01')).toBe('01-06-2026');
+    expect(printedDate('2026-06-01')).toBe('01-06-2026');
   });
 
   it('keeps Latin text and turns any other letter into a question mark', () => {

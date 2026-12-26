@@ -1,8 +1,9 @@
 import { AppException } from '../../common/http/app-exception.js';
 import {
   dueAmounts,
+  hasReceipt,
+  receiptIssuedAt,
   outstandingAmount,
-  PAYMENT_MODES,
   rateAtPeriodStart,
   requireDue,
   requirePaid,
@@ -174,12 +175,6 @@ describe('requirePaidByToday', () => {
   });
 });
 
-describe('PAYMENT_MODES', () => {
-  it('are cash, bank transfer, UPI and cheque (PRD 11.4)', () => {
-    expect(PAYMENT_MODES).toEqual([1, 2, 3, 4]);
-  });
-});
-
 const due = (due_status: number, total_amount: string) => ({ due_status, total_amount });
 
 describe('outstandingAmount', () => {
@@ -198,5 +193,22 @@ describe('outstandingAmount', () => {
   it('is 0.00 when nothing is Due', () => {
     expect(outstandingAmount([])).toBe('0.00');
     expect(outstandingAmount([due(2, '100.00'), due(0, '5.00')])).toBe('0.00');
+  });
+});
+
+describe('the receipt of a due', () => {
+  const marked = new Date('2026-05-10T06:00:00.000Z');
+  const changed = new Date('2026-05-12T06:00:00.000Z');
+
+  it('was issued when the due was marked paid, or at its last change when that was not kept', () => {
+    expect(receiptIssuedAt({ paid_marked_at: marked, updated_at: changed })).toBe(marked);
+    expect(receiptIssuedAt({ paid_marked_at: null, updated_at: changed })).toBe(changed);
+  });
+
+  it('is there for a Paid due only, until it is taken back', () => {
+    expect(hasReceipt({ due_status: 2, receipt_withdrawn_at: null })).toBe(true);
+    expect(hasReceipt({ due_status: 2, receipt_withdrawn_at: changed })).toBe(false);
+    expect(hasReceipt({ due_status: 1, receipt_withdrawn_at: null })).toBe(false);
+    expect(hasReceipt({ due_status: 0, receipt_withdrawn_at: null })).toBe(false);
   });
 });

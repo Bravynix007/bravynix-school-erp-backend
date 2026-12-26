@@ -15,7 +15,7 @@ const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
   it('registers exactly the purposes the modules built so far use', () => {
     expect(PURPOSE_CODES.toSorted((a, b) => a - b)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15,
+      1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 15, 16,
     ]);
   });
 
@@ -96,6 +96,7 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
     expect(PURPOSE_CODES.filter((code) => !PURPOSES[code].openedByFil03)).toEqual([
       FilePurpose.ExportCsv,
       FilePurpose.PlatformPaymentProof,
+      FilePurpose.PlatformReceiptPdf,
     ]);
   });
 
@@ -109,6 +110,19 @@ describe('the purposes of a file (API design 15.2, DDD 16.2)', () => {
       keepDays: null,
       openedByFil03: false,
     });
+  });
+
+  it('the receipt of a platform due is drawn by the server: a PDF kept a day, never from FIL-03', () => {
+    expect(PURPOSES[FilePurpose.PlatformReceiptPdf]).toEqual({
+      contentTypes: ['application/pdf'],
+      uploadRoles: [],
+      auditedDownload: false,
+      keepsName: true,
+      isPublic: false,
+      keepDays: 1,
+      openedByFil03: false,
+    });
+    expect(UPLOAD_PURPOSE_CODES).not.toContain(FilePurpose.PlatformReceiptPdf);
   });
 
   it('a Ready file is due for the sweep after the days its purpose is kept, or never', () => {

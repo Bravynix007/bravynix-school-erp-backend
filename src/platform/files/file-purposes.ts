@@ -23,6 +23,8 @@ export const FilePurpose = {
   ExportCsv: 13,
   /** The proof that an Institution paid BravyNix a due (PLT-65): a screenshot or a PDF, Super Admin's alone. */
   PlatformPaymentProof: 15,
+  /** BravyNix's receipt for a paid due, drawn when it is asked for (BIL-04, PLT-68). */
+  PlatformReceiptPdf: 16,
 } as const;
 export type FilePurpose = (typeof FilePurpose)[keyof typeof FilePurpose];
 
@@ -170,6 +172,16 @@ export const PURPOSES: Readonly<Record<FilePurpose, PurposeRule>> = {
     keepsName: false,
     isPublic: false,
     keepDays: null,
+    openedByFil03: false,
+  },
+  // Drawn by the server each time it is asked for, so it shows the due as it is now; the sweep takes it a day later.
+  [FilePurpose.PlatformReceiptPdf]: {
+    contentTypes: ['application/pdf'],
+    uploadRoles: [],
+    auditedDownload: false,
+    keepsName: true,
+    isPublic: false,
+    keepDays: 1,
     openedByFil03: false,
   },
 };

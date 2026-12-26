@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { BASE_FONT, fontFileOf, runsOf, type ScriptFont } from './fee-receipt.fonts.js';
+import { BASE_FONT, fontFileOf, runsOf, type ScriptFont } from './pdf-fonts.js';
 
 const SCRIPTS: ScriptFont[] = [
   'latinExt',
@@ -14,7 +14,7 @@ const SCRIPTS: ScriptFont[] = [
   'malayalam',
 ];
 
-describe('the fonts of a receipt', () => {
+describe('the fonts of a PDF', () => {
   it('has a font file for every script, installed with its package', () => {
     for (const script of SCRIPTS) {
       expect(fontFileOf(script)).toMatch(/noto-sans.*-400-normal\.woff$/);

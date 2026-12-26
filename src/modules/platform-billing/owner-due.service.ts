@@ -2,7 +2,9 @@ import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { DatabaseService, type Tx } from '../../platform/database/index.js';
+import type { FileLinks } from '../../platform/files/index.js';
 import { InstitutionDirectory, ScopeService } from '../../platform/tenancy/index.js';
+import { DueReceipts } from './due-receipts.js';
 import { DueRepository, type DueRow } from './due.repository.js';
 import { ownerDue, ownerDueLine, type OwnerDue, type OwnerDues } from './due.resource.js';
 import { outstandingAmount } from './due.rules.js';
@@ -10,8 +12,8 @@ import { outstandingAmount } from './due.rules.js';
 const NOTHING_DUE = '0.00';
 
 /**
- * BIL-01 and BIL-02 (PRD 9.3): a Society Owner reads what BravyNix has charged
- * their Society. Read only. The database shows an Owner their own Society's
+ * BIL-01, BIL-02 and BIL-04 (PRD 9.3): a Society Owner reads what BravyNix has charged
+ * their Society. Nothing here changes a due. The database shows an Owner their own Society's
  * dues and no others, so a due of another Society is simply not found (404).
  */
 @Injectable()
@@ -21,6 +23,7 @@ export class OwnerDueService {
     private readonly dues: DueRepository,
     private readonly institutions: InstitutionDirectory,
     private readonly scope: ScopeService,
+    private readonly receipts: DueReceipts,
   ) {}
 
   /** BIL-01: the total still due, whether any money is owed, and every due newest first. */
@@ -45,6 +48,16 @@ export class OwnerDueService {
       const row = await this.dues.find(tx, dueId);
       if (!row) throw AppException.notFound();
       return ownerDue(row, await this.namesOf(tx, [row]));
+    });
+  }
+
+  /** BIL-04: links to the receipt of a Paid due; 404 also once BravyNix has taken it back. */
+  async receipt(principal: Principal, dueId: string): Promise<FileLinks> {
+    const { tenant } = await this.scope.forPrincipal(principal);
+    return this.database.transaction(tenant, async (tx) => {
+      const row = await this.dues.find(tx, dueId);
+      if (!row) throw AppException.notFound();
+      return this.receipts.links(tx, row);
     });
   }
 
