@@ -1097,6 +1097,18 @@ describe('student and staff CSV import', () => {
       ]);
     });
 
+    it('says a person who is already on the staff is, though the file repeats their Employee ID', async () => {
+      const bytes = staffCsv(person('Asha Rao', 'asha@imported.test', { EmployeeID: 'EMP-9' }));
+      expect((await importStaff(bytes)).result).toMatchObject({ importedRows: 1 });
+      for (const checkOnly of [true, false]) {
+        const run = await importStaff(bytes, owner.token, { checkOnly });
+        expect(run.result).toMatchObject({ importedRows: 0, skippedRows: 1 });
+        expect(run.result.rowErrors).toMatchObject([
+          { row: 2, column: 'Email', message: 'This person is already on your staff' },
+        ]);
+      }
+    });
+
     it('takes an Employee ID that differs only in case for the same one, as the real run does', async () => {
       const bytes = staffCsv(
         person('Asha Rao', 'asha@imported.test', { EmployeeID: 'EMP1' }),

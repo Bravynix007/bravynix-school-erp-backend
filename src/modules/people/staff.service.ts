@@ -249,9 +249,13 @@ export class StaffService {
       by,
     );
     const id = newId();
-    // A record whose home was closed is replaced by this one: it ends as STF-05 ends it (decided with B4c2).
     const old = await this.staff.activeOfUser(tx, person.id);
-    if (old && closed.includes(old.home_institution_id)) {
+    if (old) {
+      // A record whose home was closed is replaced by this one: it ends as STF-05 ends it (decided with B4c2). Any
+      // other stands, and is said before the insert, which would name the person's own Employee ID as taken first.
+      if (!closed.includes(old.home_institution_id)) {
+        throw AppException.conflict(ErrorCode.DUPLICATE);
+      }
       await this.end(tx, by, old, { replacedBy: id });
     }
     const row = await this.staff.insert(tx, {
