@@ -30,7 +30,11 @@ import {
 } from '../../platform/identity/index.js';
 import { MasterReferences, placeOf, type PlaceIds } from '../../platform/masters/index.js';
 import { SubjectDirectory } from '../academic-setup/index.js';
-import { InstitutionDirectory, ScopeService } from '../../platform/tenancy/index.js';
+import {
+  InstitutionDirectory,
+  ScopeService,
+  type InstitutionContext,
+} from '../../platform/tenancy/index.js';
 import {
   STAFF_SORT_FIELDS,
   type CreateStaffDto,
@@ -75,8 +79,17 @@ const EMPLOYEE_CODE = 'uq_staff_members_home_employee_code';
 const ONE_RECORD_PER_PERSON = 'uq_staff_members_society_user';
 const ONE_PHOTO_PER_PERSON = 'uq_staff_members_photo';
 
-/** A unique violation on the Employee ID, the login or the photo, in the words of the API (API design 12). */
-function translate(error: unknown): unknown {
+/** What `addWithin` made, for the answer of STF-02 and for the mail that follows the commit. */
+export interface AddedStaff {
+  row: StaffRow;
+  educations: EducationRow[];
+  contacts: EmergencyContactRow[];
+  email: string;
+  societyName: string | null;
+}
+
+/** A staff write the database refused, as the API words it. */
+export function translateStaffError(error: unknown): unknown {
   if (isDuplicateOn(error, EMPLOYEE_CODE)) {
     return AppException.conflict(ErrorCode.EMPLOYEE_ID_TAKEN);
   }
@@ -189,91 +202,14 @@ export class StaffService {
   async create(principal: Principal, body: CreateStaffDto): Promise<StaffResource> {
     const context = await this.scope.requireInstitution(principal, body.homeInstitutionId);
     requireValidStaff(body, this.clock.todayIst());
-    const closed = await this.closedHomes(principal, context.tenant);
+    const closed = await this.closedHomes(principal.roleCode, context.tenant);
     const tenant = { ...context.tenant, institutionIds: [context.institutionId, ...closed] };
     const created = await this.database
-      .transaction(tenant, async (tx) => {
-        await this.requireReferences(
-          tx,
-          {
-            classCategoryId: body.classCategoryId,
-            designationId: body.designationId,
-            photoFileId: body.photoFileId,
-            place: body.address,
-          },
-          { institutionId: context.institutionId },
-        );
-        const person = await this.accounts.linkStaff(
-          tx,
-          { email: body.email, firstName: body.firstName, lastName: body.lastName ?? undefined },
-          principal.personId,
-        );
-        const id = newId();
-        // A record whose home was closed is replaced by this one: it ends as STF-05 ends it (decided with B4c2).
-        const old = await this.staff.activeOfUser(tx, person.id);
-        if (old && closed.includes(old.home_institution_id)) {
-          await this.end(tx, principal, old, { replacedBy: id });
-        }
-        const row = await this.staff.insert(tx, {
-          id,
-          society_id: context.societyId,
-          home_institution_id: context.institutionId,
-          user_id: person.id,
-          employee_code: body.employeeCode ?? null,
-          first_name: body.firstName,
-          last_name: body.lastName ?? null,
-          gender: body.gender ?? null,
-          date_of_birth: body.dateOfBirth ?? null,
-          blood_group: body.bloodGroup ?? null,
-          nationality: body.nationality ?? null,
-          photo_file_id: body.photoFileId ?? null,
-          designation_id: body.designationId ?? null,
-          class_category_id: body.classCategoryId,
-          country_code: body.mobile.countryCode,
-          mobile_number: body.mobile.number,
-          alternate_phone: body.alternateNumber ?? null,
-          address_line_1: body.address?.line1 ?? null,
-          address_line_2: body.address?.line2 ?? null,
-          country_id: body.address?.countryId ?? null,
-          state_id: body.address?.stateId ?? null,
-          city_id: body.address?.cityId ?? null,
-          pincode: body.address?.pincode ?? null,
-          joining_date: body.joiningDate ?? null,
-          resignation_date: body.resignationDate ?? null,
-          employment_type: body.employmentType ?? null,
-          ...insertStamp(principal.personId),
-        });
-        await this.staff.replaceEducations(
-          tx,
-          id,
-          educationRows(context.societyId, id, body.educations ?? [], principal.personId),
-        );
-        await this.staff.replaceEmergencyContacts(
-          tx,
-          id,
-          contactRows(context.societyId, id, body.emergencyContacts ?? [], principal.personId),
-        );
-        const [educations, contacts] = await this.lists(tx, id);
-        await this.audit.record(tx, {
-          action: 'staff.created',
-          institutionId: row.home_institution_id,
-          entityType: 'staff_member',
-          entityId: id,
-          after: staffAuditView(row, educations, contacts),
-        });
-        const society = await this.institutions.names(tx, [context.institutionId]);
-        return {
-          row,
-          educations,
-          contacts,
-          email: person.email,
-          societyName: society.get(context.institutionId)?.societyName ?? null,
-        };
-      })
+      .transaction(tenant, (tx) => this.addWithin(tx, principal.personId, context, body, closed))
       .catch((error: unknown) => {
-        throw translate(error);
+        throw translateStaffError(error);
       });
-    this.accounts.welcomeAs({ email: created.email }, RoleCode.TeacherStaff, created.societyName);
+    this.welcome(created);
     // A record that has just been made has no subjects and no extra Institutions yet.
     return this.resource(
       created.row,
@@ -283,6 +219,101 @@ export class StaffService {
       { subjectIds: [], institutionIds: [], classTeachers: [] },
       null,
     );
+  }
+
+  /**
+   * STF-02's work in the caller's transaction, shared with the CSV import, which adds a hundred staff in one: makes the
+   * record and its login and writes the audit entry. `closed` are the deactivated homes the transaction also reaches
+   * (`closedHomes`). A unique violation is thrown as the database raised it; `translateStaffError` words it.
+   */
+  async addWithin(
+    tx: Tx,
+    by: string,
+    context: InstitutionContext,
+    body: CreateStaffDto,
+    closed: readonly string[],
+  ): Promise<AddedStaff> {
+    await this.requireReferences(
+      tx,
+      {
+        classCategoryId: body.classCategoryId,
+        designationId: body.designationId,
+        photoFileId: body.photoFileId,
+        place: body.address,
+      },
+      { institutionId: context.institutionId },
+    );
+    const person = await this.accounts.linkStaff(
+      tx,
+      { email: body.email, firstName: body.firstName, lastName: body.lastName ?? undefined },
+      by,
+    );
+    const id = newId();
+    // A record whose home was closed is replaced by this one: it ends as STF-05 ends it (decided with B4c2).
+    const old = await this.staff.activeOfUser(tx, person.id);
+    if (old && closed.includes(old.home_institution_id)) {
+      await this.end(tx, by, old, { replacedBy: id });
+    }
+    const row = await this.staff.insert(tx, {
+      id,
+      society_id: context.societyId,
+      home_institution_id: context.institutionId,
+      user_id: person.id,
+      employee_code: body.employeeCode ?? null,
+      first_name: body.firstName,
+      last_name: body.lastName ?? null,
+      gender: body.gender ?? null,
+      date_of_birth: body.dateOfBirth ?? null,
+      blood_group: body.bloodGroup ?? null,
+      nationality: body.nationality ?? null,
+      photo_file_id: body.photoFileId ?? null,
+      designation_id: body.designationId ?? null,
+      class_category_id: body.classCategoryId,
+      country_code: body.mobile.countryCode,
+      mobile_number: body.mobile.number,
+      alternate_phone: body.alternateNumber ?? null,
+      address_line_1: body.address?.line1 ?? null,
+      address_line_2: body.address?.line2 ?? null,
+      country_id: body.address?.countryId ?? null,
+      state_id: body.address?.stateId ?? null,
+      city_id: body.address?.cityId ?? null,
+      pincode: body.address?.pincode ?? null,
+      joining_date: body.joiningDate ?? null,
+      resignation_date: body.resignationDate ?? null,
+      employment_type: body.employmentType ?? null,
+      ...insertStamp(by),
+    });
+    await this.staff.replaceEducations(
+      tx,
+      id,
+      educationRows(context.societyId, id, body.educations ?? [], by),
+    );
+    await this.staff.replaceEmergencyContacts(
+      tx,
+      id,
+      contactRows(context.societyId, id, body.emergencyContacts ?? [], by),
+    );
+    const [educations, contacts] = await this.lists(tx, id);
+    await this.audit.record(tx, {
+      action: 'staff.created',
+      institutionId: row.home_institution_id,
+      entityType: 'staff_member',
+      entityId: id,
+      after: staffAuditView(row, educations, contacts),
+    });
+    const society = await this.institutions.names(tx, [context.institutionId]);
+    return {
+      row,
+      educations,
+      contacts,
+      email: person.email,
+      societyName: society.get(context.institutionId)?.societyName ?? null,
+    };
+  }
+
+  /** The welcome mail of the login a committed `addWithin` linked or made. */
+  welcome({ email, societyName }: Pick<AddedStaff, 'email' | 'societyName'>): void {
+    this.accounts.welcomeAs({ email }, RoleCode.TeacherStaff, societyName);
   }
 
   /**
@@ -435,7 +466,7 @@ export class StaffService {
         return { row, educations, contacts };
       })
       .catch((error: unknown) => {
-        throw translate(error);
+        throw translateStaffError(error);
       });
     return this.database.transaction(context.tenant, (tx) =>
       this.resourceIn(tx, updated.row, updated.educations, updated.contacts),
@@ -453,7 +484,7 @@ export class StaffService {
     await this.database.transaction(context.tenant, async (tx) => {
       const current = await this.context.lockedActive(tx, id);
       requireNotSelf(principal.personId, current.user_id);
-      await this.end(tx, principal, current, {});
+      await this.end(tx, principal.personId, current, {});
     });
     return { id, status: 0 };
   }
@@ -465,29 +496,24 @@ export class StaffService {
    */
   private async end(
     tx: Tx,
-    principal: Principal,
+    by: string,
     current: StaffRow,
     extra: Record<string, unknown>,
   ): Promise<void> {
     const row = await this.staff.update(tx, current.id, {
       status: 0,
-      ...updateStamp(principal.personId),
+      ...updateStamp(by),
     });
     const now = this.clock.now();
     // The access belongs to the record: its Admin grants end with it, and the Admin sessions with them.
     const admin = await this.accounts.revokeAdminAccessOfStaff(
       tx,
       current.id,
-      principal.personId,
+      by,
       STAFF_DEACTIVATED,
       now,
     );
-    const assignments = await this.assignments.endAllOfStaff(
-      tx,
-      current.id,
-      principal.personId,
-      now,
-    );
+    const assignments = await this.assignments.endAllOfStaff(tx, current.id, by, now);
     const ended =
       admin.sessionsEnded +
       (await this.accounts.endRoleSessions(
@@ -518,8 +544,8 @@ export class StaffService {
    * record (STF-02), so for anyone else there are none; the transaction then reaches these Institutions too, which
    * the caller's scope leaves out because they are deactivated.
    */
-  private async closedHomes(principal: Principal, tenant: TenantContext): Promise<string[]> {
-    if (principal.roleCode !== RoleCode.SocietyOwner) return [];
+  async closedHomes(roleCode: number | null, tenant: TenantContext): Promise<string[]> {
+    if (roleCode !== RoleCode.SocietyOwner) return [];
     return this.database.transaction(tenant, async (tx) =>
       this.institutions.inactive(tx, await this.staff.activeHomeIds(tx)),
     );
@@ -674,7 +700,7 @@ export class StaffService {
         return this.resourceIn(tx, row, educations, contacts, withIdentity);
       })
       .catch((error: unknown) => {
-        throw translate(error);
+        throw translateStaffError(error);
       });
   }
 

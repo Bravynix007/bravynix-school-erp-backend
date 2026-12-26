@@ -35,6 +35,8 @@ import { ImportController } from './import.controller.js';
 import { ImportProcessor } from './import.processor.js';
 import { ImportRepository } from './import.repository.js';
 import { ImportService } from './import.service.js';
+import { StaffImport } from './staff-import.js';
+import { StudentImport } from './student-import.js';
 import { GuardianController } from './guardian.controller.js';
 import { GuardianRepository } from './guardian.repository.js';
 import { GuardianService } from './guardian.service.js';
@@ -129,6 +131,8 @@ import { PeopleExportTables } from './people.export-tables.js';
     ImportRepository,
     ImportService,
     ImportProcessor,
+    StudentImport,
+    StaffImport,
     StudentRepository,
     ChildAccess,
     StudentContext,

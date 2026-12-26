@@ -2,11 +2,12 @@ import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
-import { ErrorCode } from '../../common/http/error-codes.js';
+import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { pageMeta, pageOffset, parseSort } from '../../common/pagination/pagination.js';
 import { fromCents, toCents } from '../../common/money/money.js';
-import { Clock } from '../../common/time/clock.js';
+import { Clock, toIstDate } from '../../common/time/clock.js';
+import { fieldError } from '../../common/validation/field-error.js';
 import { VersionedStatedReasonDto } from '../../common/validation/reason.dto.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import {
@@ -22,18 +23,22 @@ import {
   PersonDirectory,
   type SocietyOwner,
 } from '../../platform/identity/index.js';
+import type { FileLinks } from '../../platform/files/index.js';
 import { IdempotencyService, wasReplayed } from '../../platform/idempotency/index.js';
 import { Notifications } from '../../platform/notifications/index.js';
 import { NumberSequenceService } from '../../platform/numbering/index.js';
 import { InstitutionDirectory, type InstitutionRef } from '../../platform/tenancy/index.js';
 import { dueRaisedEmail } from './due-email.js';
 import { DueProofs, type ProofRecord } from './due-proofs.js';
+import { DueReceipts } from './due-receipts.js';
+import { NO_KEPT_CONTACTS, ReceiptContacts } from './receipt-contacts.js';
 import { dueRaisedNotice } from './due.notice.js';
 import {
   DUE_SORT_FIELDS,
   type DueQuoteQueryDto,
   type ListDuesQueryDto,
   type MarkDuePaidDto,
+  type PaymentDto,
   type RaiseDueDto,
   type UpdateDueDto,
 } from './due.dto.js';
@@ -53,8 +58,10 @@ import {
   rateAtPeriodStart,
   requireDue,
   requireNotes,
-  requirePaidByToday,
+  requirePaid,
+  requirePaidBy,
   requirePeriod,
+  receiptIssuedAt,
 } from './due.rules.js';
 import { PriceRateRepository } from './price-rate.repository.js';
 import { rateInForce } from './price-rate.rules.js';
@@ -89,6 +96,10 @@ function auditView(row: DueRow): AuditValues {
     paid_date: row.paid_date,
     payment_mode: row.payment_mode,
     payment_reference: row.payment_reference,
+    receipt_withdrawn_at: row.receipt_withdrawn_at,
+    receipt_email: row.receipt_email,
+    receipt_phone: row.receipt_phone,
+    receipt_address: row.receipt_address,
     cancelled_at: row.cancelled_at,
     cancel_reason: row.cancel_reason,
   };
@@ -99,7 +110,8 @@ function auditView(row: DueRow): AuditValues {
  * Super Admin only. A due freezes the rate, the count and every amount when it
  * is raised, takes its invoice number from the platform counter, and commits
  * with its audit entry. The Society's Owners are emailed once. While it is Due
- * it can be edited; it ends Paid or Cancelled, and neither can be undone.
+ * it can be edited; it ends Paid or Cancelled. A Cancelled due is final. A
+ * payment recorded wrong can be corrected or undone.
  */
 @Injectable()
 export class DueService {
@@ -116,6 +128,8 @@ export class DueService {
     private readonly mailer: BackgroundMailer,
     private readonly notifications: Notifications,
     private readonly proofs: DueProofs,
+    private readonly receipts: DueReceipts,
+    private readonly contacts: ReceiptContacts,
     private readonly clock: Clock,
   ) {}
 
@@ -286,7 +300,8 @@ export class DueService {
    * request that changes nothing writes nothing: no new version, no audit entry.
    */
   async edit(principal: Principal, dueId: string, body: UpdateDueDto): Promise<DueResource> {
-    return this.change(principal, dueId, body.version, async (tx, current) => {
+    const due = { version: body.version, only: requireDue };
+    return this.change(principal, dueId, due, async (tx, current) => {
       const next = {
         periodStartDate: body.periodStartDate ?? current.period_start_date,
         periodEndDate: body.periodEndDate ?? current.period_end_date,
@@ -347,27 +362,139 @@ export class DueService {
 
   /**
    * PLT-29: the money arrived. The paid date is today in India or earlier (400 on `paidDate`); the due must
-   * still be Due (409 `INVALID_STATE`), and Paid cannot be undone. A `proofFileId` is attached in the same
-   * transaction, under the rules of PLT-65, so a refused file leaves the due unpaid.
+   * still be Due (409 `INVALID_STATE`). A `proofFileId` is attached in the same transaction, under the rules of
+   * PLT-65, so a refused file leaves the due unpaid. `showProofToSchool` with no proof is refused.
    */
   async markPaid(principal: Principal, dueId: string, body: MarkDuePaidDto): Promise<DueResource> {
-    const { proofFileId } = body;
-    return this.change(principal, dueId, body.version, () => {
-      requirePaidByToday(body.paidDate, this.clock.todayIst());
+    const { proofFileId, showProofToSchool } = body;
+    if (showProofToSchool !== undefined && !proofFileId) {
+      throw AppException.validation([
+        fieldError('showProofToSchool', FieldErrorCode.INVALID_VALUE),
+      ]);
+    }
+    return this.change(
+      principal,
+      dueId,
+      { version: body.version, only: requireDue },
+      async (inTx) => {
+        requirePaidBy(body.paidDate, this.clock.todayIst());
+        return {
+          action: 'platform_due.mark_paid',
+          changes: {
+            due_status: DueStatus.Paid,
+            paid_date: body.paidDate,
+            payment_mode: body.paymentMode,
+            payment_reference: body.paymentReference ?? null,
+            paid_marked_at: this.clock.now(),
+            ...(await this.contacts.toKeep(inTx)),
+          },
+          afterwards: proofFileId
+            ? (tx: Tx, paid: DueRow) =>
+                this.proofs.set(
+                  tx,
+                  principal,
+                  paid,
+                  { fileId: proofFileId, showToSchool: showProofToSchool },
+                  'proofFileId',
+                )
+            : undefined,
+        };
+      },
+    );
+  }
+
+  /**
+   * PLT-70: what was recorded about the payment of a Paid due is corrected: all of it is sent, and a reference left
+   * out is removed. The amounts cannot change (undo the payment for that). The same details write nothing.
+   */
+  async correctPayment(
+    principal: Principal,
+    dueId: string,
+    body: PaymentDto,
+  ): Promise<DueResource> {
+    return this.change(
+      principal,
+      dueId,
+      { version: body.version, only: requirePaid },
+      (_tx, current) => {
+        requirePaidBy(body.paidDate, toIstDate(receiptIssuedAt(current)));
+        const reference = body.paymentReference ?? null;
+        if (
+          body.paidDate === current.paid_date &&
+          body.paymentMode === current.payment_mode &&
+          reference === current.payment_reference
+        ) {
+          return undefined;
+        }
+        return {
+          action: 'platform_due.correct_payment',
+          changes: {
+            paid_date: body.paidDate,
+            payment_mode: body.paymentMode,
+            payment_reference: reference,
+            paid_marked_at: receiptIssuedAt(current),
+          },
+        };
+      },
+    );
+  }
+
+  /**
+   * PLT-71: the due was not paid after all, or was paid wrong: it is Due again and can be edited and marked paid
+   * again. Its payment, its receipt and the proof of the payment go; the audit log keeps what they were.
+   */
+  async undoPayment(principal: Principal, dueId: string, version: number): Promise<DueResource> {
+    return this.change(principal, dueId, { version, only: requirePaid }, () => ({
+      action: 'platform_due.undo_payment',
+      changes: {
+        due_status: DueStatus.Due,
+        paid_date: null,
+        payment_mode: null,
+        payment_reference: null,
+        paid_marked_at: null,
+        receipt_withdrawn_at: null,
+        ...NO_KEPT_CONTACTS,
+      },
+      afterwards: (tx: Tx, due: DueRow) => this.proofs.clearAny(tx, due),
+    }));
+  }
+
+  /** PLT-72: links to look at the receipt and to save it. */
+  async receiptLinks(principal: Principal, dueId: string): Promise<FileLinks> {
+    return this.onDue(principal, dueId, (tx, due) => this.receipts.links(tx, due));
+  }
+
+  /** PLT-68: takes the receipt back, so the Society is not given it; the due stays Paid. 404 when already taken back. */
+  async withdrawReceipt(principal: Principal, dueId: string): Promise<DueResource> {
+    return this.change(principal, dueId, { only: requirePaid }, (_tx, current) => {
+      if (current.receipt_withdrawn_at !== null) throw AppException.notFound();
       return {
-        action: 'platform_due.mark_paid',
+        action: 'platform_due.withdraw_receipt',
         changes: {
-          due_status: DueStatus.Paid,
-          paid_date: body.paidDate,
-          payment_mode: body.paymentMode,
-          payment_reference: body.paymentReference ?? null,
+          receipt_withdrawn_at: this.clock.now(),
+          paid_marked_at: receiptIssuedAt(current),
         },
-        afterwards: proofFileId
-          ? (tx: Tx, paid: DueRow) =>
-              this.proofs.set(tx, principal, paid, proofFileId, 'proofFileId')
-          : undefined,
       };
     });
+  }
+
+  /**
+   * PLT-69: gives the receipt back after PLT-68, with the contact details in force now; a receipt that was not taken
+   * back is left as it is.
+   */
+  async issueReceipt(principal: Principal, dueId: string): Promise<DueResource> {
+    return this.change(principal, dueId, { only: requirePaid }, async (tx, current) =>
+      current.receipt_withdrawn_at === null
+        ? undefined
+        : {
+            action: 'platform_due.issue_receipt',
+            changes: {
+              receipt_withdrawn_at: null,
+              paid_marked_at: receiptIssuedAt(current),
+              ...(await this.contacts.toKeep(tx)),
+            },
+          },
+    );
   }
 
   /** PLT-30: the due is withdrawn, with the reason kept. The row stays; only a due that is still Due can be cancelled. */
@@ -376,7 +503,7 @@ export class DueService {
     dueId: string,
     body: VersionedStatedReasonDto,
   ): Promise<DueResource> {
-    return this.change(principal, dueId, body.version, () => ({
+    return this.change(principal, dueId, { version: body.version, only: requireDue }, () => ({
       action: 'platform_due.cancel',
       changes: {
         due_status: DueStatus.Cancelled,
@@ -388,27 +515,20 @@ export class DueService {
   }
 
   /**
-   * The shape of PLT-28 to PLT-30: the due is found (404), locked and checked against the `version` the client
-   * read (409 `VERSION_CONFLICT`, before anything else) and must still be Due (409 `INVALID_STATE`). `decide`
-   * says what to write, or nothing, and what else to do with the written due; the write, the audit entry, the new
-   * version and that commit together.
+   * The shape of every change to a due: it is found (404), locked, checked against the `version` the client read
+   * when one is sent (409 `VERSION_CONFLICT`, before anything else) and against the state the change needs (409
+   * `INVALID_STATE`). `decide` says what to write, or nothing, and what else to do with the written due; the write,
+   * the audit entry, the new version and that commit together.
    */
   private async change(
     principal: Principal,
     dueId: string,
-    version: number,
+    needs: { version?: number; only: (status: number) => void },
     decide: (tx: Tx, current: DueRow) => Decision | undefined | Promise<Decision | undefined>,
   ): Promise<DueResource> {
-    // The Society and Institution are only known once the due is read; the write then
-    // opens a transaction that names both, as the audit policy needs.
-    const known = await this.database.transaction(platformTenant(principal), (tx) =>
-      this.mustFind(tx, dueId),
-    );
-    const tenant = platformTenant(principal, known.society_id, [known.institution_id]);
-    const detail = await this.database.transaction(tenant, async (tx) => {
-      const current = await this.mustFind(tx, dueId, true);
-      requireVersion(current, version);
-      requireDue(current.due_status);
+    const detail = await this.onDue(principal, dueId, async (tx, current) => {
+      if (needs.version !== undefined) requireVersion(current, needs.version);
+      needs.only(current.due_status);
       const decision = await decide(tx, current);
       if (!decision) return this.detail(tx, current);
       await this.dues.update(tx, dueId, {
@@ -429,6 +549,23 @@ export class DueService {
       return this.detail(tx, updated);
     });
     return this.present(detail);
+  }
+
+  /** Runs `work` on the locked due, in a transaction that names its Society and Institution; 404 for an unknown one. */
+  async onDue<Result>(
+    principal: Principal,
+    dueId: string,
+    work: (tx: Tx, due: DueRow) => Promise<Result>,
+  ): Promise<Result> {
+    // The Society and Institution are only known once the due is read; the work then
+    // runs in a transaction that names both, as the audit policy needs.
+    const known = await this.database.transaction(platformTenant(principal), (tx) =>
+      this.mustFind(tx, dueId),
+    );
+    const tenant = platformTenant(principal, known.society_id, [known.institution_id]);
+    return this.database.transaction(tenant, async (tx) =>
+      work(tx, await this.mustFind(tx, dueId, true)),
+    );
   }
 
   /** What the full view of one due is made of, read in the transaction that found or wrote it. */

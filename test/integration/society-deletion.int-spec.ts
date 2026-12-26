@@ -939,6 +939,18 @@ describe('deleting a departed Society', () => {
     expect((await api('get', `/v1/platform/institutions/${a1!.id}`, admin)).status).toBe(404);
   });
 
+  it('gives no receipt for a paid due of the deleted Society, so no file is made for it again', async () => {
+    const { rows } = await ownerDb.transaction().execute(async (tx) => {
+      await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+      return sql<{ id: string }>`select id from platform_dues where society_id = ${a!.id}`.execute(
+        tx,
+      );
+    });
+    const res = await api('get', `/v1/platform/dues/${rows[0]!.id}/receipt`, admin);
+    expect([res.status, res.body.code]).toEqual([409, 'INVALID_STATE']);
+    expect((await rowsOf(a!.id)).get('files')).toEqual([]);
+  });
+
   it('looks again and finds nothing to do', async () => {
     const [was, other] = [await rowsOf(a!.id), await rowsOf(b!.id)];
     t.email.clear();

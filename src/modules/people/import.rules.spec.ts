@@ -1,103 +1,43 @@
-import type { OpenSection } from '../academic-setup/index.js';
-import { SectionIndex, checkRow, phoneDigits, splitName } from './import.rules.js';
+import { cut, phoneDigits, quoted, rowError, splitName } from './import.rules.js';
 
-const section = (className: string, sectionName: string, n: number): OpenSection => ({
-  sectionId: `section-${n}`,
-  classId: `class-${className}`,
-  className,
-  sectionName,
-});
-const index = new SectionIndex([
-  section('9th', 'A', 1),
-  section('9th', 'B', 2),
-  section('Nursery', 'A', 3),
-]);
-const row = (cells: string[]) => ({ cells });
-const good = ['Asha Devi Rao', '14', '9th', 'A', 'Meera Rao', '9876543210', 'Meera@Example.com'];
-const message = (cells: string[]) => (checkRow(row(cells), index) as { message: string }).message;
-const withCell = (position: number, value: string) =>
-  good.map((cell, at) => (at === position ? value : cell));
+const header = ['Name', 'Phone'];
+const at = (column: string | null) => ({ column, message: 'no', fix: 'do' });
 
-describe('checkRow', () => {
-  it('turns a good row into a student with one guardian', () => {
-    expect(checkRow(row(good), index)).toEqual({
-      student: {
-        firstName: 'Asha Devi',
-        lastName: 'Rao',
-        rollNumber: '14',
-        classId: 'class-9th',
-        sectionId: 'section-1',
-        guardian: {
-          firstName: 'Meera',
-          lastName: 'Rao',
-          phone: '9876543210',
-          email: 'meera@example.com',
-        },
-      },
-    });
-  });
-
-  it('finds the class and section however they are cased or spaced', () => {
-    const typed = good.map((cell, at) => (at === 2 ? ' 9TH ' : at === 3 ? ' b ' : cell));
-    expect(checkRow(row(typed), index)).toMatchObject({ student: { sectionId: 'section-2' } });
-  });
-
-  it('leaves the email empty when the cell is empty, and a guardian with one name has no last name', () => {
-    const found = checkRow(row(withCell(4, 'Meera').map((c, i) => (i === 6 ? '' : c))), index);
-    expect(found).toMatchObject({
-      student: { guardian: { firstName: 'Meera', lastName: null, email: null } },
+describe('rowError', () => {
+  it('carries the row and what the file holds in the column at fault', () => {
+    expect(rowError(header, { row: 4, cells: ['Asha', ' 12 '] }, at('Phone'))).toEqual({
+      row: 4,
+      column: 'Phone',
+      value: '12',
+      message: 'no',
+      fix: 'do',
     });
   });
 
   it.each([
-    ['a missing name', 0, '', 'Name is required'],
-    ['a missing roll number', 1, ' ', 'RollNumber is required'],
-    [
-      'a roll number over 20 characters',
-      1,
-      '1'.repeat(21),
-      'RollNumber is longer than 20 characters',
-    ],
-    ['a missing class', 2, '', 'Class is required'],
-    ['an unknown class', 2, '9th grade', "'9th grade' is not a recognized class"],
-    ['a missing section', 3, '', 'Section is required'],
-    ['a section the class does not have', 3, 'Z', "'Z' is not a recognized section of class '9th'"],
-    ['a missing guardian name', 4, '', 'GuardianName is required'],
-    ['a missing guardian phone', 5, '', 'GuardianPhone is required'],
-    ['a phone of letters', 5, 'call me', 'GuardianPhone is not a valid phone number'],
-    ['a phone of 5 digits', 5, '12345', 'GuardianPhone is not a valid phone number'],
-    [
-      'an email without an at sign',
-      6,
-      'meera.example.com',
-      'GuardianEmail is not a valid email address',
-    ],
-  ])('skips a row with %s', (_name, position, value, expected) => {
-    expect(message(withCell(position, value))).toBe(expected);
+    ['the whole row', null, ['Asha', '12']],
+    ['an empty cell', 'Phone', ['Asha', ' ']],
+    ['a cell the row does not have', 'Phone', ['Asha']],
+  ])('has no value for %s', (_name, column, cells) => {
+    expect(rowError(header, { row: 2, cells }, at(column)).value).toBeNull();
   });
 
-  it('skips a name of 101 characters in a part', () => {
-    expect(message(withCell(0, `${'a'.repeat(101)} Rao`))).toBe(
-      'Name is longer than 100 characters',
-    );
-    expect(message(withCell(4, `${'a'.repeat(101)} Rao`))).toBe(
-      'GuardianName is longer than 100 characters',
-    );
+  it('keeps at most 254 characters of a value', () => {
+    const long = rowError(header, { row: 2, cells: ['a'.repeat(300), ''] }, at('Name'));
+    expect(long.value).toHaveLength(254);
+  });
+});
+
+describe('cut', () => {
+  it('keeps a text of up to 254 characters whole', () => {
+    expect(cut('a'.repeat(254))).toHaveLength(254);
+    expect(quoted('9th')).toBe("'9th'");
+    expect(quoted('a'.repeat(300))).toBe(`'${'a'.repeat(254)}'`);
   });
 
-  it('looks for the section among the sections of the class that was named', () => {
-    const nursery = good.map((cell, at) => (at === 2 ? 'Nursery' : at === 3 ? 'B' : cell));
-    expect(message(nursery)).toBe("'B' is not a recognized section of class 'Nursery'");
-  });
-
-  it('skips a row with too many or too few cells and says how many it found', () => {
-    expect(message(good.slice(0, 5))).toBe('Expected 7 columns but found 5');
-    expect(message([...good, 'extra'])).toBe('Expected 7 columns but found 8');
-  });
-
-  it('never repeats a phone number or an email in a message, as the result is kept for 7 days', () => {
-    expect(message(withCell(5, '98765abc'))).not.toContain('98765');
-    expect(message(withCell(6, 'someone@@example.com'))).not.toContain('someone');
+  it('drops a character that the limit would halve, and keeps one that ends on it', () => {
+    expect(cut(`${'a'.repeat(253)}😀b`)).toBe('a'.repeat(253));
+    expect(cut(`${'a'.repeat(252)}😀b`)).toBe(`${'a'.repeat(252)}😀`);
   });
 });
 
@@ -115,15 +55,25 @@ describe('phoneDigits', () => {
     ['98765-43210', '9876543210'],
     ['+91 98765 43210', '9876543210'],
     ['+919876543210', '9876543210'],
-    ['123456', '123456'],
+    ['919876543210', '9876543210'],
+    ['91 98765 43210', '9876543210'],
+    // Ten digits are the number itself, though it starts with 91.
+    ['9123456780', '9123456780'],
   ])('reads %s as %s', (typed, digits) => {
     expect(phoneDigits(typed)).toBe(digits);
   });
 
-  it.each(['', '12345', '1234567890123456', '+44 7911 123456', '98765x43210'])(
-    'refuses %s',
-    (typed) => {
-      expect(phoneDigits(typed)).toBeNull();
-    },
-  );
+  it.each([
+    '',
+    '1234567',
+    '123456789',
+    '09876543210',
+    '98765432100',
+    '+9876543210',
+    '+91919876543210',
+    '+44 7911 123456',
+    '98765x43210',
+  ])('refuses %s', (typed) => {
+    expect(phoneDigits(typed)).toBeNull();
+  });
 });

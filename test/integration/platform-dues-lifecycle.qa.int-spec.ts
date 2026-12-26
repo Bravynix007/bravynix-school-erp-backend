@@ -381,7 +381,7 @@ describe('QA: PLT-28 to PLT-30 due lifecycle, adversarial (API design 10.22, DDD
   });
 
   describe('L4 final states', () => {
-    it('a Paid or Cancelled due cannot go back to Due, even for the table owner', async () => {
+    it('a Cancelled due cannot go back to Due, and a Paid one only with its whole payment undone, even for the table owner', async () => {
       const { institutionId } = await world();
       const paid = await raised(institutionId);
       const cancelled = await raised(institutionId);
@@ -389,6 +389,12 @@ describe('QA: PLT-28 to PLT-30 due lifecycle, adversarial (API design 10.22, DDD
       expect((await cancel(cancelled.id)).status).toBe(200);
       await expect(
         ownerUpdate(paid.id, sql`due_status = 1, paid_date = null, payment_mode = null`),
+      ).rejects.toThrow(/ck_platform_dues_receipt/);
+      await expect(
+        ownerUpdate(
+          paid.id,
+          sql`due_status = 1, paid_date = null, payment_mode = null, paid_marked_at = null, total_amount = 1`,
+        ),
       ).rejects.toThrow(/A Paid due cannot be changed/);
       await expect(
         ownerUpdate(
@@ -552,7 +558,14 @@ describe('QA: PLT-28 to PLT-30 due lifecycle, adversarial (API design 10.22, DDD
         actor_user_id: personaByKey('SA2').id,
       });
       expect(changed(e!)).toEqual(['due_date']);
-      expect(changed(p!)).toEqual(['due_status', 'paid_date', 'payment_mode', 'payment_reference']);
+      // Marking paid also keeps the contact details the receipt is issued with.
+      expect(changed(p!)).toEqual([
+        'due_status',
+        'paid_date',
+        'payment_mode',
+        'payment_reference',
+        'receipt_email',
+      ]);
     });
   });
 

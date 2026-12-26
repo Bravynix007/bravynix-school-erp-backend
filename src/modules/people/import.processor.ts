@@ -1,13 +1,10 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { sql } from 'kysely';
-import { AppException } from '../../common/http/app-exception.js';
-import { ErrorCode } from '../../common/http/error-codes.js';
-import { message } from '../../common/i18n/messages.js';
 import { isUuid } from '../../common/ids/ids.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditService } from '../../platform/audit/index.js';
-import { DatabaseService, isDuplicateOn, type Tx } from '../../platform/database/index.js';
+import { DatabaseService, type Tx } from '../../platform/database/index.js';
 import { FileDirectory } from '../../platform/files/index.js';
 import {
   JobLeaseLost,
@@ -17,24 +14,23 @@ import {
   type JobLease,
 } from '../../platform/jobs/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
-import { SectionDirectory } from '../academic-setup/index.js';
-import { FeeAccounts } from '../fees/index.js';
-import { CsvFailure, CsvRejected, readStudentCsv, type CsvRow } from './import.csv.js';
+import { CsvFailure, CsvRejected, readImportCsv, type CsvRow } from './import.csv.js';
+import type { ImportBatch, ImportKind, ImportScope, SavedRow, UniqueValue } from './import.kind.js';
 import { ImportRepository, type ImportProgress, type ImportRunRow } from './import.repository.js';
 import {
-  IMPORT_COUNTRY_CODE,
-  IMPORT_RELATION,
+  ImportType,
   MAX_ROW_ERRORS,
+  problem,
   RunStatus,
-  SectionIndex,
-  checkRow,
-  type ImportedStudent,
+  rowError,
   type RowError,
+  type RowProblem,
 } from './import.rules.js';
-import { StudentService, type AddedStudent, type NewStudent } from './student.service.js';
+import { StaffImport } from './staff-import.js';
+import { StudentImport } from './student-import.js';
 
-/** The kind of job that settles a student CSV import. */
-export const STUDENT_IMPORT_JOB = 'students.import';
+/** The kind of job that settles a CSV import, of students or of staff: queued jobs carry the first name it had. */
+export const IMPORT_JOB = 'students.import';
 
 /** Rows saved in one transaction, and so the most a restart can ask the worker to redo (SDD 11.2). */
 export const IMPORT_BATCH_ROWS = 100;
@@ -42,8 +38,9 @@ export const IMPORT_BATCH_ROWS = 100;
 /** What a run that stopped before the end says (the worker gave up on it). */
 export const IMPORT_FAILED = 'IMPORT_FAILED';
 
-const ROLL_NUMBER = 'uq_placements_roll';
-const SAVEPOINT = 'import_row';
+const ROW_SAVEPOINT = 'import_row';
+/** Around the saves of a batch that only checks, which are all undone. */
+const CHECK_SAVEPOINT = 'import_check';
 
 interface ImportPayload {
   importRunId: string;
@@ -58,30 +55,79 @@ function payloadOf(job: ClaimedJob): ImportPayload {
   return { importRunId, roleCode };
 }
 
+const holdKey = ({ column, key }: UniqueValue) => `${column}:${key}`;
+
 /**
- * The worker side of IMP-02 (API design 10.8, SDD 11.2): reads the file, checks each row, and adds the students 100
- * rows to a transaction. A row that breaks a rule is skipped with its reason and never stops the run. The run's
- * progress moves in the transaction of each batch, so a worker that dies resumes after the last batch committed and a
- * student is never added twice. A file that cannot be read at all (a wrong header, too many rows) fails the run with no
- * student added. The people added get the same welcome mail as STU-02 sends, after each batch commits.
+ * The values of rows that another row of the file holds, which only one row may, by row number. A value is kept by the
+ * first row that holds it and is otherwise right, else by the first that holds it at all, so the file reads the same way
+ * however its batches fall.
+ */
+export function repeatedRows(
+  rows: readonly CsvRow[],
+  check: ImportBatch<unknown>['check'],
+): Map<number, RowProblem[]> {
+  const checked = rows.map(({ row, cells }) => ({ row, result: check(cells) }));
+  const holder = new Map<string, number>();
+  const claim = (row: number, uniques: readonly UniqueValue[]) => {
+    for (const unique of uniques)
+      if (!holder.has(holdKey(unique))) holder.set(holdKey(unique), row);
+  };
+  // A right row that repeats any value is refused, so it keeps none of its values.
+  for (const { row, result } of checked) {
+    if ('item' in result && !result.uniques.some((unique) => holder.has(holdKey(unique)))) {
+      claim(row, result.uniques);
+    }
+  }
+  for (const { row, result } of checked) {
+    if ('problems' in result) claim(row, result.uniques);
+  }
+  const repeats = new Map<number, RowProblem[]>();
+  for (const { row, result } of checked) {
+    const found = result.uniques.flatMap((unique) => {
+      const kept = holder.get(holdKey(unique));
+      return kept === undefined || kept === row
+        ? []
+        : [problem(unique.column, `Same ${unique.column} as row ${kept}`, unique.fix)];
+    });
+    if (found.length > 0) repeats.set(row, found);
+  }
+  return repeats;
+}
+
+/** The problems of a row in the order of its columns; one of the whole row comes first. */
+function inColumnOrder(header: readonly string[], problems: RowProblem[]): RowProblem[] {
+  const place = ({ column }: RowProblem) => (column === null ? -1 : header.indexOf(column));
+  return problems.toSorted((one, other) => place(one) - place(other));
+}
+
+/**
+ * The worker side of IMP-02 (API design 10.8, SDD 11.2): reads the file, checks each row, and adds the students or
+ * staff 100 rows to a transaction. A row that breaks a rule is skipped with every reason and never stops the run. The
+ * run's progress moves in the transaction of each batch, so a worker that dies resumes after the last batch committed
+ * and nobody is added twice. A file that cannot be read at all (a wrong header, too many rows) fails the run with
+ * nobody added. The people added get the same welcome mail as STU-02 or STF-02 sends, after each batch commits.
+ *
+ * A run that only checks does the same work and undoes each batch's saves before it commits, so it refuses exactly
+ * the rows a real run would and adds nobody.
  */
 @Injectable()
 export class ImportProcessor implements JobHandler, OnModuleInit {
-  readonly kind = STUDENT_IMPORT_JOB;
+  readonly kind = IMPORT_JOB;
   private readonly logger = new Logger(ImportProcessor.name);
+  private readonly kinds: Readonly<Record<number, ImportKind>>;
 
   constructor(
     private readonly database: DatabaseService,
     private readonly runs: ImportRepository,
-    private readonly students: StudentService,
-    private readonly fees: FeeAccounts,
     private readonly files: FileDirectory,
-    private readonly sections: SectionDirectory,
     private readonly audit: AuditService,
     private readonly registry: JobRegistry,
     private readonly clock: Clock,
-  ) {}
-
+    students: StudentImport,
+    staff: StaffImport,
+  ) {
+    this.kinds = { [ImportType.Students]: students, [ImportType.Staff]: staff };
+  }
   onModuleInit(): void {
     this.registry.register(this);
   }
@@ -101,7 +147,7 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
         );
         // A run that is settled already (the job was claimed again after the last batch) or swept has nothing left.
         if (run === undefined || run.run_status > RunStatus.Running) return;
-        await this.process(run, context, by, lease);
+        await this.process(run, context, by, roleCode, lease);
       },
     );
   }
@@ -129,15 +175,24 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
     run: ImportRunRow,
     context: InstitutionContext,
     by: string,
+    roleCode: number,
     lease: JobLease,
   ): Promise<void> {
+    const kind = this.kinds[run.import_type]!;
+    const scope: ImportScope = {
+      context,
+      tenant: await kind.tenantOf(context, roleCode),
+      run,
+      by,
+      roleCode,
+    };
     const content = await this.database.transaction(context.tenant, (tx) =>
       this.files.contentOf(tx, run.file_id),
     );
     let rows: CsvRow[];
     try {
       if (content === null) throw new CsvRejected(CsvFailure.Unreadable);
-      rows = readStudentCsv(content);
+      rows = readImportCsv(content, kind.header);
     } catch (error) {
       if (!(error instanceof CsvRejected)) throw error;
       await this.database.transaction(context.tenant, (tx) =>
@@ -150,155 +205,116 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
         this.runs.start(tx, run.id, rows.length, this.clock.now()),
       );
     }
+    const repeats = await this.database.transaction(scope.tenant, async (tx) => {
+      const batch = await kind.batch(tx, scope);
+      return repeatedRows(rows, (cells) => batch.check(cells));
+    });
 
     let done = run.processed_rows;
     do {
       await lease.keep();
-      done = await this.settleBatch(run.id, rows, done, context, by);
+      done = await this.settleBatch(kind, scope, rows, repeats, done);
     } while (done < rows.length);
   }
 
   /** Saves the batch that starts after `done` rows and returns how many rows are settled; the last batch completes the run. */
   private async settleBatch(
-    runId: string,
+    kind: ImportKind,
+    scope: ImportScope,
     rows: readonly CsvRow[],
+    repeats: ReadonlyMap<number, RowProblem[]>,
     done: number,
-    context: InstitutionContext,
-    by: string,
   ): Promise<number> {
-    const batch = rows.slice(done, done + IMPORT_BATCH_ROWS);
-    const added: AddedStudent[] = [];
-    const settled = await this.database.transaction(context.tenant, async (tx) => {
-      const run = await this.runs.findForUpdate(tx, runId);
+    const { context, run: claimed } = scope;
+    const slice = rows.slice(done, done + IMPORT_BATCH_ROWS);
+    const welcomes: (() => void)[] = [];
+    const settled = await this.database.transaction(scope.tenant, async (tx) => {
+      const run = await this.runs.findForUpdate(tx, claimed.id);
       // Another worker has moved the run on since this one claimed it: the lease was lost.
       if (run === undefined || run.run_status > RunStatus.Running || run.processed_rows !== done) {
         throw new JobLeaseLost();
       }
-      const index = new SectionIndex(await this.sections.openOf(tx, context.institutionId));
+      const batch = await kind.batch(tx, scope);
+      // Each row with everything that is wrong with it, or the item to save.
+      const checked = slice.map((row) => {
+        const result = batch.check(row.cells);
+        const problems = [
+          ...('problems' in result ? result.problems : []),
+          ...(repeats.get(row.row) ?? []),
+        ];
+        return 'item' in result && problems.length === 0
+          ? { row, item: result.item }
+          : { row, problems: inColumnOrder(kind.header, problems) };
+      });
+      await batch.hold(checked.flatMap((entry) => ('item' in entry ? [entry.item] : [])));
       const progress: ImportProgress = {
-        processedRows: done + batch.length,
+        processedRows: done + slice.length,
         importedRows: run.imported_rows,
         skippedRows: run.skipped_rows,
         rowErrors: run.row_errors as RowError[],
         overCapacity: run.over_capacity,
       };
-      const checked = batch.map((row) => ({ row, result: checkRow(row, index) }));
-      // The classes the rows name are held in ID order before the first row is saved: every row takes its class lock
-      // and holds it to the commit, so taking them in the order of the file could deadlock against STU-12, which takes
-      // two in ID order (DDD 13.1).
-      await this.fees.holdClasses(
-        tx,
-        context.institutionId,
-        run.academic_year_id,
-        checked.flatMap(({ result }) => ('student' in result ? [result.student.classId] : [])),
-      );
+      if (run.check_only) await sql`savepoint ${sql.id(CHECK_SAVEPOINT)}`.execute(tx);
       const errors: RowError[] = [];
-      for (const { row, result } of checked) {
-        const outcome = await this.saveRow(tx, result, context, by, run.academic_year_id);
-        if ('added' in outcome) {
-          added.push(outcome.added);
-          progress.importedRows += 1;
-          progress.overCapacity ||= outcome.added.overCapacity;
-        } else {
+      for (const entry of checked) {
+        const outcome =
+          'item' in entry
+            ? await this.saveRow(tx, kind, batch, entry.row, entry.item)
+            : { errors: entry.problems.map((found) => rowError(kind.header, entry.row, found)) };
+        if ('errors' in outcome) {
           progress.skippedRows += 1;
-          errors.push({ row: row.row, message: outcome.message });
+          errors.push(...outcome.errors);
+        } else {
+          progress.importedRows += 1;
+          if (!run.check_only) {
+            welcomes.push(outcome.welcome);
+            progress.overCapacity ||= outcome.overCapacity;
+          }
         }
+      }
+      if (run.check_only) {
+        await sql`rollback to savepoint ${sql.id(CHECK_SAVEPOINT)}`.execute(tx);
       }
       progress.rowErrors = [...progress.rowErrors, ...errors].slice(0, MAX_ROW_ERRORS);
       const finished = progress.processedRows >= rows.length;
-      await this.runs.settle(tx, runId, progress, finished ? this.clock.now() : null);
+      await this.runs.settle(tx, run.id, progress, finished ? this.clock.now() : null);
       if (finished) {
         await this.audit.record(tx, {
           action: 'import.finished',
           institutionId: context.institutionId,
           entityType: 'import_run',
-          entityId: runId,
-          after: { importedRows: progress.importedRows, skippedRows: progress.skippedRows },
+          entityId: run.id,
+          after: {
+            importedRows: progress.importedRows,
+            skippedRows: progress.skippedRows,
+            ...(run.check_only ? { checkOnly: true } : {}),
+          },
         });
       }
       return progress.processedRows;
     });
-    for (const student of added) this.students.welcome(student);
+    for (const welcome of welcomes) welcome();
     return settled;
   }
 
-  /** One row: skipped with its reason, or added. The row runs under a savepoint so a refusal leaves the batch intact. */
+  /** One row that passed its checks: added, or skipped with the database's reason. The row runs under a savepoint so a refusal leaves the batch intact. */
   private async saveRow(
     tx: Tx,
-    checked: ReturnType<typeof checkRow>,
-    context: InstitutionContext,
-    by: string,
-    academicYearId: string,
-  ): Promise<{ added: AddedStudent } | { message: string }> {
-    if ('message' in checked) return checked;
-    await sql`savepoint ${sql.id(SAVEPOINT)}`.execute(tx);
+    kind: ImportKind,
+    batch: ImportBatch<unknown>,
+    row: CsvRow,
+    item: unknown,
+  ): Promise<SavedRow | { errors: RowError[] }> {
+    await sql`savepoint ${sql.id(ROW_SAVEPOINT)}`.execute(tx);
     try {
-      const added = await this.students.addWithin(
-        tx,
-        by,
-        context,
-        newStudent(checked.student, context.institutionId, academicYearId),
-      );
-      await sql`release savepoint ${sql.id(SAVEPOINT)}`.execute(tx);
-      return { added };
+      const saved = await batch.save(item);
+      await sql`release savepoint ${sql.id(ROW_SAVEPOINT)}`.execute(tx);
+      return saved;
     } catch (error) {
-      await sql`rollback to savepoint ${sql.id(SAVEPOINT)}`.execute(tx);
-      const problem = rowProblem(error);
-      if (problem === null) throw error;
-      return { message: problem };
+      await sql`rollback to savepoint ${sql.id(ROW_SAVEPOINT)}`.execute(tx);
+      const refused = kind.refusal(error);
+      if (refused === null) throw error;
+      return { errors: [rowError(kind.header, row, refused)] };
     }
-  }
-}
-
-/** The body of STU-02 that a row stands for: a student with one primary guardian and no mobile number of their own. */
-function newStudent(
-  student: ImportedStudent,
-  institutionId: string,
-  academicYearId: string,
-): NewStudent {
-  return {
-    institutionId,
-    firstName: student.firstName,
-    lastName: student.lastName,
-    mobile: null,
-    enrolment: {
-      academicYearId,
-      classId: student.classId,
-      sectionId: student.sectionId,
-      rollNumber: student.rollNumber,
-    },
-    guardians: [
-      {
-        firstName: student.guardian.firstName,
-        lastName: student.guardian.lastName,
-        relation: IMPORT_RELATION,
-        phone: { countryCode: IMPORT_COUNTRY_CODE, number: student.guardian.phone },
-        email: student.guardian.email,
-        isPrimary: true,
-        isEmergencyContact: true,
-      },
-    ],
-  };
-}
-
-/**
- * Why a row that passed its own rules could not be saved, in words for the result; `null` for a fault that is not the
- * row's (the database was lost), which stops the batch and lets the job try again.
- */
-export function rowProblem(error: unknown): string | null {
-  if (isDuplicateOn(error, ROLL_NUMBER)) return 'RollNumber is already used in this section';
-  if (!(error instanceof AppException)) return null;
-  switch (error.code) {
-    case ErrorCode.ROLE_CONFLICT:
-      return 'GuardianEmail belongs to an account that cannot also be a parent';
-    case 'ACCOUNT_BLOCKED':
-    case ErrorCode.INVALID_STATE:
-    case ErrorCode.EMAIL_IN_USE:
-      return 'GuardianEmail belongs to an account that cannot be linked';
-    case ErrorCode.YEAR_NOT_ACTIVE:
-    case ErrorCode.INACTIVE_SECTION:
-      return message(error.code);
-    default:
-      return null;
   }
 }

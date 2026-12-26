@@ -1,13 +1,9 @@
-import {
-  CsvRejected,
-  IMPORT_HEADER,
-  MAX_IMPORT_ROWS,
-  parseCsv,
-  readStudentCsv,
-  sampleCsv,
-} from './import.csv.js';
+import { CsvRejected, csvFile, MAX_IMPORT_ROWS, parseCsv, readImportCsv } from './import.csv.js';
+import { STAFF_HEADER, STAFF_SAMPLE } from './staff-import.rules.js';
+import { STUDENT_HEADER, STUDENT_SAMPLE } from './student-import.rules.js';
 
-const header = IMPORT_HEADER.join(',');
+const header = STUDENT_HEADER.join(',');
+const readStudentCsv = (bytes: Buffer) => readImportCsv(bytes, STUDENT_HEADER);
 const file = (...lines: string[]) => Buffer.from(lines.join('\n'));
 const rejection = (work: () => unknown): unknown => {
   try {
@@ -136,10 +132,13 @@ describe('readStudentCsv', () => {
   });
 });
 
-describe('sampleCsv', () => {
-  it('is a file the importer accepts, with the header first', () => {
-    const rows = readStudentCsv(Buffer.from(sampleCsv()));
-    expect(sampleCsv().startsWith(`${header}\r\n`)).toBe(true);
-    expect(rows).toHaveLength(2);
+describe('csvFile', () => {
+  it.each([
+    ['students', STUDENT_HEADER, STUDENT_SAMPLE],
+    ['staff', STAFF_HEADER, STAFF_SAMPLE],
+  ])('writes a sample of %s the importer accepts, with the header first', (_kind, names, rows) => {
+    const sample = csvFile(names, rows);
+    expect(sample.startsWith(`${names.join(',')}\r\n`)).toBe(true);
+    expect(readImportCsv(Buffer.from(sample), names)).toHaveLength(rows.length);
   });
 });

@@ -91,6 +91,10 @@ import * as m0089 from './2026_12_24_0089_platform_app_versions.js';
 import * as m0090 from './2026_12_24_0090_billing_price_rate_removal.js';
 import * as m0091 from './2026_12_25_0091_tenancy_society_deletion.js';
 import * as m0092 from './2026_12_25_0092_billing_due_payment_proof.js';
+import * as m0093 from './2026_12_26_0093_billing_due_receipt.js';
+import * as m0094 from './2026_12_26_0094_billing_due_proof_shown.js';
+import * as m0095 from './2026_12_26_0095_billing_receipt_contacts.js';
+import * as m0096 from './2026_12_26_0096_people_staff_imports.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -193,6 +197,10 @@ const migrations: Record<string, Migration> = {
   '2026_12_24_0090_billing_price_rate_removal': m0090,
   '2026_12_25_0091_tenancy_society_deletion': m0091,
   '2026_12_25_0092_billing_due_payment_proof': m0092,
+  '2026_12_26_0093_billing_due_receipt': m0093,
+  '2026_12_26_0094_billing_due_proof_shown': m0094,
+  '2026_12_26_0095_billing_receipt_contacts': m0095,
+  '2026_12_26_0096_people_staff_imports': m0096,
 };
 
 export const migrationProvider: MigrationProvider = {

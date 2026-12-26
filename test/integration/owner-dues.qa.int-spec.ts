@@ -238,7 +238,9 @@ describe('QA: BIL-01 and BIL-02 the Owner view, adversarial (PRD 9.3, API design
     'adjustmentAmount',
     'adjustmentNote',
     'baseAmount',
+    'paymentProofAvailable',
     'ratePerStudentAmount',
+    'receiptAvailable',
     'studentCount',
   ].toSorted();
 

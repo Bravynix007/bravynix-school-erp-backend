@@ -100,14 +100,31 @@ function fontOf(point: number): TextRun['font'] | undefined {
   return INDIC.find(([from, to]) => point >= from && point <= to)?.[2];
 }
 
+/** Text as it is set: composed (`NFC`), a rupee sign written `Rs.` and a line break or a tab as a space. */
+function composed(text: string): string {
+  return text
+    .normalize('NFC')
+    .replace(/₹ ?/g, 'Rs. ')
+    .replace(/\r\n|[\t\n\r\u2028\u2029]/g, ' ');
+}
+
+/** Whether every character of `text` prints: none of them would be written `?`. */
+export function printsWhole(text: string): boolean {
+  return [...composed(text)].every((symbol) => {
+    const point = symbol.codePointAt(0)!;
+    return JOINERS.has(point) || fontOf(point) !== undefined;
+  });
+}
+
 /**
  * Splits text into runs, each in the one font that has its letters: Helvetica for what Latin-1 holds, a Noto Sans for
  * an Indian script or for Latin Extended. Text is composed first (`NFC`) so a transliterated letter is one character. A
- * letter no font here has becomes `?`. A joiner stays with the Indian word it is in, and is dropped anywhere else.
+ * rupee sign is written `Rs.` (the built-in font has none) and a line break or a tab as a space. A letter no font here
+ * has becomes `?`. A joiner stays with the Indian word it is in, and is dropped anywhere else.
  */
 export function runsOf(text: string): TextRun[] {
   const runs: TextRun[] = [];
-  for (const symbol of text.normalize('NFC')) {
+  for (const symbol of composed(text)) {
     const point = symbol.codePointAt(0)!;
     const last = runs.at(-1);
     if (JOINERS.has(point)) {
