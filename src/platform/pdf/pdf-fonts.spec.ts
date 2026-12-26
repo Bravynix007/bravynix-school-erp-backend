@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { BASE_FONT, fontFileOf, runsOf, type ScriptFont } from './fee-receipt.fonts.js';
+import { BASE_FONT, fontFileOf, runsOf, type ScriptFont, printsWhole } from './pdf-fonts.js';
 
 const SCRIPTS: ScriptFont[] = [
   'latinExt',
@@ -14,7 +14,7 @@ const SCRIPTS: ScriptFont[] = [
   'malayalam',
 ];
 
-describe('the fonts of a receipt', () => {
+describe('the fonts of a PDF', () => {
   it('has a font file for every script, installed with its package', () => {
     for (const script of SCRIPTS) {
       expect(fontFileOf(script)).toMatch(/noto-sans.*-400-normal\.woff$/);
@@ -91,8 +91,27 @@ describe('the fonts of a receipt', () => {
     expect(runsOf('\u200d')).toEqual([]);
   });
 
+  it('writes a rupee sign as Rs. and a line break or tab as a space', () => {
+    expect(runsOf('₹500 off\r\nfor ₹ 2\tmonths\n')).toEqual([
+      { font: BASE_FONT, text: 'Rs. 500 off for Rs. 2 months ' },
+    ]);
+  });
+
   it('turns a letter no font here has into a question mark', () => {
     expect(runsOf('Li 李')).toEqual([{ font: BASE_FONT, text: 'Li ?' }]);
     expect(runsOf('a😀b')).toEqual([{ font: BASE_FONT, text: 'a?b' }]);
+  });
+});
+
+describe('printsWhole', () => {
+  it.each(['12 MG Road?', 'Rao – “Sharma” ₹5', 'Āśā\tಆಶಾ\nಕ್\u200dಷ', ''])(
+    'is true of %j',
+    (text) => {
+      expect(printsWhole(text)).toBe(true);
+    },
+  );
+
+  it.each(['Road 🏫', '中央路', 'Ñ مكتب'])('is false of %j', (text) => {
+    expect(printsWhole(text)).toBe(false);
   });
 });

@@ -7,6 +7,7 @@ import {
 import type { InstitutionName } from '../../platform/tenancy/index.js';
 import type { ProofRecord } from './due-proofs.js';
 import type { DueRow } from './due.repository.js';
+import { DueStatus, hasReceipt, receiptIssuedAt } from './due.rules.js';
 
 /** A line of the Dues ledger (PLT-25). */
 export interface DueSummary {
@@ -23,12 +24,17 @@ export interface DueSummary {
   paidDate: string | null;
 }
 
-/** The proof that a due was paid: what it is and who attached it. PLT-67 gives the links to the file itself. */
+/**
+ * The proof that a due was paid: what it is, who attached it and whether the school is shown it. PLT-67 gives the
+ * links to the file itself.
+ */
 export interface DueProof {
   contentType: string;
   sizeBytes: number;
   attachedAt: string;
   attachedBy: AuthorRef;
+  /** Whether the Society's Owners can open it (PLT-73). */
+  showToSchool: boolean;
 }
 
 /** One due in full (PLT-26, PLT-27): the frozen rate and amounts, the notes, the payment and the stamps. */
@@ -49,6 +55,8 @@ export interface DueResource extends DueSummary, AuthorStamps {
   version: number;
   /** Null while none is attached. */
   paymentProof: DueProof | null;
+  /** Null for a due that is not Paid. */
+  receipt: { issuedAt: string; withdrawnAt: string | null } | null;
 }
 
 /** A line of the Owner's list (BIL-01). The invoice file arrives with the Files module (Phase 4), so it is null until then. */
@@ -74,6 +82,10 @@ export interface OwnerDue extends OwnerDueLine {
   baseAmount: string;
   adjustmentAmount: string;
   adjustmentNote: string | null;
+  /** Whether BIL-04 gives a receipt. */
+  receiptAvailable: boolean;
+  /** Whether BIL-05 gives the proof of the payment: Super Admin has shown it to the school. */
+  paymentProofAvailable: boolean;
 }
 
 /** BIL-01: "You are due ₹X" and the dues, newest first. */
@@ -139,7 +151,15 @@ export function dueResource(
       sizeBytes: proof.sizeBytes,
       attachedAt: proof.attachedAt.toISOString(),
       attachedBy: authorOf(proof.attachedBy, people),
+      showToSchool: proof.shownToSchool,
     },
+    receipt:
+      row.due_status === DueStatus.Paid
+        ? {
+            issuedAt: receiptIssuedAt(row).toISOString(),
+            withdrawnAt: row.receipt_withdrawn_at?.toISOString() ?? null,
+          }
+        : null,
     ...authorStamps(row, people),
   };
 }
@@ -176,7 +196,11 @@ export function ownerDueLine(
   };
 }
 
-export function ownerDue(row: DueRow, names: ReadonlyMap<string, InstitutionName>): OwnerDue {
+export function ownerDue(
+  row: DueRow,
+  names: ReadonlyMap<string, InstitutionName>,
+  proofShown: boolean,
+): OwnerDue {
   return {
     ...ownerDueLine(row, names),
     studentCount: row.student_count,
@@ -184,5 +208,7 @@ export function ownerDue(row: DueRow, names: ReadonlyMap<string, InstitutionName
     baseAmount: row.base_amount,
     adjustmentAmount: row.adjustment_amount,
     adjustmentNote: row.adjustment_note,
+    receiptAvailable: hasReceipt(row),
+    paymentProofAvailable: proofShown,
   };
 }

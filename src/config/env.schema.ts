@@ -10,6 +10,12 @@ const csv = z
       .filter(Boolean),
   );
 
+/** A text that may be left out; an empty one is one left out (a deployment variable nobody set). */
+const optionalText = z
+  .string()
+  .optional()
+  .transform((value) => value?.trim() || undefined);
+
 /** `no-reply@example.in` or `Display Name <no-reply@example.in>`. */
 const SENDER = /^(?:[^<>@]+ <[^\s<>@]+@[^\s<>@]+\.[a-z]{2,}>|[^\s<>@]+@[^\s<>@]+\.[a-z]{2,})$/i;
 
@@ -157,6 +163,16 @@ export const envSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+
+    /**
+     * Who a platform receipt is from (PRD 9.3). A part left empty is not printed. The email, phone and address print
+     * only until details are saved in the console (PLT-75); from then the saved ones do. A phone or address is never
+     * put in the repository.
+     */
+    RECEIPT_ISSUER_NAME: z.string().min(1).default('Bravynix'),
+    RECEIPT_ISSUER_EMAIL: z.email().default('support@bravynix.com'),
+    RECEIPT_ISSUER_PHONE: optionalText,
+    RECEIPT_ISSUER_ADDRESS: optionalText,
 
     /** Serve the OpenAPI document at /docs. Never on in production. */
     OPENAPI_UI: z
