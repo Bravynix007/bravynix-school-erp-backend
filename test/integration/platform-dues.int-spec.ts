@@ -346,6 +346,7 @@ describe('PLT-24 to PLT-30 platform dues (PRD 9.3, API design 10.22)', () => {
         paymentProof: null,
         paymentMode: null,
         paymentReference: null,
+        receipt: null,
         cancelledAt: null,
         cancelledBy: null,
         cancelReason: null,

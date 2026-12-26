@@ -28,6 +28,14 @@ export class DueProofRepository {
     await tx.insertInto('platform_due_proofs').values(values).execute();
   }
 
+  async show(tx: Tx, id: string, shown: boolean): Promise<void> {
+    await tx
+      .updateTable('platform_due_proofs')
+      .set({ shown_to_school: shown })
+      .where('id', '=', id)
+      .execute();
+  }
+
   async remove(tx: Tx, id: string): Promise<void> {
     await tx.deleteFrom('platform_due_proofs').where('id', '=', id).execute();
   }

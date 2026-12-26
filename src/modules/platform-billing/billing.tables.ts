@@ -67,12 +67,19 @@ export interface PlatformDuesTable {
   /** 1 Cash, 2 Bank transfer, 3 UPI, 4 Cheque. */
   payment_mode: number | null;
   payment_reference: string | null;
+  /** When the due was marked paid: the receipt's "Issued on". Null for a due paid before migration 0093. */
+  paid_marked_at: Date | null;
+  /** When Super Admin took the receipt back; null while the Society may have it. */
+  receipt_withdrawn_at: Date | null;
   cancelled_at: Date | null;
   cancelled_by: string | null;
   cancel_reason: string | null;
 }
 
-/** The proof that a Paid due was paid (DDD 9.10): at most one for a due, replaced by removing and adding. */
+/**
+ * The proof that a Paid due was paid (DDD 9.10): at most one for a due, replaced by removing and adding. Only whether
+ * the school is shown it is ever changed.
+ */
 export interface PlatformDueProofsTable {
   id: Generated<string>;
   created_at: ColumnType<Date, never, never>;
@@ -81,4 +88,5 @@ export interface PlatformDueProofsTable {
   institution_id: ColumnType<string, string, never>;
   due_id: ColumnType<string, string, never>;
   file_id: ColumnType<string, string, never>;
+  shown_to_school: Generated<boolean>;
 }
