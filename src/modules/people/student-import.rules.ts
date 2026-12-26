@@ -1,7 +1,16 @@
 import { isEmail } from 'class-validator';
 import type { OpenSection } from '../academic-setup/index.js';
 import type { CheckedRow } from './import.kind.js';
-import { columnCountProblem, lookupKey, personName, phoneNumber, problem } from './import.rules.js';
+import {
+  columnCountProblem,
+  lookupKey,
+  personName,
+  phoneNumber,
+  problem,
+  quoted,
+  RowCheck,
+  type Checked,
+} from './import.rules.js';
 
 export const STUDENT_HEADER = [
   'Name',
@@ -78,26 +87,9 @@ const refused = (column: string, message: string, fix: string) => ({
   problem: problem(column, message, fix),
 });
 
-/**
- * Checks one row of the student file (API design 10.8). The message names the problem with a class or section name as
- * it was typed: "'9th' is not a recognized class". A phone number or an email is never repeated in a message or a fix;
- * the row error carries the cell beside them. The rules that need the database (a roll number already taken, a
- * guardian email that cannot be linked) are checked when the row is saved.
- */
-export function checkStudentRow(
-  cells: readonly string[],
-  sections: SectionIndex,
-): CheckedRow<ImportedStudent> {
-  const count = columnCountProblem(STUDENT_HEADER, cells);
-  if (count) return { problem: count };
-  const [name, rollNumber, className, sectionName, guardianName, guardianPhone, guardianEmail] =
-    cells.map((cell) => cell.trim()) as [string, string, string, string, string, string, string];
-
-  const student = personName('Name', name, 'Write the student’s name.');
-  if ('problem' in student) return student;
-  const roll = 'Write the student’s roll number.';
+function rollNumberOf(rollNumber: string): Checked<string> {
   if (rollNumber === '') {
-    return refused('RollNumber', 'RollNumber is required', roll);
+    return refused('RollNumber', 'RollNumber is required', 'Write the student’s roll number.');
   }
   if (rollNumber.length > ROLL_NUMBER_LENGTH) {
     return refused(
@@ -106,52 +98,108 @@ export function checkStudentRow(
       `Use at most ${ROLL_NUMBER_LENGTH} characters.`,
     );
   }
+  return { value: rollNumber };
+}
+
+/** The section a row names. Under a class that is not known no section can be, so only the class is at fault. */
+function sectionOf(
+  sections: SectionIndex,
+  className: string,
+  sectionName: string,
+  check: RowCheck,
+): OpenSection | undefined {
   const classes = () => oneOf(sections.classNames(), 'Add the class in School setup first.');
-  if (className === '') return refused('Class', 'Class is required', classes());
-  if (!sections.hasClass(className)) {
-    return refused('Class', `'${className}' is not a recognized class`, classes());
+  const known = sections.hasClass(className);
+  if (className === '') check.take(refused('Class', 'Class is required', classes()));
+  else if (!known) {
+    check.take(refused('Class', `${quoted(className)} is not a recognized class`, classes()));
   }
   const inClass = () =>
-    oneOf(sections.sectionNames(className), 'Add a section to the class first.');
-  if (sectionName === '') return refused('Section', 'Section is required', inClass());
+    known
+      ? oneOf(sections.sectionNames(className), 'Add a section to the class first.')
+      : 'Write the section, such as A.';
+  if (sectionName === '') return check.take(refused('Section', 'Section is required', inClass()));
+  if (!known) return undefined;
   const section = sections.find(className, sectionName);
-  if (!section) {
-    return refused(
-      'Section',
-      `'${sectionName}' is not a recognized section of class '${className}'`,
-      inClass(),
-    );
-  }
-  const guardian = personName('GuardianName', guardianName, 'Write the parent or guardian’s name.');
-  if ('problem' in guardian) return guardian;
-  const phone = phoneNumber('GuardianPhone', guardianPhone);
-  if ('problem' in phone) return phone;
-  if (guardianEmail !== '' && (guardianEmail.length > EMAIL_LENGTH || !isEmail(guardianEmail))) {
+  return check.take(
+    section
+      ? { value: section }
+      : refused(
+          'Section',
+          `${quoted(sectionName)} is not a recognized section of class ${quoted(className)}`,
+          inClass(),
+        ),
+  );
+}
+
+/** The guardian email of a row: lower-cased, or null for an empty cell. */
+function guardianEmailOf(email: string): Checked<string | null> {
+  if (email === '') return { value: null };
+  if (email.length > EMAIL_LENGTH || !isEmail(email)) {
     return refused(
       'GuardianEmail',
       'GuardianEmail is not a valid email address',
       'Write it like name@example.com, or leave it empty.',
     );
   }
+  return { value: email.toLowerCase() };
+}
+
+/**
+ * Checks one row of the student file (API design 10.8), every column of it. The message names the problem with a class
+ * or section name as it was typed: "'9th' is not a recognized class". A phone number or an email is never repeated in a
+ * message or a fix; the row error carries the cell beside them. The rules that need the database (a roll number already
+ * taken, a guardian email that cannot be linked) are checked when the row is saved.
+ */
+export function checkStudentRow(
+  cells: readonly string[],
+  sections: SectionIndex,
+): CheckedRow<ImportedStudent> {
+  const count = columnCountProblem(STUDENT_HEADER, cells);
+  if (count) return { problems: [count], uniques: [] };
+  const [name, rollText, className, sectionName, guardianName, guardianPhone, guardianEmail] =
+    cells.map((cell) => cell.trim()) as [string, string, string, string, string, string, string];
+
+  const check = new RowCheck();
+  const student = check.take(personName('Name', name, 'Write the student’s name.'));
+  const rollNumber = check.take(rollNumberOf(rollText));
+  const section = sectionOf(sections, className, sectionName, check);
+  const guardian = check.take(
+    personName('GuardianName', guardianName, 'Write the parent or guardian’s name.'),
+  );
+  const phone = check.take(phoneNumber('GuardianPhone', guardianPhone));
+  const email = check.take(guardianEmailOf(guardianEmail));
+
+  const uniques =
+    section === undefined || rollNumber === undefined
+      ? []
+      : [
+          {
+            column: 'RollNumber',
+            // As the database compares them: "1a" and "1A" are one roll number.
+            key: `${section.sectionId}|${rollNumber.toLowerCase()}`,
+            fix: 'Give each student in a section their own roll number.',
+          },
+        ];
+  if (
+    student === undefined ||
+    rollNumber === undefined ||
+    section === undefined ||
+    guardian === undefined ||
+    phone === undefined ||
+    email === undefined
+  ) {
+    return { problems: check.problems, uniques };
+  }
 
   return {
     item: {
-      ...student.name,
+      ...student,
       rollNumber,
       classId: section.classId,
       sectionId: section.sectionId,
-      guardian: {
-        ...guardian.name,
-        phone: phone.phone,
-        email: guardianEmail === '' ? null : guardianEmail.toLowerCase(),
-      },
+      guardian: { ...guardian, phone, email },
     },
-    uniques: [
-      {
-        column: 'RollNumber',
-        key: `${section.sectionId}|${rollNumber}`,
-        fix: 'Give each student in a section their own roll number.',
-      },
-    ],
+    uniques,
   };
 }

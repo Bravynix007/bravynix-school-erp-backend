@@ -14,8 +14,14 @@ const index = new SectionIndex([
   section('Nursery', 'A', 3),
 ]);
 const good = ['Asha Devi Rao', '14', '9th', 'A', 'Meera Rao', '9876543210', 'Meera@Example.com'];
-const problemOf = (cells: string[]) =>
-  (checkStudentRow(cells, index) as { problem: RowProblem }).problem;
+const problemsOf = (cells: string[], sections = index) =>
+  (checkStudentRow(cells, sections) as { problems: RowProblem[] }).problems;
+/** The one problem of a row with one wrong cell. */
+const problemOf = (cells: string[]) => {
+  const problems = problemsOf(cells);
+  expect(problems).toHaveLength(1);
+  return problems[0]!;
+};
 const message = (cells: string[]) => problemOf(cells).message;
 const withCell = (position: number, value: string) =>
   good.map((cell, at) => (at === position ? value : cell));
@@ -114,14 +120,54 @@ describe('checkStudentRow', () => {
     ['Name', 0, '', 'Write the student’s name.'],
     ['Class', 2, '10th', 'Write one of: 9th, Nursery.'],
     ['Section', 3, 'Z', 'Write one of: A, B.'],
-    ['GuardianPhone', 5, '12', 'Write the mobile number, such as 9876543210.'],
+    ['GuardianPhone', 5, '12', 'Write the 10-digit mobile number, such as 9876543210.'],
     ['GuardianEmail', 6, 'x@', 'Write it like name@example.com, or leave it empty.'],
   ])('names the column %s and how to fix it', (column, position, value, fix) => {
     expect(problemOf(withCell(position, value))).toMatchObject({ column, fix });
   });
 
   it('says what to do when the school has no class to name', () => {
-    const none = checkStudentRow(good, new SectionIndex([])) as { problem: RowProblem };
-    expect(none.problem.fix).toBe('Add the class in School setup first.');
+    expect(problemsOf(good, new SectionIndex([]))[0]!.fix).toBe(
+      'Add the class in School setup first.',
+    );
+  });
+
+  it('names every wrong column of a row at once', () => {
+    const cells = ['', '', '9th', 'Z', '', '12', 'x@'];
+    expect(problemsOf(cells).map((found) => found.column)).toEqual([
+      'Name',
+      'RollNumber',
+      'Section',
+      'GuardianName',
+      'GuardianPhone',
+      'GuardianEmail',
+    ]);
+  });
+
+  it('asks for a section too when the class is not known, but judges none', () => {
+    expect(problemsOf(withCell(2, '10th')).map((found) => found.column)).toEqual(['Class']);
+    const both = good.map((cell, at) => (at === 2 ? '10th' : at === 3 ? '' : cell));
+    expect(problemsOf(both)).toMatchObject([
+      { column: 'Class' },
+      { column: 'Section', fix: 'Write the section, such as A.' },
+    ]);
+  });
+
+  it('quotes a long cell no further than it repeats it', () => {
+    expect(message(withCell(2, 'x'.repeat(900_000)))).toBe(
+      `'${'x'.repeat(254)}' is not a recognized class`,
+    );
+  });
+
+  it('holds a roll number as the database compares it, also for a row with another mistake', () => {
+    const typed = good.map((cell, at) => (at === 1 ? '1A' : at === 5 ? '12' : cell));
+    expect(checkStudentRow(typed, index).uniques).toMatchObject([{ key: 'section-1|1a' }]);
+  });
+
+  it.each([
+    ['the class', 2, '10th'],
+    ['the roll number', 1, ''],
+  ])('holds no roll number when %s is wrong', (_name, position, value) => {
+    expect(checkStudentRow(withCell(position, value), index).uniques).toEqual([]);
   });
 });

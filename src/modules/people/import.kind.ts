@@ -11,8 +11,13 @@ export interface UniqueValue {
   fix: string;
 }
 
-/** A row that passes every rule that needs no save of its own, or what is wrong with it. */
-export type CheckedRow<Item> = { item: Item; uniques: UniqueValue[] } | { problem: RowProblem };
+/**
+ * A row that passes every rule that needs no save of its own, or everything that is wrong with it. Both say which of
+ * their values no other row may hold, taken from the cells that are right.
+ */
+export type CheckedRow<Item> = ({ item: Item } | { problems: RowProblem[] }) & {
+  uniques: UniqueValue[];
+};
 
 /** What a saved row leaves to do once its batch has committed. */
 export interface SavedRow {

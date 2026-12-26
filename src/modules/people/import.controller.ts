@@ -71,7 +71,7 @@ export class ImportController {
     roles: ADMINS,
     scope: 'institution',
     operationId: 'IMP-03',
-    rule: 'The status of an import of an Institution the caller reaches: its progress, and once it has finished how many students were imported and the rows that were skipped with their reasons (404 for another Institution)',
+    rule: 'The status of an import of an Institution the caller reaches: its progress, and once it has finished how many students or staff were imported and the rows that were skipped with their reasons (404 for another Institution)',
   })
   @Get(':importId')
   get(

@@ -15,7 +15,7 @@ import {
 } from '../../platform/jobs/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import { CsvFailure, CsvRejected, readImportCsv, type CsvRow } from './import.csv.js';
-import type { ImportBatch, ImportKind, ImportScope, SavedRow } from './import.kind.js';
+import type { ImportBatch, ImportKind, ImportScope, SavedRow, UniqueValue } from './import.kind.js';
 import { ImportRepository, type ImportProgress, type ImportRunRow } from './import.repository.js';
 import {
   ImportType,
@@ -24,6 +24,7 @@ import {
   RunStatus,
   rowError,
   type RowError,
+  type RowProblem,
 } from './import.rules.js';
 import { StaffImport } from './staff-import.js';
 import { StudentImport } from './student-import.js';
@@ -54,39 +55,54 @@ function payloadOf(job: ClaimedJob): ImportPayload {
   return { importRunId, roleCode };
 }
 
+const holdKey = ({ column, key }: UniqueValue) => `${column}:${key}`;
+
 /**
- * The rows that repeat a value only one row of a file may hold, with their errors by row number. The first row that
- * holds it and is otherwise right keeps it, so the file reads the same way however its batches fall.
+ * The values of rows that another row of the file holds, which only one row may, by row number. A value is kept by the
+ * first row that holds it and is otherwise right, else by the first that holds it at all, so the file reads the same way
+ * however its batches fall.
  */
 export function repeatedRows(
-  header: readonly string[],
   rows: readonly CsvRow[],
   check: ImportBatch<unknown>['check'],
-): Map<number, RowError> {
+): Map<number, RowProblem[]> {
+  const checked = rows.map(({ row, cells }) => ({ row, result: check(cells) }));
   const holder = new Map<string, number>();
-  const repeats = new Map<number, RowError>();
-  for (const row of rows) {
-    const checked = check(row.cells);
-    if ('problem' in checked) continue;
-    const keys = checked.uniques.map((unique) => ({
-      ...unique,
-      at: `${unique.column}:${unique.key}`,
-    }));
-    const repeated = keys.find((unique) => holder.has(unique.at));
-    if (repeated) {
-      const { column, fix, at } = repeated;
-      const found = problem(column, `Same ${column} as row ${holder.get(at)}`, fix);
-      repeats.set(row.row, rowError(header, row, found));
-    } else {
-      for (const unique of keys) holder.set(unique.at, row.row);
+  const claim = (row: number, uniques: readonly UniqueValue[]) => {
+    for (const unique of uniques)
+      if (!holder.has(holdKey(unique))) holder.set(holdKey(unique), row);
+  };
+  // A right row that repeats any value is refused, so it keeps none of its values.
+  for (const { row, result } of checked) {
+    if ('item' in result && !result.uniques.some((unique) => holder.has(holdKey(unique)))) {
+      claim(row, result.uniques);
     }
+  }
+  for (const { row, result } of checked) {
+    if ('problems' in result) claim(row, result.uniques);
+  }
+  const repeats = new Map<number, RowProblem[]>();
+  for (const { row, result } of checked) {
+    const found = result.uniques.flatMap((unique) => {
+      const kept = holder.get(holdKey(unique));
+      return kept === undefined || kept === row
+        ? []
+        : [problem(unique.column, `Same ${unique.column} as row ${kept}`, unique.fix)];
+    });
+    if (found.length > 0) repeats.set(row, found);
   }
   return repeats;
 }
 
+/** The problems of a row in the order of its columns; one of the whole row comes first. */
+function inColumnOrder(header: readonly string[], problems: RowProblem[]): RowProblem[] {
+  const place = ({ column }: RowProblem) => (column === null ? -1 : header.indexOf(column));
+  return problems.toSorted((one, other) => place(one) - place(other));
+}
+
 /**
  * The worker side of IMP-02 (API design 10.8, SDD 11.2): reads the file, checks each row, and adds the students or
- * staff 100 rows to a transaction. A row that breaks a rule is skipped with its reason and never stops the run. The
+ * staff 100 rows to a transaction. A row that breaks a rule is skipped with every reason and never stops the run. The
  * run's progress moves in the transaction of each batch, so a worker that dies resumes after the last batch committed
  * and nobody is added twice. A file that cannot be read at all (a wrong header, too many rows) fails the run with
  * nobody added. The people added get the same welcome mail as STU-02 or STF-02 sends, after each batch commits.
@@ -191,7 +207,7 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
     }
     const repeats = await this.database.transaction(scope.tenant, async (tx) => {
       const batch = await kind.batch(tx, scope);
-      return repeatedRows(kind.header, rows, (cells) => batch.check(cells));
+      return repeatedRows(rows, (cells) => batch.check(cells));
     });
 
     let done = run.processed_rows;
@@ -206,7 +222,7 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
     kind: ImportKind,
     scope: ImportScope,
     rows: readonly CsvRow[],
-    repeats: ReadonlyMap<number, RowError>,
+    repeats: ReadonlyMap<number, RowProblem[]>,
     done: number,
   ): Promise<number> {
     const { context, run: claimed } = scope;
@@ -219,11 +235,18 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
         throw new JobLeaseLost();
       }
       const batch = await kind.batch(tx, scope);
+      // Each row with everything that is wrong with it, or the item to save.
       const checked = slice.map((row) => {
-        const repeat = repeats.get(row.row);
-        return { row, result: repeat ? { error: repeat } : batch.check(row.cells) };
+        const result = batch.check(row.cells);
+        const problems = [
+          ...('problems' in result ? result.problems : []),
+          ...(repeats.get(row.row) ?? []),
+        ];
+        return 'item' in result && problems.length === 0
+          ? { row, item: result.item }
+          : { row, problems: inColumnOrder(kind.header, problems) };
       });
-      await batch.hold(checked.flatMap(({ result }) => ('item' in result ? [result.item] : [])));
+      await batch.hold(checked.flatMap((entry) => ('item' in entry ? [entry.item] : [])));
       const progress: ImportProgress = {
         processedRows: done + slice.length,
         importedRows: run.imported_rows,
@@ -233,16 +256,14 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
       };
       if (run.check_only) await sql`savepoint ${sql.id(CHECK_SAVEPOINT)}`.execute(tx);
       const errors: RowError[] = [];
-      for (const { row, result } of checked) {
+      for (const entry of checked) {
         const outcome =
-          'error' in result
-            ? result
-            : 'problem' in result
-              ? { error: rowError(kind.header, row, result.problem) }
-              : await this.saveRow(tx, kind, batch, row, result.item);
-        if ('error' in outcome) {
+          'item' in entry
+            ? await this.saveRow(tx, kind, batch, entry.row, entry.item)
+            : { errors: entry.problems.map((found) => rowError(kind.header, entry.row, found)) };
+        if ('errors' in outcome) {
           progress.skippedRows += 1;
-          errors.push(outcome.error);
+          errors.push(...outcome.errors);
         } else {
           progress.importedRows += 1;
           if (!run.check_only) {
@@ -276,14 +297,14 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
     return settled;
   }
 
-  /** One row: skipped with its reason, or added. The row runs under a savepoint so a refusal leaves the batch intact. */
+  /** One row that passed its checks: added, or skipped with the database's reason. The row runs under a savepoint so a refusal leaves the batch intact. */
   private async saveRow(
     tx: Tx,
     kind: ImportKind,
     batch: ImportBatch<unknown>,
     row: CsvRow,
     item: unknown,
-  ): Promise<SavedRow | { error: RowError }> {
+  ): Promise<SavedRow | { errors: RowError[] }> {
     await sql`savepoint ${sql.id(ROW_SAVEPOINT)}`.execute(tx);
     try {
       const saved = await batch.save(item);
@@ -293,7 +314,7 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
       await sql`rollback to savepoint ${sql.id(ROW_SAVEPOINT)}`.execute(tx);
       const refused = kind.refusal(error);
       if (refused === null) throw error;
-      return { error: rowError(kind.header, row, refused) };
+      return { errors: [rowError(kind.header, row, refused)] };
     }
   }
 }

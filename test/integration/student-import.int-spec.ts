@@ -189,6 +189,16 @@ describe('student and staff CSV import', () => {
   };
   const profile = async (id: string) =>
     (await api('get', `/v1/students/${id}`, owner.token)).body.data as unknown as StudentBody;
+  /** Sets the academic year of a run as its own Institution's Owner, so row-level security shows the row. */
+  const setYear = (runId: string, year: string | null) =>
+    ownerDb.transaction().execute(async (tx) => {
+      await sql`select set_config('app.role_code', '2', true),
+        set_config('app.society_id', ${societyId}, true),
+        set_config('app.institution_ids', ${first}, true)`.execute(tx);
+      const done = await sql`update import_runs set academic_year_id = ${year}
+        where id = ${runId}`.execute(tx);
+      expect(done.numAffectedRows).toBe(1n);
+    });
   /** How far the worker has settled a run: its status and the rows it has finished. */
   const progress = async (id: string) => {
     const run = await status(id);
@@ -470,6 +480,8 @@ describe('student and staff CSV import', () => {
         { importType: '1' },
         { fileId: 'x' },
         { academicYearId: undefined },
+        { academicYearId: null },
+        { checkOnly: null },
       ]) {
         expect((await start(fileId, fields)).status).toBe(400);
       }
@@ -923,6 +935,46 @@ describe('student and staff CSV import', () => {
         expect(await studentCount()).toBe(checkOnly ? 0 : 101);
       }
     });
+
+    it('names every wrong column of a row at once, and counts the row once', async () => {
+      const run = await importFile(csv(',,10th,,Meera Rao,12,x@'), owner.token, {
+        checkOnly: true,
+      });
+      expect(run.result).toMatchObject({ totalRows: 1, importedRows: 0, skippedRows: 1 });
+      expect(run.result.rowErrors.map((e) => [e.row, e.column])).toEqual([
+        [2, 'Name'],
+        [2, 'RollNumber'],
+        [2, 'Class'],
+        [2, 'Section'],
+        [2, 'GuardianPhone'],
+        [2, 'GuardianEmail'],
+      ]);
+    });
+
+    it('takes a roll number that differs only in case for the same one, as the real run does', async () => {
+      const bytes = csv(
+        'Asha Rao,1a,9th,A,Meera Rao,9876543210,',
+        'Kabir Rao,1A,9th,A,Meera Rao,9876543211,',
+      );
+      for (const checkOnly of [true, false]) {
+        const run = await importFile(bytes, owner.token, { checkOnly });
+        expect(run.result).toMatchObject({ importedRows: 1, skippedRows: 1 });
+        expect(run.result.rowErrors).toMatchObject([
+          { row: 3, column: 'RollNumber', value: '1A', message: 'Same RollNumber as row 2' },
+        ]);
+      }
+    });
+
+    it('cuts a long cell on a whole character, so the result can be stored', async () => {
+      const long = `${'x'.repeat(253)}😀 and more`;
+      const run = await importFile(csv(row('Asha Rao', '1', '', long)), owner.token, {
+        checkOnly: true,
+      });
+      expect(run.runStatus).toBe(3);
+      expect(run.result.rowErrors).toMatchObject([
+        { value: 'x'.repeat(253), message: `'${'x'.repeat(253)}' is not a recognized class` },
+      ]);
+    });
   });
 
   describe('a staff file', () => {
@@ -1029,6 +1081,51 @@ describe('student and staff CSV import', () => {
       expect(await usersWith('asha@imported.test')).toBe(1);
     });
 
+    it('takes an Employee ID that differs only in case for the same one, as the real run does', async () => {
+      const bytes = staffCsv(
+        person('Asha Rao', 'asha@imported.test', { EmployeeID: 'EMP1' }),
+        person('Kabir Rao', 'kabir@imported.test', { EmployeeID: 'emp1' }),
+      );
+      for (const checkOnly of [true, false]) {
+        const run = await importStaff(bytes, owner.token, { checkOnly });
+        expect(run.result).toMatchObject({ importedRows: 1, skippedRows: 1 });
+        expect(run.result.rowErrors).toMatchObject([
+          { row: 3, column: 'EmployeeID', value: 'emp1', message: 'Same EmployeeID as row 2' },
+        ]);
+      }
+    });
+
+    it('neither takes nor offers a designation that is hidden in the masters', async () => {
+      const tag = randomUUID().slice(0, 8).toUpperCase();
+      const name = `Hidden ${tag}`;
+      const made = succeeded(
+        await api('post', '/v1/platform/masters/designations', admin, { name, code: `H_${tag}` }),
+        201,
+        'designation',
+      ).body.data as { id: string; version: number };
+      try {
+        succeeded(
+          await api('patch', `/v1/platform/masters/designations/${made.id}`, admin, {
+            version: made.version,
+            status: 0,
+          }),
+          200,
+          'hide',
+        );
+        const run = await importStaff(
+          staffCsv(person('Asha Rao', 'asha@imported.test', { Designation: name })),
+          owner.token,
+          { checkOnly: true },
+        );
+        expect(run.result.rowErrors).toMatchObject([
+          { column: 'Designation', message: `'${name}' is not a recognized designation` },
+        ]);
+        expect(run.result.rowErrors[0]!.fix).not.toContain(name);
+      } finally {
+        await sql`delete from designations where id = ${made.id}`.execute(ownerDb);
+      }
+    });
+
     it('is open to an Institution Admin for their own Institution', async () => {
       const run = await importStaff(
         staffCsv(person('Asha Rao', 'asha@imported.test')),
@@ -1045,6 +1142,17 @@ describe('student and staff CSV import', () => {
       expect(byAdmin.result).toMatchObject({ importedRows: 0, skippedRows: 1 });
       const byOwner = await importStaff(bytes);
       expect(byOwner.result).toMatchObject({ importedRows: 1, skippedRows: 0 });
+    });
+  });
+
+  describe('the import_runs table', () => {
+    it('holds a year for a student run and none for a staff run', async () => {
+      const ofStudents = await importFile(csv());
+      const ofStaff = await importStaff(staffCsv());
+      await expect(setYear(ofStudents.id, null)).rejects.toThrow(/ck_import_runs_type_year/);
+      await expect(setYear(ofStaff.id, place.academicYearId)).rejects.toThrow(
+        /ck_import_runs_type_year/,
+      );
     });
   });
 

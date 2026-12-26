@@ -1,7 +1,16 @@
 import { isEmail } from 'class-validator';
 import { isCalendarDate } from '../../common/validation/calendar-date.js';
 import type { CheckedRow } from './import.kind.js';
-import { columnCountProblem, lookupKey, personName, phoneNumber, problem } from './import.rules.js';
+import {
+  columnCountProblem,
+  lookupKey,
+  personName,
+  phoneNumber,
+  problem,
+  quoted,
+  RowCheck,
+  type Checked,
+} from './import.rules.js';
 import { oneOf } from './student-import.rules.js';
 
 export const STAFF_HEADER = [
@@ -83,32 +92,8 @@ const refused = (column: string, message: string, fix: string) => ({
   problem: problem(column, message, fix),
 });
 
-/**
- * Checks one row of the staff file (API design 10.8). The first five columns after the name follow STF-02; an empty
- * optional cell records nothing. The rules that need the database (an Employee ID already taken, a person already on
- * the staff, an email that cannot be linked) are checked when the row is saved.
- */
-export function checkStaffRow(
-  cells: readonly string[],
-  lists: StaffLists,
-): CheckedRow<ImportedStaff> {
-  const count = columnCountProblem(STAFF_HEADER, cells);
-  if (count) return { problem: count };
-  const [name, email, phoneText, category, designation, employeeId, gender, joined, employment] =
-    cells.map((cell) => cell.trim()) as [
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-      string,
-    ];
-
-  const person = personName('Name', name, 'Write the person’s name.');
-  if ('problem' in person) return person;
+/** The login email of a row, lower-cased. */
+function emailOf(email: string): Checked<string> {
   if (email === '') {
     return refused('Email', 'Email is required', 'Write the email this person will sign in with.');
   }
@@ -119,22 +104,31 @@ export function checkStaffRow(
       'Write it like name@example.com.',
     );
   }
-  const phone = phoneNumber('Phone', phoneText);
-  if ('problem' in phone) return phone;
-  const categories = () => oneOf(lists.categories.names, 'There are no categories to choose yet.');
-  if (category === '') return refused('Category', 'Category is required', categories());
-  const classCategoryId = lists.categories.find(category);
-  if (classCategoryId === undefined) {
-    return refused('Category', `'${category}' is not a recognized category`, categories());
-  }
-  const designationId = designation === '' ? null : lists.designations.find(designation);
-  if (designationId === undefined) {
-    return refused(
-      'Designation',
-      `'${designation}' is not a recognized designation`,
-      `${oneOf(lists.designations.names, 'There are no designations to choose yet.')} Or leave it empty.`,
-    );
-  }
+  return { value: email.toLowerCase() };
+}
+
+function categoryOf(categories: NameIndex, name: string): Checked<string> {
+  const fix = () => oneOf(categories.names, 'There are no categories to choose yet.');
+  if (name === '') return refused('Category', 'Category is required', fix());
+  const id = categories.find(name);
+  return id === undefined
+    ? refused('Category', `${quoted(name)} is not a recognized category`, fix())
+    : { value: id };
+}
+
+function designationOf(designations: NameIndex, name: string): Checked<string | null> {
+  if (name === '') return { value: null };
+  const id = designations.find(name);
+  return id === undefined
+    ? refused(
+        'Designation',
+        `${quoted(name)} is not a recognized designation`,
+        `${oneOf(designations.names, 'There are no designations to choose yet.')} Or leave it empty.`,
+      )
+    : { value: id };
+}
+
+function employeeCodeOf(employeeId: string): Checked<string | null> {
   if (employeeId.length > EMPLOYEE_ID_LENGTH) {
     return refused(
       'EmployeeID',
@@ -142,48 +136,118 @@ export function checkStaffRow(
       `Use at most ${EMPLOYEE_ID_LENGTH} characters, or leave it empty.`,
     );
   }
-  const genderCode = gender === '' ? null : codeOf(GENDER_NAMES, gender);
-  if (gender !== '' && genderCode === null) {
-    return refused(
-      'Gender',
-      `'${gender}' is not a recognized gender`,
-      `${oneOf(GENDER_NAMES, '')} Or leave it empty.`,
-    );
-  }
-  const joiningDate = joined === '' ? null : dayOf(joined);
-  if (joined !== '' && joiningDate === null) {
-    return refused(
-      'JoiningDate',
-      'JoiningDate is not a date',
-      'Write it as DD-MM-YYYY, such as 01-06-2026, or leave it empty.',
-    );
-  }
-  const employmentType = employment === '' ? null : codeOf(EMPLOYMENT_NAMES, employment);
-  if (employment !== '' && employmentType === null) {
-    return refused(
-      'EmploymentType',
-      `'${employment}' is not a recognized employment type`,
-      `${oneOf(EMPLOYMENT_NAMES, '')} Or leave it empty.`,
-    );
-  }
+  return { value: employeeId === '' ? null : employeeId };
+}
 
-  const address = email.toLowerCase();
-  const uniques = [{ column: 'Email', key: address, fix: 'Each person needs their own email.' }];
-  if (employeeId !== '') {
+/** The code of a cell that names one of a fixed list; null for an empty cell. */
+function choiceOf(
+  column: string,
+  what: string,
+  names: readonly string[],
+  value: string,
+): Checked<number | null> {
+  if (value === '') return { value: null };
+  const code = codeOf(names, value);
+  return code === null
+    ? refused(
+        column,
+        `${quoted(value)} is not a recognized ${what}`,
+        `${oneOf(names, '')} Or leave it empty.`,
+      )
+    : { value: code };
+}
+
+function joiningDateOf(value: string): Checked<string | null> {
+  if (value === '') return { value: null };
+  const day = dayOf(value);
+  return day === null
+    ? refused(
+        'JoiningDate',
+        'JoiningDate is not a date',
+        'Write it as DD-MM-YYYY, such as 01-06-2026, or leave it empty.',
+      )
+    : { value: day };
+}
+
+/**
+ * Checks one row of the staff file (API design 10.8), every column of it. The first five columns after the name follow
+ * STF-02; an empty optional cell records nothing. The rules that need the database (an Employee ID already taken, a
+ * person already on the staff, an email that cannot be linked) are checked when the row is saved.
+ */
+export function checkStaffRow(
+  cells: readonly string[],
+  lists: StaffLists,
+): CheckedRow<ImportedStaff> {
+  const count = columnCountProblem(STAFF_HEADER, cells);
+  if (count) return { problems: [count], uniques: [] };
+  const [
+    name,
+    emailText,
+    phoneText,
+    category,
+    designation,
+    employeeId,
+    gender,
+    joined,
+    employment,
+  ] = cells.map((cell) => cell.trim()) as [
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+    string,
+  ];
+
+  const check = new RowCheck();
+  const person = check.take(personName('Name', name, 'Write the person’s name.'));
+  const email = check.take(emailOf(emailText));
+  const phone = check.take(phoneNumber('Phone', phoneText));
+  const classCategoryId = check.take(categoryOf(lists.categories, category));
+  const designationId = check.take(designationOf(lists.designations, designation));
+  const employeeCode = check.take(employeeCodeOf(employeeId));
+  const genderCode = check.take(choiceOf('Gender', 'gender', GENDER_NAMES, gender));
+  const joiningDate = check.take(joiningDateOf(joined));
+  const employmentType = check.take(
+    choiceOf('EmploymentType', 'employment type', EMPLOYMENT_NAMES, employment),
+  );
+
+  const uniques = [];
+  if (email !== undefined) {
+    uniques.push({ column: 'Email', key: email, fix: 'Each person needs their own email.' });
+  }
+  if (employeeCode !== undefined && employeeCode !== null) {
     uniques.push({
       column: 'EmployeeID',
-      key: employeeId,
+      // As the database compares them: "EMP1" and "emp1" are one Employee ID.
+      key: employeeCode.toLowerCase(),
       fix: 'Give each person their own EmployeeID, or leave it empty.',
     });
   }
+  if (
+    person === undefined ||
+    email === undefined ||
+    phone === undefined ||
+    classCategoryId === undefined ||
+    designationId === undefined ||
+    employeeCode === undefined ||
+    genderCode === undefined ||
+    joiningDate === undefined ||
+    employmentType === undefined
+  ) {
+    return { problems: check.problems, uniques };
+  }
   return {
     item: {
-      ...person.name,
-      email: address,
-      phone: phone.phone,
+      ...person,
+      email,
+      phone,
       classCategoryId,
       designationId,
-      employeeCode: employeeId === '' ? null : employeeId,
+      employeeCode,
       gender: genderCode,
       joiningDate,
       employmentType,

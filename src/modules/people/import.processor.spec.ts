@@ -96,18 +96,47 @@ describe('staffRowProblem', () => {
   });
 });
 
-const header = ['Code', 'Name'];
-const rows = (...codes: string[]) => codes.map((code, at) => ({ row: at + 2, cells: [code, 'x'] }));
-const check = (cells: readonly string[]) =>
-  cells[0] === ''
-    ? { problem: { column: 'Code', message: 'Code is required', fix: 'Write it.' } }
-    : { item: cells[0], uniques: [{ column: 'Code', key: cells[0]!, fix: 'Use another.' }] };
+/** A row of codes: each code is a value only one row may hold, and an empty first cell is a mistake. */
+const rows = (...codes: (string | string[])[]) =>
+  codes.map((code, at) => ({ row: at + 2, cells: [code].flat() }));
+const check = (cells: readonly string[]) => {
+  const uniques = cells.flatMap((key, at) =>
+    key === '' || key === '!' ? [] : [{ column: at === 0 ? 'Code' : 'Other', key, fix: 'Change.' }],
+  );
+  return cells.includes('!')
+    ? { problems: [{ column: 'Name', message: 'Name is required', fix: 'Write it.' }], uniques }
+    : { item: cells, uniques };
+};
+const same = (column: string, row: number) => ({
+  column,
+  message: `Same ${column} as row ${row}`,
+  fix: 'Change.',
+});
 
 describe('repeatedRows', () => {
   it('keeps the first row that holds a value and names it in each later one', () => {
-    expect([...repeatedRows(header, rows('a', 'b', 'a', '', 'a'), check).values()]).toEqual([
-      { row: 4, column: 'Code', value: 'a', message: 'Same Code as row 2', fix: 'Use another.' },
-      { row: 6, column: 'Code', value: 'a', message: 'Same Code as row 2', fix: 'Use another.' },
+    expect([...repeatedRows(rows('a', 'b', 'a', '', 'a'), check)]).toEqual([
+      [4, [same('Code', 2)]],
+      [6, [same('Code', 2)]],
+    ]);
+  });
+
+  it('keeps a value for the row that is right, over an earlier one with a mistake', () => {
+    expect([...repeatedRows(rows(['a', '!'], 'a'), check)]).toEqual([[2, [same('Code', 3)]]]);
+  });
+
+  it('finds a value that two rows with mistakes share', () => {
+    expect([...repeatedRows(rows(['a', '!'], ['a', '!']), check)]).toEqual([
+      [3, [same('Code', 2)]],
+    ]);
+  });
+
+  it('names every value of a row that is held, and keeps none of a refused row', () => {
+    const found = repeatedRows(rows(['a', 'b'], ['a', 'c'], ['d', 'c'], ['a', 'b']), check);
+    // Row 3 is refused for its first value, so row 4, which is right, keeps "c".
+    expect([...found]).toEqual([
+      [3, [same('Code', 2), same('Other', 4)]],
+      [5, [same('Code', 2), same('Other', 2)]],
     ]);
   });
 });

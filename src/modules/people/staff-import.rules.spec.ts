@@ -1,5 +1,11 @@
 import type { RowProblem } from './import.rules.js';
-import { checkStaffRow, dayOf, NameIndex, STAFF_SAMPLE } from './staff-import.rules.js';
+import {
+  checkStaffRow,
+  dayOf,
+  NameIndex,
+  STAFF_HEADER,
+  STAFF_SAMPLE,
+} from './staff-import.rules.js';
 
 const lists = {
   categories: new NameIndex([
@@ -21,8 +27,14 @@ const good = [
 ];
 const withCell = (position: number, value: string) =>
   good.map((cell, at) => (at === position ? value : cell));
-const problemOf = (cells: string[]) =>
-  (checkStaffRow(cells, lists) as { problem: RowProblem }).problem;
+const problemsOf = (cells: string[]) =>
+  (checkStaffRow(cells, lists) as { problems: RowProblem[] }).problems;
+/** The one problem of a row with one wrong cell. */
+const problemOf = (cells: string[]) => {
+  const problems = problemsOf(cells);
+  expect(problems).toHaveLength(1);
+  return problems[0]!;
+};
 
 describe('checkStaffRow', () => {
   it('turns a good row into a staff member, reading names however they are cased', () => {
@@ -47,7 +59,7 @@ describe('checkStaffRow', () => {
         },
         {
           column: 'EmployeeID',
-          key: 'EMP001',
+          key: 'emp001',
           fix: 'Give each person their own EmployeeID, or leave it empty.',
         },
       ],
@@ -101,6 +113,20 @@ describe('checkStaffRow', () => {
       column: null,
       message: 'Expected 9 columns but found 4',
     });
+  });
+
+  it('names every wrong column of a row at once', () => {
+    const cells = ['', 'x', '1', 'Primary', 'Head', 'E'.repeat(51), 'F', '2024', 'Permanent'];
+    expect(problemsOf(cells).map((found) => found.column)).toEqual([...STAFF_HEADER]);
+  });
+
+  it('holds the values of the cells that are right in a row with a mistake', () => {
+    expect(checkStaffRow(withCell(2, '12'), lists).uniques).toMatchObject([
+      { column: 'Email', key: 'anita.kumar@example.com' },
+      { column: 'EmployeeID', key: 'emp001' },
+    ]);
+    const none = good.map((cell, at) => (at === 1 ? 'x' : at === 5 ? '' : cell));
+    expect(checkStaffRow(none, lists).uniques).toEqual([]);
   });
 
   it('accepts its own sample rows with the seeded lists', () => {

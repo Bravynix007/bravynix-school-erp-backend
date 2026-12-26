@@ -1,7 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsIn, IsInt, IsOptional, IsUUID } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsUUID } from 'class-validator';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { PageQueryDto } from '../../common/pagination/pagination.js';
+import { WhenPresent } from '../../common/validation/when-present.js';
 
 import { ImportType } from './import.rules.js';
 
@@ -33,7 +34,7 @@ export class StartImportDto {
     description:
       'An active academic year of the Institution: required for students, not sent for staff',
   })
-  @IsOptional()
+  @WhenPresent()
   @LowerCaseUuid()
   @IsUUID()
   academicYearId?: string;
@@ -42,7 +43,7 @@ export class StartImportDto {
     default: false,
     description: 'Only checks the file: reports the rows that would be skipped and adds nobody',
   })
-  @IsOptional()
+  @WhenPresent()
   @IsBoolean()
   checkOnly?: boolean;
 }

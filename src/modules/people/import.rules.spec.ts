@@ -1,4 +1,4 @@
-import { phoneDigits, rowError, splitName } from './import.rules.js';
+import { cut, phoneDigits, quoted, rowError, splitName } from './import.rules.js';
 
 const header = ['Name', 'Phone'];
 const at = (column: string | null) => ({ column, message: 'no', fix: 'do' });
@@ -28,6 +28,19 @@ describe('rowError', () => {
   });
 });
 
+describe('cut', () => {
+  it('keeps a text of up to 254 characters whole', () => {
+    expect(cut('a'.repeat(254))).toHaveLength(254);
+    expect(quoted('9th')).toBe("'9th'");
+    expect(quoted('a'.repeat(300))).toBe(`'${'a'.repeat(254)}'`);
+  });
+
+  it('drops a character that the limit would halve, and keeps one that ends on it', () => {
+    expect(cut(`${'a'.repeat(253)}😀b`)).toBe('a'.repeat(253));
+    expect(cut(`${'a'.repeat(252)}😀b`)).toBe(`${'a'.repeat(252)}😀`);
+  });
+});
+
 describe('splitName', () => {
   it('splits at the last space and tidies the spaces', () => {
     expect(splitName('  Asha   Devi  Rao ')).toEqual({ firstName: 'Asha Devi', lastName: 'Rao' });
@@ -42,15 +55,25 @@ describe('phoneDigits', () => {
     ['98765-43210', '9876543210'],
     ['+91 98765 43210', '9876543210'],
     ['+919876543210', '9876543210'],
-    ['123456', '123456'],
+    ['919876543210', '9876543210'],
+    ['91 98765 43210', '9876543210'],
+    // Ten digits are the number itself, though it starts with 91.
+    ['9123456780', '9123456780'],
   ])('reads %s as %s', (typed, digits) => {
     expect(phoneDigits(typed)).toBe(digits);
   });
 
-  it.each(['', '12345', '1234567890123456', '+44 7911 123456', '98765x43210'])(
-    'refuses %s',
-    (typed) => {
-      expect(phoneDigits(typed)).toBeNull();
-    },
-  );
+  it.each([
+    '',
+    '1234567',
+    '123456789',
+    '09876543210',
+    '98765432100',
+    '+9876543210',
+    '+91919876543210',
+    '+44 7911 123456',
+    '98765x43210',
+  ])('refuses %s', (typed) => {
+    expect(phoneDigits(typed)).toBeNull();
+  });
 });

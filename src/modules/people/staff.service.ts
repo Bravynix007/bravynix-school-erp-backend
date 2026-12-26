@@ -79,7 +79,6 @@ const EMPLOYEE_CODE = 'uq_staff_members_home_employee_code';
 const ONE_RECORD_PER_PERSON = 'uq_staff_members_society_user';
 const ONE_PHOTO_PER_PERSON = 'uq_staff_members_photo';
 
-/** A unique violation on the Employee ID, the login or the photo, in the words of the API (API design 12). */
 /** What `addWithin` made, for the answer of STF-02 and for the mail that follows the commit. */
 export interface AddedStaff {
   row: StaffRow;
