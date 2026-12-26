@@ -321,10 +321,13 @@ export interface ImportRunsTable {
   created_by: string | null;
   society_id: string;
   institution_id: string;
-  /** 1 students. */
+  /** 1 students, 2 staff. */
   import_type: Generated<number>;
+  /** A run that only reports what a run would do, and adds nobody. */
+  check_only: Generated<boolean>;
   file_id: string;
-  academic_year_id: string;
+  /** The year the students join; a staff run has none. */
+  academic_year_id: string | null;
   /** 1 queued, 2 running, 3 completed, 4 failed. */
   run_status: Generated<number>;
   /** The data rows of the file; empty until the worker has read it. */
@@ -332,7 +335,7 @@ export interface ImportRunsTable {
   imported_rows: Generated<number>;
   skipped_rows: Generated<number>;
   processed_rows: Generated<number>;
-  /** Up to 1,000 `{ row, message }`. */
+  /** Up to 1,000 `{ row, column, value, message, fix }`; a run of before 26 Dec 2026 keeps `{ row, message }`. */
   row_errors: ColumnType<unknown, string | undefined, string>;
   over_capacity: Generated<boolean>;
   /** Why a failed run read no row. */

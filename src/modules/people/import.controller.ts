@@ -10,11 +10,12 @@ import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
 import { IDEMPOTENCY_HEADER } from '../../platform/idempotency/index.js';
 import { ListImportsQueryDto, StartImportDto } from './import.dto.js';
 import type { ImportResource } from './import.resource.js';
+import { ImportType } from './import.rules.js';
 import { ImportService, type ImportStarted } from './import.service.js';
 
 const ADMINS = [RoleCode.SocietyOwner, RoleCode.InstitutionAdmin];
 
-/** IMP-01 to IMP-04 (API design 9.6, 10.8): the student CSV import. */
+/** IMP-01 to IMP-05 (API design 9.6, 10.8): the CSV import of students and of staff. */
 @ApiTags('Imports')
 @Controller('imports')
 export class ImportController {
@@ -32,14 +33,29 @@ export class ImportController {
   @Header('Cache-Control', 'no-store')
   @Get('templates/students')
   template(): string {
-    return this.imports.template();
+    return this.imports.template(ImportType.Students);
+  }
+
+  @Policy({
+    roles: ADMINS,
+    scope: 'society',
+    operationId: 'IMP-05',
+    rule: 'The sample staff CSV: the header and two example rows, as a text/csv file and not in the envelope',
+  })
+  @RawResponse()
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="staff-import-sample.csv"')
+  @Header('Cache-Control', 'no-store')
+  @Get('templates/staff')
+  staffTemplate(): string {
+    return this.imports.template(ImportType.Staff);
   }
 
   @Policy({
     roles: ADMINS,
     scope: 'institution',
     operationId: 'IMP-02',
-    rule: 'Starts a student import of an Institution the caller reaches from a Ready CSV file (purpose 12) that the caller uploaded, one run at a time for the Institution; the worker adds the students and the caller polls IMP-03',
+    rule: 'Starts an import of students or staff of an Institution the caller reaches from a Ready CSV file (purpose 12) that the caller uploaded, or only a check of that file, one run at a time for the Institution; the worker settles it and the caller polls IMP-03',
   })
   @ApiHeader({ name: IDEMPOTENCY_HEADER, required: true, description: 'A UUID; a retry reuses it' })
   @Post()

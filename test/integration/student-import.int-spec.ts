@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Kysely, PostgresDialect, sql } from 'kysely';
 import request from 'supertest';
-import { IMPORT_HEADER } from '../../src/modules/people/import.csv.js';
+import { STAFF_HEADER } from '../../src/modules/people/staff-import.rules.js';
+import { STUDENT_HEADER } from '../../src/modules/people/student-import.rules.js';
 import { StudentService } from '../../src/modules/people/student.service.js';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
@@ -24,7 +25,7 @@ import { createTestApp, type TestApp } from '../support/test-app.js';
 const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
 const superAdmin = personaByKey('SA1');
 const TEACHER = 4;
-const HEADER = IMPORT_HEADER.join(',');
+const HEADER = STUDENT_HEADER.join(',');
 
 interface Ticket {
   fileId: string;
@@ -44,8 +45,16 @@ interface RunBody {
     skippedRows: number;
     overCapacity: boolean;
     summary: string;
-    rowErrors: { row: number; message: string }[];
+    rowErrors: {
+      row: number;
+      column: string | null;
+      value: string | null;
+      message: string;
+      fix: string | null;
+    }[];
   };
+  importType: number;
+  checkOnly: boolean;
   error: { code: string; message: string } | null;
 }
 interface StudentBody {
@@ -70,8 +79,16 @@ const row = (name: string, roll: string, email = '', klass = '9th', section = 'A
   `${name},${roll},${klass},${section},Meera Rao,98765${roll.padStart(5, '0')},${email}`;
 const csv = (...rows: string[]) => Buffer.from([HEADER, ...rows].join('\r\n'));
 
-/** The student CSV import and the worker that settles it (API design 10.8, 16.2, SDD 11.2). */
-describe('student CSV import', () => {
+/** A row of the staff file, its cells by their column; a column left out is empty. */
+const staffRow = (cells: Partial<Record<(typeof STAFF_HEADER)[number], string>>) =>
+  STAFF_HEADER.map((column) => cells[column] ?? '').join(',');
+const staffCsv = (...rows: string[]) => Buffer.from([STAFF_HEADER.join(','), ...rows].join('\r\n'));
+/** The least a staff row holds. */
+const person = (name: string, email: string, more: Parameters<typeof staffRow>[0] = {}) =>
+  staffRow({ Name: name, Email: email, Phone: '9876500002', Category: 'High School', ...more });
+
+/** The CSV import of students and of staff, and the worker that settles it (API design 10.8, 16.2, SDD 11.2). */
+describe('student and staff CSV import', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   let database: DatabaseService;
@@ -133,8 +150,8 @@ describe('student CSV import', () => {
     return res.body.data as unknown as RunBody;
   };
   /** Uploads the file, starts the import and lets the worker settle it. */
-  const importFile = async (bytes: Buffer, token = owner.token) => {
-    const res = await start(await readyFile(bytes, {}, token), {}, token);
+  const importFile = async (bytes: Buffer, token = owner.token, fields: object = {}) => {
+    const res = await start(await readyFile(bytes, {}, token), fields, token);
     expect(res.status).toBe(202);
     const id = res.body.data.importId as string;
     while (await runner.runNext()) {
@@ -151,6 +168,21 @@ describe('student CSV import', () => {
     expect(res.status).toBe(200);
     return res.body.data as unknown as { id: string; firstName: string }[];
   };
+  /** What makes a start a staff import: it names no year. */
+  const STAFF_FILE = { importType: 2, academicYearId: undefined };
+  const importStaff = (bytes: Buffer, token = owner.token, fields: object = {}) =>
+    importFile(bytes, token, { ...STAFF_FILE, ...fields });
+  const staffList = async () => {
+    const res = await api('get', `/v1/staff?institutionId=${first}&limit=100`, owner.token);
+    expect(res.status).toBe(200);
+    return res.body.data as unknown as { id: string; firstName: string }[];
+  };
+  const usersWith = async (email: string) =>
+    (
+      await sql<{ n: number }>`select count(*)::int as n from users where email = ${email}`.execute(
+        ownerDb,
+      )
+    ).rows[0]!.n;
   const studentCount = async () => {
     const res = await api('get', `/v1/students?institutionId=${first}&limit=1`, owner.token);
     return (res.body.meta as { totalItems: number }).totalItems;
@@ -225,6 +257,12 @@ describe('student CSV import', () => {
   afterEach(async () => {
     await clearLoginState(ownerDb);
     await kit.cleanup(ownerDb);
+    // The logins a staff file made, which no kit knows of; their records went with the Societies, and they name the
+    // fixtures' Owner as their maker.
+    const made = sql`select id from users where email like '%@imported.test'
+      or email in ('anita.kumar@example.com', 'farida.khan@example.com')`;
+    await sql`delete from role_assignments where user_id in (${made})`.execute(ownerDb);
+    await sql`delete from users where id in (${made})`.execute(ownerDb);
     await fixtures.cleanup();
   });
 
@@ -243,6 +281,22 @@ describe('student CSV import', () => {
       expect(res.headers['content-disposition']).toContain('students-import-sample.csv');
       expect(res.text.split('\r\n')[0]).toBe(HEADER);
       expect(res.text.trim().split('\r\n')).toHaveLength(3);
+    });
+
+    it('IMP-05 sends the staff sample the same way, to the same people', async () => {
+      const get = (token: string) =>
+        request(t.app.getHttpServer())
+          .get('/v1/imports/templates/staff')
+          .set('Authorization', `Bearer ${token}`);
+      const res = await get(institutionAdmin.token);
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toMatch(/^text\/csv/);
+      expect(res.headers['content-disposition']).toContain('staff-import-sample.csv');
+      expect(res.text.split('\r\n')[0]).toBe(STAFF_HEADER.join(','));
+      expect(res.text.trim().split('\r\n')).toHaveLength(3);
+      const staff = await kit.staff(owner.token, first, categoryId);
+      const teacher = await kit.actingAs(staff.person.email, TEACHER, societyId, '10.0.0.10');
+      expect((await get(teacher)).status).toBe(403);
     });
 
     it('is open to an Institution Admin and closed to a Teacher', async () => {
@@ -280,7 +334,7 @@ describe('student CSV import', () => {
       expect(await audit(res.body.data.importId as string)).toContainEqual({
         action: 'import.started',
         institutionId: first,
-        after: null,
+        after: { importType: 1, checkOnly: false },
       });
       const run = await status(res.body.data.importId as string);
       expect(run).toMatchObject({ kind: 'import', runStatus: 1, institutionId: first });
@@ -453,11 +507,41 @@ describe('student CSV import', () => {
         summary: '3 students imported, 5 row(s) skipped',
       });
       expect(run.result.rowErrors).toEqual([
-        { row: 4, message: 'Name is required' },
-        { row: 5, message: "'9th grade' is not a recognized class" },
-        { row: 6, message: "'Z' is not a recognized section of class '9th'" },
-        { row: 7, message: 'RollNumber is already used in this section' },
-        { row: 8, message: 'GuardianEmail is not a valid email address' },
+        {
+          row: 4,
+          column: 'Name',
+          value: null,
+          message: 'Name is required',
+          fix: 'Write the student’s name.',
+        },
+        {
+          row: 5,
+          column: 'Class',
+          value: '9th grade',
+          message: "'9th grade' is not a recognized class",
+          fix: 'Write one of: 9th.',
+        },
+        {
+          row: 6,
+          column: 'Section',
+          value: 'Z',
+          message: "'Z' is not a recognized section of class '9th'",
+          fix: 'Write one of: A.',
+        },
+        {
+          row: 7,
+          column: 'RollNumber',
+          value: '1',
+          message: 'Same RollNumber as row 2',
+          fix: 'Give each student in a section their own roll number.',
+        },
+        {
+          row: 8,
+          column: 'GuardianEmail',
+          value: 'not-an-email',
+          message: 'GuardianEmail is not a valid email address',
+          fix: 'Write it like name@example.com, or leave it empty.',
+        },
       ]);
       const found = await students();
       expect(found.map((s) => s.firstName).toSorted()).toEqual(['Asha Devi', 'Kabir', 'Tia']);
@@ -619,9 +703,17 @@ describe('student CSV import', () => {
       const run = await importFile(csv(row('Asha Rao', '1', superAdmin.email)));
       expect(run.result).toMatchObject({ importedRows: 0, skippedRows: 1 });
       expect(run.result.rowErrors).toEqual([
-        { row: 2, message: 'GuardianEmail belongs to an account that cannot also be a parent' },
+        {
+          row: 2,
+          column: 'GuardianEmail',
+          value: superAdmin.email,
+          message: 'GuardianEmail belongs to an account that cannot also be a parent',
+          fix: 'Use another email for the guardian, or leave it empty.',
+        },
       ]);
-      expect(JSON.stringify(run.result.rowErrors)).not.toContain(superAdmin.email);
+      // The value is the school's own cell; the message and the fix never repeat an email.
+      const { message, fix } = run.result.rowErrors[0]!;
+      expect(`${message} ${fix}`).not.toContain(superAdmin.email);
       expect(await students()).toEqual([]);
     });
 
@@ -645,7 +737,15 @@ describe('student CSV import', () => {
         ),
       );
       expect(run.result).toMatchObject({ totalRows: 2, importedRows: 1, skippedRows: 1 });
-      expect(run.result.rowErrors).toEqual([{ row: 2, message: 'Expected 7 columns but found 4' }]);
+      expect(run.result.rowErrors).toEqual([
+        {
+          row: 2,
+          column: null,
+          value: null,
+          message: 'Expected 7 columns but found 4',
+          fix: 'Check the row for a missing or extra comma. Put quotes around a value that has a comma.',
+        },
+      ]);
     });
 
     it('completes a file with a header only, with nothing imported', async () => {
@@ -663,7 +763,7 @@ describe('student CSV import', () => {
       expect(run.runStatus).toBe(4);
       expect(run.error).toEqual({
         code: 'CSV_HEADER_INVALID',
-        message: expect.stringContaining('Name,RollNumber,Class') as string,
+        message: expect.stringContaining('the column names of the sample file') as string,
       });
       expect(run.result).toMatchObject({ importedRows: 0, skippedRows: 0 });
       expect(await students()).toEqual([]);
@@ -720,7 +820,7 @@ describe('student CSV import', () => {
       const run = await importFile(csv(...rows));
       expect(run.result.skippedRows).toBe(1_050);
       expect(run.result.rowErrors).toHaveLength(1_000);
-      expect(run.result.rowErrors[999]).toEqual({ row: 1_001, message: 'Name is required' });
+      expect(run.result.rowErrors[999]).toMatchObject({ row: 1_001, message: 'Name is required' });
     });
 
     it('queues the job again after a fault that is not the row’s, saves nothing of that batch, and finishes on the next try', async () => {
@@ -769,6 +869,189 @@ describe('student CSV import', () => {
       vi.restoreAllMocks();
       expect(await progress(id)).toMatchObject({ processed_rows: 100 });
       expect(await studentCount()).toBe(100);
+    });
+  });
+
+  describe('a check before saving', () => {
+    const file = () =>
+      csv(
+        row('Asha Rao', '1', 'asha@parent.test'),
+        row('', '2'),
+        row('Kabir Rao', '3', 'kabir@parent.test'),
+      );
+
+    it('says what a real run would refuse and saves nothing: no student, no login, no mail', async () => {
+      await importFile(csv(row('Taken Roll', '3')));
+      const checked = await importFile(file(), owner.token, { checkOnly: true });
+      expect(checked).toMatchObject({ runStatus: 3, checkOnly: true, importType: 1 });
+      expect(checked.result).toMatchObject({
+        totalRows: 3,
+        importedRows: 1,
+        skippedRows: 2,
+        overCapacity: false,
+        summary: '1 row(s) ready, 2 row(s) with mistakes',
+      });
+      expect(checked.result.rowErrors.map((e) => [e.row, e.column, e.message])).toEqual([
+        [3, 'Name', 'Name is required'],
+        [4, 'RollNumber', 'RollNumber is already used in this section'],
+      ]);
+      expect(await studentCount()).toBe(1);
+      expect(await usersWith('asha@parent.test')).toBe(0);
+      expect(t.email.count('asha@parent.test')).toBe(0);
+      expect(await audit(checked.id)).toEqual(
+        expect.arrayContaining([
+          {
+            action: 'import.finished',
+            institutionId: first,
+            after: { importedRows: 1, skippedRows: 2, checkOnly: true },
+          },
+        ]),
+      );
+
+      const saved = await importFile(file());
+      expect(saved).toMatchObject({ checkOnly: false });
+      expect(saved.result.rowErrors).toEqual(checked.result.rowErrors);
+      expect(saved.result).toMatchObject({ importedRows: 1, skippedRows: 2 });
+      expect(await studentCount()).toBe(2);
+      expect(t.email.count('asha@parent.test')).toBe(1);
+    });
+
+    it('finds a value repeated far apart in the file, as the real run does', async () => {
+      const rows = Array.from({ length: 101 }, (_v, i) => row(`Pupil ${i + 1}`, String(i + 1)));
+      const bytes = csv(...rows, row('Late Comer', '1'));
+      for (const checkOnly of [true, false]) {
+        const run = await importFile(bytes, owner.token, { checkOnly });
+        expect(run.result).toMatchObject({ importedRows: 101, skippedRows: 1 });
+        expect(run.result.rowErrors).toMatchObject([
+          { row: 103, column: 'RollNumber', message: 'Same RollNumber as row 2' },
+        ]);
+        expect(await studentCount()).toBe(checkOnly ? 0 : 101);
+      }
+    });
+  });
+
+  describe('a staff file', () => {
+    it('needs no year, and a student file needs one: 400 on academicYearId', async () => {
+      const fileId = await readyFile(staffCsv());
+      const withYear = await start(fileId, { importType: 2 });
+      expect([withYear.status, withYear.body.errors]).toMatchObject([
+        400,
+        [{ field: 'academicYearId', code: 'FIELD_NOT_ALLOWED' }],
+      ]);
+      const without = await start(fileId, { academicYearId: undefined });
+      expect([without.status, without.body.errors]).toMatchObject([
+        400,
+        [{ field: 'academicYearId', code: 'REQUIRED' }],
+      ]);
+    });
+
+    it('is a file the importer takes as it is', async () => {
+      const file = await request(t.app.getHttpServer())
+        .get('/v1/imports/templates/staff')
+        .set('Authorization', `Bearer ${owner.token}`);
+      const run = await importStaff(Buffer.from(file.text));
+      expect(run).toMatchObject({ runStatus: 3, importType: 2 });
+      expect(run.result).toMatchObject({
+        totalRows: 2,
+        importedRows: 2,
+        skippedRows: 0,
+        summary: '2 staff imported, 0 row(s) skipped',
+      });
+    });
+
+    it('adds each person as STF-02 does, with the login and one welcome mail', async () => {
+      const full = staffRow({
+        Name: 'Anita Devi Kumar',
+        Email: 'Anita@Imported.test',
+        Phone: '+91 98765 00003',
+        Category: 'high  school',
+        Designation: 'TEACHER',
+        EmployeeID: 'EMP-7',
+        Gender: 'female',
+        JoiningDate: '1/6/2024',
+        EmploymentType: 'Full-time',
+      });
+      const run = await importStaff(staffCsv(full, person('Kabir', 'kabir@imported.test')));
+      expect(run.result).toMatchObject({ importedRows: 2, skippedRows: 0 });
+      const found = await staffList();
+      const anita = found.find((s) => s.firstName === 'Anita Devi')!;
+      const read = await api('get', `/v1/staff/${anita.id}`, owner.token);
+      const designations = await kit.masters(admin, 'designations');
+      expect(read.body.data).toMatchObject({
+        lastName: 'Kumar',
+        person: { email: 'anita@imported.test' },
+        employeeCode: 'EMP-7',
+        gender: 2,
+        joiningDate: '2024-06-01',
+        employmentType: 1,
+        mobile: { countryCode: '91', number: '9876500003' },
+        classCategoryId: categoryId,
+        designationId: designations.find((d) => d.code === 'TEACHER')!.id,
+        homeInstitutionId: first,
+      });
+      expect(t.email.count('anita@imported.test')).toBe(1);
+      expect(t.email.count('kabir@imported.test')).toBe(1);
+    });
+
+    it('refuses, row by row, what STF-02 refuses, and says which column and how to fix it', async () => {
+      const held = await kit.staff(owner.token, first, categoryId, { employeeCode: 'EMP-1' });
+      const run = await importStaff(
+        staffCsv(
+          person('Already Here', held.person.email),
+          person('Taken Code', 'code@imported.test', { EmployeeID: 'emp-1' }),
+          person('Platform Person', superAdmin.email),
+          person('No Category', 'none@imported.test', { Category: 'Sixth Form' }),
+          person('First Copy', 'twin@imported.test'),
+          person('Second Copy', 'TWIN@imported.test'),
+        ),
+      );
+      expect(run.result).toMatchObject({ importedRows: 1, skippedRows: 5 });
+      expect(run.result.rowErrors.map((e) => [e.row, e.column, e.message])).toEqual([
+        [2, 'Email', 'This person is already on your staff'],
+        [3, 'EmployeeID', 'EmployeeID is already used by another staff member'],
+        [4, 'Email', 'Email belongs to an account that cannot also be staff'],
+        [5, 'Category', "'Sixth Form' is not a recognized category"],
+        [7, 'Email', 'Same Email as row 6'],
+      ]);
+      expect(run.result.rowErrors.every((e) => e.fix !== null && e.value !== null)).toBe(true);
+      expect(run.result.rowErrors[3]!.fix).toContain('High School');
+      expect((await staffList()).map((s) => s.firstName).toSorted()).toEqual(['First', 'Meera']);
+    });
+
+    it('can be checked first, which adds nobody and mails nobody', async () => {
+      const bytes = staffCsv(
+        person('Asha Rao', 'asha@imported.test'),
+        person('', 'no@imported.test'),
+      );
+      const run = await importStaff(bytes, owner.token, { checkOnly: true });
+      expect(run.result).toMatchObject({
+        importedRows: 1,
+        skippedRows: 1,
+        summary: '1 row(s) ready, 1 row(s) with mistakes',
+      });
+      expect(await staffList()).toEqual([]);
+      expect(await usersWith('asha@imported.test')).toBe(0);
+      expect(t.email.count('asha@imported.test')).toBe(0);
+      expect((await importStaff(bytes)).result).toMatchObject({ importedRows: 1 });
+      expect(await usersWith('asha@imported.test')).toBe(1);
+    });
+
+    it('is open to an Institution Admin for their own Institution', async () => {
+      const run = await importStaff(
+        staffCsv(person('Asha Rao', 'asha@imported.test')),
+        institutionAdmin.token,
+      );
+      expect(run.result).toMatchObject({ importedRows: 1 });
+    });
+
+    it('takes on again, for an Owner, a person whose record is in a deactivated Institution, and not for its Admin', async () => {
+      const held = await kit.staff(owner.token, second, categoryId);
+      succeeded(await api('delete', `/v1/institutions/${second}`, owner.token), 200, 'deactivate');
+      const bytes = staffCsv(person('Moved Teacher', held.person.email));
+      const byAdmin = await importStaff(bytes, institutionAdmin.token);
+      expect(byAdmin.result).toMatchObject({ importedRows: 0, skippedRows: 1 });
+      const byOwner = await importStaff(bytes);
+      expect(byOwner.result).toMatchObject({ importedRows: 1, skippedRows: 0 });
     });
   });
 

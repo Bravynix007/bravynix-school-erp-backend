@@ -11,35 +11,43 @@ import {
 } from '../../platform/jobs/index.js';
 import type { SectionDirectory } from '../academic-setup/index.js';
 import type { FeeAccounts } from '../fees/index.js';
-import { IMPORT_HEADER } from './import.csv.js';
-import { ImportProcessor, rowProblem } from './import.processor.js';
+import { ImportProcessor, repeatedRows } from './import.processor.js';
 import type { ImportRepository, ImportRunRow } from './import.repository.js';
 import { RunStatus } from './import.rules.js';
+import { staffRowProblem, StaffImport } from './staff-import.js';
+import { studentRowProblem, StudentImport } from './student-import.js';
+import { STUDENT_HEADER } from './student-import.rules.js';
 import type { StudentService } from './student.service.js';
 
 const conflict = (code: string) => AppException.conflict(code);
 const duplicateOn = (constraint: string) =>
   Object.assign(new Error('duplicate'), { code: '23505', constraint });
 
-describe('rowProblem', () => {
+describe('studentRowProblem', () => {
   it('says a roll number that is taken in the section', () => {
-    expect(rowProblem(duplicateOn('uq_placements_roll'))).toBe(
-      'RollNumber is already used in this section',
-    );
+    expect(studentRowProblem(duplicateOn('uq_placements_roll'))).toMatchObject({
+      column: 'RollNumber',
+      message: 'RollNumber is already used in this section',
+    });
   });
 
   it.each(['ROLE_CONFLICT', 'ACCOUNT_BLOCKED', 'INVALID_STATE', 'EMAIL_IN_USE'])(
     'says a guardian email that cannot be linked for %s, without repeating the email',
     (code) => {
-      expect(rowProblem(conflict(code))).toMatch(
-        /^GuardianEmail belongs to an account that cannot/,
-      );
+      expect(studentRowProblem(conflict(code))).toMatchObject({
+        column: 'GuardianEmail',
+        message: expect.stringMatching(
+          /^GuardianEmail belongs to an account that cannot/,
+        ) as string,
+      });
     },
   );
 
   it('says a year or a section that closed while the import ran', () => {
-    expect(rowProblem(AppException.businessRule('YEAR_NOT_ACTIVE'))).toBeTruthy();
-    expect(rowProblem(AppException.businessRule('INACTIVE_SECTION'))).toBeTruthy();
+    expect(studentRowProblem(AppException.businessRule('YEAR_NOT_ACTIVE'))?.column).toBeNull();
+    expect(studentRowProblem(AppException.businessRule('INACTIVE_SECTION'))?.column).toBe(
+      'Section',
+    );
   });
 
   it.each([
@@ -50,9 +58,58 @@ describe('rowProblem', () => {
   ])(
     'is not a problem of the row for %s, so the batch stops and the job tries again',
     (_name, error) => {
-      expect(rowProblem(error)).toBeNull();
+      expect(studentRowProblem(error)).toBeNull();
     },
   );
+});
+
+describe('staffRowProblem', () => {
+  it.each([
+    ['uq_staff_members_home_employee_code', 'EmployeeID'],
+    ['uq_staff_members_society_user', 'Email'],
+  ])('names the column for a row the database refuses on %s', (constraint, column) => {
+    expect(staffRowProblem(duplicateOn(constraint))?.column).toBe(column);
+  });
+
+  it.each(['ROLE_CONFLICT', 'ACCOUNT_BLOCKED', 'INVALID_STATE', 'EMAIL_IN_USE'])(
+    'says an email that cannot be linked for %s',
+    (code) => {
+      expect(staffRowProblem(conflict(code))).toMatchObject({
+        column: 'Email',
+        message: expect.stringContaining('cannot') as string,
+      });
+    },
+  );
+
+  it('says a choice that was hidden while the import ran', () => {
+    expect(staffRowProblem(AppException.referenceInactive('designationId'))).toMatchObject({
+      column: null,
+      message: 'This choice is no longer available',
+    });
+  });
+
+  it.each([
+    ['a lost connection', Object.assign(new Error('terminated'), { code: '57P01' })],
+    ['a refusal that is not about the row', AppException.notFound()],
+  ])('is not a problem of the row for %s', (_name, error) => {
+    expect(staffRowProblem(error)).toBeNull();
+  });
+});
+
+const header = ['Code', 'Name'];
+const rows = (...codes: string[]) => codes.map((code, at) => ({ row: at + 2, cells: [code, 'x'] }));
+const check = (cells: readonly string[]) =>
+  cells[0] === ''
+    ? { problem: { column: 'Code', message: 'Code is required', fix: 'Write it.' } }
+    : { item: cells[0], uniques: [{ column: 'Code', key: cells[0]!, fix: 'Use another.' }] };
+
+describe('repeatedRows', () => {
+  it('keeps the first row that holds a value and names it in each later one', () => {
+    expect([...repeatedRows(header, rows('a', 'b', 'a', '', 'a'), check).values()]).toEqual([
+      { row: 4, column: 'Code', value: 'a', message: 'Same Code as row 2', fix: 'Use another.' },
+      { row: 6, column: 'Code', value: 'a', message: 'Same Code as row 2', fix: 'Use another.' },
+    ]);
+  });
 });
 
 const RUN = '11111111-1111-4111-8111-111111111111';
@@ -72,6 +129,8 @@ const row = (changes: Partial<ImportRunRow>) =>
     file_id: 'file-1',
     academic_year_id: 'year-1',
     run_status: RunStatus.Running,
+    import_type: 1,
+    check_only: false,
     processed_rows: 0,
     imported_rows: 0,
     skipped_rows: 0,
@@ -92,7 +151,7 @@ function build(found: ImportRunRow, locked: ImportRunRow = found) {
     contentOf: vi
       .fn<FileDirectory['contentOf']>()
       .mockResolvedValue(
-        Buffer.from(`${IMPORT_HEADER.join(',')}\r\nAsha Rao,1,9th,A,Meera Rao,9876500001,\r\n`),
+        Buffer.from(`${STUDENT_HEADER.join(',')}\r\nAsha Rao,1,9th,A,Meera Rao,9876500001,\r\n`),
       ),
   };
   const students = {
@@ -109,13 +168,16 @@ function build(found: ImportRunRow, locked: ImportRunRow = found) {
   const processor = new ImportProcessor(
     database as unknown as DatabaseService,
     runs as unknown as ImportRepository,
-    students as unknown as StudentService,
-    fees as unknown as FeeAccounts,
     files as unknown as FileDirectory,
-    sections as unknown as SectionDirectory,
     { record: vi.fn<AuditService['record']>() } as unknown as AuditService,
     { register: vi.fn<JobRegistry['register']>() } as unknown as JobRegistry,
     { now: () => new Date('2026-11-16T04:30:00.000Z') } as unknown as Clock,
+    new StudentImport(
+      students as unknown as StudentService,
+      fees as unknown as FeeAccounts,
+      sections as unknown as SectionDirectory,
+    ),
+    {} as StaffImport,
   );
   return { processor, runs, files, students, sections, fees };
 }
@@ -140,7 +202,8 @@ describe('ImportProcessor.run', () => {
       row({ processed_rows: 100 }),
     );
     await expect(processor.run(job, lease)).rejects.toBeInstanceOf(JobLeaseLost);
-    expect(sections.openOf).not.toHaveBeenCalled();
+    // Read once, to find the rows the file repeats; the batch read nothing.
+    expect(sections.openOf).toHaveBeenCalledTimes(1);
     expect(students.addWithin).not.toHaveBeenCalled();
     expect(runs.settle).not.toHaveBeenCalled();
   });
