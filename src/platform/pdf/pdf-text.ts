@@ -117,12 +117,18 @@ export function textWriter(document: Pdf, off: typeof FEATURES_OFF = FEATURES_OF
       );
       if (wide < width) left = x + (width - wide) / 2;
     }
+    // A line wrapped over several runs is one pdfkit line wrapper, which keeps the features object of the first run and
+    // measures every later run with it: fontkit would meet `abvm` again in a Gurmukhi or Telugu run that follows Latin.
+    // So every run is given this one object, holding that run's switches while it is measured and drawn.
+    const features: { abvm?: boolean } = {};
     runs.forEach((run, index) => {
+      delete features.abvm;
+      Object.assign(features, run.features);
       const options = {
         width,
         continued: index < runs.length - 1,
         baseline: (-HELVETICA_ASCENDER * size) / 1000,
-        features: run.features,
+        features: features as never,
       };
       document.font(run.font).fontSize(size);
       if (index === 0) document.text(run.text, left, y, options);
