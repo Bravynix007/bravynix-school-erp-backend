@@ -9,6 +9,7 @@ declare module '../../platform/database/schema.js' {
   interface Database {
     institution_price_rates: InstitutionPriceRatesTable;
     platform_dues: PlatformDuesTable;
+    platform_due_proofs: PlatformDueProofsTable;
   }
 }
 
@@ -69,4 +70,15 @@ export interface PlatformDuesTable {
   cancelled_at: Date | null;
   cancelled_by: string | null;
   cancel_reason: string | null;
+}
+
+/** The proof that a Paid due was paid (DDD 9.10): at most one for a due, replaced by removing and adding. */
+export interface PlatformDueProofsTable {
+  id: Generated<string>;
+  created_at: ColumnType<Date, never, never>;
+  created_by: ColumnType<string, string, never>;
+  society_id: ColumnType<string, string, never>;
+  institution_id: ColumnType<string, string, never>;
+  due_id: ColumnType<string, string, never>;
+  file_id: ColumnType<string, string, never>;
 }

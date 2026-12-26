@@ -404,6 +404,38 @@ describe('FileDirectory.storeMade, discard and linkTo', () => {
     });
   });
 
+  it('gives a link that shows the file and one that saves it, named with the ending of its type', async () => {
+    const { storage, directory: made6 } = world(
+      ready({ purpose: 15, object_key: KEY, content_type: 'image/jpeg' }),
+    );
+    const expiresAt = new Date(clock.now().getTime() + 300_000);
+    expect(
+      await made6.previewAndDownload(tx, 'file-1', FilePurpose.PlatformPaymentProof, 'proof-7'),
+    ).toEqual({
+      previewUrl: `https://store.test/${KEY}`,
+      downloadUrl: `https://store.test/${KEY}`,
+      contentType: 'image/jpeg',
+      expiresAt,
+    });
+    expect(storage.createDownload.mock.calls.map(([input]) => input)).toEqual(
+      [true, false].map((inline) => ({
+        key: KEY,
+        contentType: 'image/jpeg',
+        fileName: 'proof-7.jpeg',
+        expiresAt,
+        inline,
+      })),
+    );
+  });
+
+  it('gives neither link to a file that is not a Ready one of the purpose', async () => {
+    const { storage, directory: made7 } = world(ready({ purpose: 3 }));
+    expect(
+      await made7.previewAndDownload(tx, 'file-1', FilePurpose.PlatformPaymentProof, 'proof-7'),
+    ).toBeNull();
+    expect(storage.createDownload).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['not there', undefined],
     ['Pending', ready({ purpose: 8, file_status: 1 })],

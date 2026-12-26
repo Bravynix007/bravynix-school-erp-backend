@@ -4,7 +4,7 @@ import { sql, type Kysely } from 'kysely';
  * Scratch Societies for tests that need a real one to point a grant at. The
  * tenant roots force row-level security even on their owner and have no DELETE
  * policy, so writing is done as Super Admin and removing needs the force lifted
- * for the length of one transaction. Institutions, blocks, rates, dues, export runs and the sessions acting in it go with their Society.
+ * for the length of one transaction. Institutions, blocks, rates, dues and their proofs, export runs and the sessions acting in it go with their Society.
  */
 export async function createScratchSociety(db: Kysely<unknown>, id: string): Promise<void> {
   await db.transaction().execute(async (tx) => {
@@ -24,6 +24,7 @@ export async function removeScratchSocieties(
     await sql`alter table access_blocks no force row level security`.execute(tx);
     await sql`alter table institution_price_rates no force row level security`.execute(tx);
     await sql`alter table platform_dues no force row level security`.execute(tx);
+    await sql`alter table platform_due_proofs no force row level security`.execute(tx);
     await sql`alter table academic_years no force row level security`.execute(tx);
     await sql`alter table subjects no force row level security`.execute(tx);
     await sql`alter table classes no force row level security`.execute(tx);
@@ -86,6 +87,7 @@ export async function removeScratchSocieties(
     await sql`delete from auth_sessions where active_society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from role_assignments where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from access_blocks where society_id in (${sql.join(ids)})`.execute(tx);
+    await sql`delete from platform_due_proofs where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from platform_dues where society_id in (${sql.join(ids)})`.execute(tx);
     await sql`delete from institution_price_rates where society_id in (${sql.join(ids)})`.execute(
       tx,
@@ -233,6 +235,7 @@ export async function removeScratchSocieties(
     await sql`alter table classes force row level security`.execute(tx);
     await sql`alter table sections force row level security`.execute(tx);
     await sql`alter table institution_class_categories force row level security`.execute(tx);
+    await sql`alter table platform_due_proofs force row level security`.execute(tx);
     await sql`alter table platform_dues force row level security`.execute(tx);
     await sql`alter table institution_price_rates force row level security`.execute(tx);
     await sql`alter table institutions force row level security`.execute(tx);

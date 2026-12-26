@@ -241,3 +241,51 @@ describe('ScopeService.requirePlatformSociety', () => {
     expect(societyActive).not.toHaveBeenCalled();
   });
 });
+
+function withInstitution(societyId: string | undefined) {
+  const societyOfInstitution = vi
+    .fn<TenancyRepository['societyOfInstitution']>()
+    .mockResolvedValue(societyId);
+  const service = new ScopeService(
+    { societyOfInstitution } as unknown as TenancyRepository,
+    {} as unknown as GrantDirectory,
+  );
+  return { service, societyOfInstitution };
+}
+
+describe('ScopeService.requirePlatformInstitution', () => {
+  const superAdmin = principal({ roleCode: 1, societyId: null });
+
+  it('gives Super Admin the tenant of the Institution and its Society', async () => {
+    const { service, societyOfInstitution } = withInstitution('society-1');
+    expect(await service.requirePlatformInstitution(superAdmin, 'institution-1')).toEqual({
+      institutionId: 'institution-1',
+      societyId: 'society-1',
+      tenant: {
+        personId: 'person-1',
+        roleCode: 1,
+        societyId: 'society-1',
+        institutionIds: ['institution-1'],
+      },
+    });
+    expect(societyOfInstitution).toHaveBeenCalledWith(
+      { personId: 'person-1', roleCode: 1 },
+      'institution-1',
+    );
+  });
+
+  it('answers 404 for an Institution that is not there', async () => {
+    const { service } = withInstitution(undefined);
+    expect(
+      await status(() => service.requirePlatformInstitution(superAdmin, 'institution-1')),
+    ).toBe(404);
+  });
+
+  it('refuses anyone but Super Admin, before reading', async () => {
+    const { service, societyOfInstitution } = withInstitution('society-1');
+    expect(
+      await status(() => service.requirePlatformInstitution(principal(), 'institution-1')),
+    ).toBe(403);
+    expect(societyOfInstitution).not.toHaveBeenCalled();
+  });
+});

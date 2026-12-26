@@ -5,6 +5,7 @@ import {
   type AuthorStamps,
 } from '../../common/http/author-stamps.js';
 import type { InstitutionName } from '../../platform/tenancy/index.js';
+import type { ProofRecord } from './due-proofs.js';
 import type { DueRow } from './due.repository.js';
 
 /** A line of the Dues ledger (PLT-25). */
@@ -20,6 +21,14 @@ export interface DueSummary {
   dueStatus: number;
   dueDate: string | null;
   paidDate: string | null;
+}
+
+/** The proof that a due was paid: what it is and who attached it. PLT-67 gives the links to the file itself. */
+export interface DueProof {
+  contentType: string;
+  sizeBytes: number;
+  attachedAt: string;
+  attachedBy: AuthorRef;
 }
 
 /** One due in full (PLT-26, PLT-27): the frozen rate and amounts, the notes, the payment and the stamps. */
@@ -38,6 +47,8 @@ export interface DueResource extends DueSummary, AuthorStamps {
   cancelledBy: AuthorRef | null;
   cancelReason: string | null;
   version: number;
+  /** Null while none is attached. */
+  paymentProof: DueProof | null;
 }
 
 /** A line of the Owner's list (BIL-01). The invoice file arrives with the Files module (Phase 4), so it is null until then. */
@@ -105,6 +116,7 @@ export function dueResource(
   row: DueRow,
   names: ReadonlyMap<string, InstitutionName>,
   people: ReadonlyMap<string, AuthorRef>,
+  proof: ProofRecord | null,
 ): DueResource {
   return {
     ...dueSummary(row, names),
@@ -122,18 +134,25 @@ export function dueResource(
     cancelledBy: row.cancelled_by === null ? null : authorOf(row.cancelled_by, people),
     cancelReason: row.cancel_reason,
     version: row.version,
+    paymentProof: proof && {
+      contentType: proof.contentType,
+      sizeBytes: proof.sizeBytes,
+      attachedAt: proof.attachedAt.toISOString(),
+      attachedBy: authorOf(proof.attachedBy, people),
+    },
     ...authorStamps(row, people),
   };
 }
 
-/** Everyone the rows of a list name, for one lookup. */
-export function peopleOfDues(rows: readonly DueRow[]): string[] {
+/** Everyone the rows and the proof name, for one lookup. */
+export function peopleOfDues(rows: readonly DueRow[], proof?: ProofRecord | null): string[] {
   return [
-    ...new Set(
-      rows.flatMap((row) =>
+    ...new Set([
+      ...rows.flatMap((row) =>
         [row.created_by, row.updated_by, row.cancelled_by].filter((id) => id !== null),
       ),
-    ),
+      ...(proof ? [proof.attachedBy] : []),
+    ]),
   ];
 }
 

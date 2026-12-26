@@ -45,8 +45,9 @@ export class PlatformExportTables implements OnModuleInit {
         {
           table: 'files',
           purge: 'delete',
-          // Earlier exports are not part of the Institution's data.
-          rows: (scope) => sql<boolean>`institution_id = ${scope.institutionId} and purpose <> 13`,
+          // Earlier exports are not part of the Institution's data, and the proofs of its platform payments are BravyNix's.
+          rows: (scope) =>
+            sql<boolean>`institution_id = ${scope.institutionId} and purpose not in (13, 15)`,
           omit: ['storage_bucket', 'object_key'],
         },
         {

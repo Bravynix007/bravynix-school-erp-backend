@@ -4,7 +4,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { FixedClock } from '../../common/time/clock.js';
 import type { AuditService } from '../audit/index.js';
 import type { DatabaseService, Tx } from '../database/index.js';
-import type { ScopeService } from '../tenancy/index.js';
+import type { ScopeService, SocietyDeletionRecords } from '../tenancy/index.js';
 import type { FileReaders } from './file-readers.js';
 import type { FilesRepository, FileRow } from './files.repository.js';
 import { FilesService } from './files.service.js';
@@ -105,6 +105,16 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
   const requirePlatformSociety = vi
     .fn<ScopeService['requirePlatformSociety']>()
     .mockResolvedValue(platformTenant);
+  const requirePlatformInstitution = vi
+    .fn<ScopeService['requirePlatformInstitution']>()
+    .mockResolvedValue({
+      institutionId: 'institution-1',
+      societyId: 'society-1',
+      tenant: platformTenant,
+    });
+  const holdBeforePurge = vi
+    .fn<SocietyDeletionRecords['holdBeforePurge']>()
+    .mockResolvedValue(true);
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const store = vi.fn<ObjectStorage['store']>().mockResolvedValue(undefined);
   const fetchImage = vi.fn<ImageFetcher['fetch']>();
@@ -115,12 +125,18 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
     { transaction } as unknown as DatabaseService,
     { find, insert, settlePending } as unknown as FilesRepository,
     { read, remove, store, createUpload, createDownload, publicUrl } as unknown as ObjectStorage,
-    { requireInstitution, forPrincipal, requirePlatformSociety } as unknown as ScopeService,
+    {
+      requireInstitution,
+      forPrincipal,
+      requirePlatformSociety,
+      requirePlatformInstitution,
+    } as unknown as ScopeService,
     { record } as unknown as AuditService,
     clock,
     { mayOpen, parentTenant } as unknown as FileReaders,
     { fetch: fetchImage } as unknown as ImageFetcher,
     new ImportLimiter(clock),
+    { holdBeforePurge } as unknown as SocietyDeletionRecords,
   );
   return {
     service,
@@ -136,6 +152,8 @@ function build(stored: FileRow | null = file(), bytes: Buffer | null = JPEG) {
     fetchImage,
     requireInstitution,
     requirePlatformSociety,
+    requirePlatformInstitution,
+    holdBeforePurge,
     platformTenant,
     record,
     mayOpen,
@@ -155,6 +173,7 @@ const request = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const proof = () => request({ purpose: 15, contentType: 'application/pdf' }) as never;
 const superAdmin = () => admin({ personId: 'sa-1', roleCode: 1, societyId: null });
 const societyLogo = (overrides: Record<string, unknown> = {}) => {
   const { institutionId: _left, ...body } = request({ purpose: 1, ...overrides });
@@ -357,6 +376,46 @@ describe('FilesService', () => {
           t.service.requestUpload(admin({ roleCode: 4 }), request({ purpose: 2 }) as never),
         ),
       ).toMatchObject({ status: 403 });
+    });
+  });
+
+  describe('requestUpload of a platform payment proof (FIL-01, purpose 15)', () => {
+    it('puts it privately under the Institution Super Admin names, with no name kept', async () => {
+      const t = build();
+      await t.service.requestUpload(superAdmin(), proof());
+      expect(t.requirePlatformInstitution).toHaveBeenCalledWith(superAdmin(), 'institution-1');
+      expect(t.requireInstitution).not.toHaveBeenCalled();
+      expect(t.holdBeforePurge).toHaveBeenCalledWith(expect.anything(), 'society-1');
+      expect(t.transaction).toHaveBeenCalledWith(t.platformTenant, expect.any(Function));
+      const [, row] = t.insert.mock.calls[0]!;
+      expect(row).toMatchObject({
+        institution_id: 'institution-1',
+        storage_bucket: 1,
+        purpose: 15,
+        original_filename: null,
+      });
+      expect(row.object_key).toMatch(/^society-1\/institution-1\/15\/[\w-]+$/);
+    });
+
+    it('is 409 once the Society’s data is being deleted, and nothing is stored', async () => {
+      const t = build();
+      t.holdBeforePurge.mockResolvedValue(false);
+      await expect(t.service.requestUpload(superAdmin(), proof())).rejects.toMatchObject({
+        code: 'INVALID_STATE',
+      });
+      expect(t.insert).not.toHaveBeenCalled();
+      expect(t.createUpload).not.toHaveBeenCalled();
+    });
+
+    it('is Super Admin’s alone: an Owner or Admin gets 403 before anything is read', async () => {
+      const t = build();
+      for (const roleCode of [2, 3] as const) {
+        await expect(t.service.requestUpload(admin({ roleCode }), proof())).rejects.toMatchObject({
+          code: 'FORBIDDEN',
+        });
+      }
+      expect(t.requirePlatformInstitution).not.toHaveBeenCalled();
+      expect(t.requireInstitution).not.toHaveBeenCalled();
     });
   });
 

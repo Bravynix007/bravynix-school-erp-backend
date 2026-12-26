@@ -1,7 +1,7 @@
 import Busboy from 'busboy';
 import type { NextFunction, Request, Response } from 'express';
 import { sniffImageType } from './file-signature.js';
-import { PUBLIC_KEY_PREFIX, attachmentDisposition } from './object-storage.js';
+import { PUBLIC_KEY_PREFIX, contentDisposition } from './object-storage.js';
 import {
   LOCAL_STORAGE_PATH,
   type LocalGrant,
@@ -100,7 +100,7 @@ function servePublic(
 
 /**
  * The address the local driver hands out, standing in for S3 (API design 15.1): `POST` takes one multipart
- * file the way a presigned POST does, `GET` serves one object as an attachment. It runs as plain middleware,
+ * file the way a presigned POST does, `GET` serves one object as an attachment, or in place for a preview. It runs as plain middleware,
  * outside the API's guards and envelope, because the real store has none of them either: the signed address
  * is the only permission.
  */
@@ -118,11 +118,16 @@ export function localStorageMiddleware(storage: LocalObjectStorage) {
       sendOrFail(response, async () => {
         const bytes = await storage.read(grant.key);
         if (!bytes) return refuse(response, 404, 'NOT_FOUND');
+        if (grant.inline) {
+          // A preview is shown inside the console, which is another origin; the real store sends neither header.
+          response.removeHeader('X-Frame-Options');
+          response.removeHeader('Content-Security-Policy');
+        }
         response
           .status(200)
           .set({
             'Content-Type': grant.contentType,
-            'Content-Disposition': attachmentDisposition(grant.fileName),
+            'Content-Disposition': contentDisposition(grant.fileName, grant.inline),
             'Cache-Control': 'private, no-store',
           })
           .end(bytes);

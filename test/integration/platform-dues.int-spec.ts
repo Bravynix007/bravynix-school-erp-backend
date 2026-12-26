@@ -343,6 +343,7 @@ describe('PLT-24 to PLT-30 platform dues (PRD 9.3, API design 10.22)', () => {
         dueDate: '2026-05-15',
         dueStatus: 1,
         paidDate: null,
+        paymentProof: null,
         paymentMode: null,
         paymentReference: null,
         cancelledAt: null,

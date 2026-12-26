@@ -38,6 +38,11 @@ export function requireDue(status: number): void {
   if (status !== DueStatus.Due) throw AppException.conflict(ErrorCode.INVALID_STATE);
 }
 
+/** A proof is of money that arrived, so only a Paid due takes one, else 409 `INVALID_STATE`. */
+export function requirePaid(status: number): void {
+  if (status !== DueStatus.Paid) throw AppException.conflict(ErrorCode.INVALID_STATE);
+}
+
 /** Money cannot have arrived tomorrow: the paid date is today (India) or earlier, else 400 on `paidDate`. */
 export function requirePaidByToday(paidDate: string, today: string): void {
   if (paidDate > today) {

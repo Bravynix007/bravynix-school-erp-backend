@@ -4,7 +4,7 @@ import { AuditService } from '../../src/platform/audit/index.js';
 import { DatabaseService, type TenantContext } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
-import { writeAcademicSeed } from '../../src/seeds/academic-seed.js';
+import { clearScope, scopeTo, writeAcademicSeed } from '../../src/seeds/academic-seed.js';
 import { writeAiSeed } from '../../src/seeds/ai-seed.js';
 import { writeAdsSeed } from '../../src/seeds/ads-seed.js';
 import { writeAdmissionsSeed } from '../../src/seeds/admissions-seed.js';
@@ -97,7 +97,7 @@ const tenantTables = async () => {
         and a.attname = 'institution_id' and not a.attisdropped) as "hasInstitution"
     from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
-      and c.relname <> all (array['role_assignments', 'auth_sessions', 'access_blocks', 'institution_price_rates', 'platform_dues', 'export_runs', 'number_sequences', 'ai_chat_messages', 'ai_usage_events', 'ai_question_reservations', 'ai_cap_notices'])
+      and c.relname <> all (array['role_assignments', 'auth_sessions', 'access_blocks', 'institution_price_rates', 'platform_dues', 'platform_due_proofs', 'export_runs', 'number_sequences', 'ai_chat_messages', 'ai_usage_events', 'ai_question_reservations', 'ai_cap_notices'])
       and (c.relname = 'societies' or exists (
         select 1 from pg_attribute a where a.attrelid = c.oid
           and a.attname ~ '(^|_)(society|institution)_id$' and not a.attisdropped))
@@ -451,6 +451,66 @@ describe('tenant isolation', () => {
           await sql`delete from platform_dues where invoice_no like 'ISO/%'`.execute(tx);
           await sql`alter table platform_dues force row level security`.execute(tx);
         });
+      }
+    });
+
+    // Proofs of payment are BravyNix's own (migration 0092): one Paid due with a proof in each world, and only Super
+    // Admin reads either row or its file.
+    it('shows Super Admin every payment proof and its file, and an Owner, an admin or a request with no tenant none', async () => {
+      const remove = () =>
+        ownerDb.transaction().execute(async (tx) => {
+          await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+          await sql`alter table platform_dues no force row level security`.execute(tx);
+          await sql`delete from platform_due_proofs where due_id in
+            (select id from platform_dues where invoice_no like 'ISO/%')`.execute(tx);
+          await sql`delete from files where purpose = 15 and object_key like 'iso/%'`.execute(tx);
+          await sql`delete from platform_dues where invoice_no like 'ISO/%'`.execute(tx);
+          await sql`alter table platform_dues force row level security`.execute(tx);
+        });
+      await remove();
+      await ownerDb.transaction().execute(async (tx) => {
+        await sql`select set_config('app.role_code', '1', true)`.execute(tx);
+        for (const [n, institution] of [a1, b1].entries()) {
+          await dueOf(institution, n).execute(tx);
+          await scopeTo(tx, institution.id, 'payment proof');
+          await sql`
+            update platform_dues set due_status = 2, paid_date = '2026-05-01', payment_mode = 1
+             where invoice_no = ${`ISO/${n}`}
+          `.execute(tx);
+          // A statement of its own: the insert policy has to see the due already Paid.
+          await sql`
+            with proof as (
+              insert into files (society_id, institution_id, storage_bucket, object_key, purpose, content_type, size_bytes)
+              select society_id, institution_id, 1, ${`iso/${n}`}, 15, 'application/pdf', 1
+                from platform_dues where invoice_no = ${`ISO/${n}`}
+              returning id
+            )
+            insert into platform_due_proofs (society_id, institution_id, due_id, file_id, created_by)
+            select d.society_id, d.institution_id, d.id, proof.id, ${personaByKey('SA1').id}
+              from platform_dues d, proof where d.invoice_no = ${`ISO/${n}`}
+          `.execute(tx);
+        }
+        await clearScope(tx);
+      });
+      try {
+        const seen = async (tenant: TenantContext) => ({
+          proofs: (await visible('platform_due_proofs', tenant)).map((row) => row.institution_id),
+          files: (await visible('files', tenant))
+            .filter((row) => String(row.purpose) === '15')
+            .map((row) => row.institution_id),
+        });
+        const all = await seen({ roleCode: 1 });
+        expect(all.proofs.toSorted()).toEqual([a1.id, b1.id].toSorted());
+        expect(all.files.toSorted()).toEqual([a1.id, b1.id].toSorted());
+        for (const tenant of [
+          { societyId: socA.id, roleCode: 2, institutionIds: [a1.id, a2.id] },
+          { societyId: socA.id, roleCode: 3, institutionIds: [a1.id] },
+          {},
+        ]) {
+          expect(await seen(tenant)).toEqual({ proofs: [], files: [] });
+        }
+      } finally {
+        await remove();
       }
     });
 

@@ -92,6 +92,19 @@ describe('R2ObjectStorage', () => {
     expect(address.searchParams.get('X-Amz-Expires')).toBe('300');
   });
 
+  it('createDownload with inline lets the browser show the file, and keeps the name for saving it', async () => {
+    const { url } = await storage.createDownload({
+      key: PRIVATE_KEY,
+      contentType: 'application/pdf',
+      fileName: 'proof.pdf',
+      expiresAt: in5Minutes(),
+      inline: true,
+    });
+    expect(new URL(url).searchParams.get('response-content-disposition')).toBe(
+      'inline; filename="proof.pdf"',
+    );
+  });
+
   it('publicUrl is the public address and the key', () => {
     expect(storage.publicUrl(PUBLIC_KEY)).toBe(`https://cdn.example.test/${PUBLIC_KEY}`);
   });

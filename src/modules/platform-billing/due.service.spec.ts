@@ -19,6 +19,7 @@ import type {
 } from '../../platform/tenancy/index.js';
 import type { ListDuesQueryDto, MarkDuePaidDto, RaiseDueDto, UpdateDueDto } from './due.dto.js';
 import type { DueRepository, DueRow, NewDue } from './due.repository.js';
+import type { DueProofs } from './due-proofs.js';
 import { DueService } from './due.service.js';
 import type { Notifications } from '../../platform/notifications/index.js';
 import type { PriceRateRepository, PriceRateRow } from './price-rate.repository.js';
@@ -163,6 +164,8 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
   const owners = vi.fn<GrantDirectory['societyOwners']>().mockResolvedValue([] as Owner[]);
   const send = vi.fn<BackgroundMailer['send']>();
   const notify = vi.fn<Notifications['notify']>().mockResolvedValue('job-1');
+  const setProof = vi.fn<DueProofs['set']>().mockResolvedValue(undefined);
+  const viewProof = vi.fn<DueProofs['view']>().mockResolvedValue(null);
   const service = new DueService(
     { transaction } as unknown as DatabaseService,
     { insert, find, update, page } as unknown as DueRepository,
@@ -175,6 +178,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     { societyOwners: owners } as unknown as GrantDirectory,
     { send } as unknown as BackgroundMailer,
     { notify } as unknown as Notifications,
+    { set: setProof, view: viewProof } as unknown as DueProofs,
     new FixedClock(now),
   );
   return {
@@ -192,6 +196,9 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     send,
     notify,
     nextPlatformInvoice,
+    setProof,
+    viewProof,
+    describe,
   };
 }
 
@@ -538,6 +545,50 @@ describe('DueService', () => {
       });
     });
   });
+  describe('the proof of a payment', () => {
+    it('is shown on the due, with who attached it looked up', async () => {
+      const t = arrangeDue(stored({ due_status: 2 }));
+      t.viewProof.mockResolvedValue({
+        contentType: 'application/pdf',
+        sizeBytes: 900,
+        attachedAt: new Date(now),
+        attachedBy: 'admin-2',
+      });
+      const due = await t.service.get(admin, 'due-1');
+      expect(due.paymentProof).toEqual({
+        contentType: 'application/pdf',
+        sizeBytes: 900,
+        attachedAt: now,
+        attachedBy: expect.objectContaining({ id: 'admin-2' }),
+      });
+      expect(t.describe.mock.calls.at(-1)![0]).toContain('admin-2');
+    });
+
+    it('is attached by mark paid to the due as written, after it', async () => {
+      const t = arrangeDue(stored(), { due_status: 2, version: 2 });
+      await t.service.markPaid(admin, 'due-1', paid({ proofFileId: 'file-1' }));
+      expect(t.setProof).toHaveBeenCalledWith(
+        tx,
+        admin,
+        expect.objectContaining({ due_status: 2 }),
+        'file-1',
+        'proofFileId',
+      );
+      expect(t.update.mock.invocationCallOrder[0]).toBeLessThan(
+        t.setProof.mock.invocationCallOrder[0]!,
+      );
+    });
+
+    it.each([[undefined], [null]])(
+      'is left alone by mark paid with %s for a file',
+      async (value) => {
+        const t = arrangeDue(stored(), { due_status: 2 });
+        await t.service.markPaid(admin, 'due-1', paid({ proofFileId: value }));
+        expect(t.setProof).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe('the lifecycle (PLT-28 to PLT-30)', () => {
     describe('shared rules', () => {
       it.each([

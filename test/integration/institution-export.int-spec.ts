@@ -464,12 +464,15 @@ describe('full Institution export', () => {
     });
 
     it('lists the files by name without their keys, and the audit trail without addresses', async () => {
+      // BravyNix's proof of a platform payment is filed under the Institution, and is not its data.
+      const proof = await kit.readyFile(admin, first, { purpose: 15 });
       const files = await unzip((await exported(first)).id);
       const list = table(files, 'files');
       expect(list.header).toEqual(expect.arrayContaining(['id', 'purpose', 'original_filename']));
       expect(list.header).not.toContain('object_key');
       expect(list.header).not.toContain('storage_bucket');
       expect(list.rows.map((r) => r['purpose'])).not.toContain('13');
+      expect(list.rows.map((r) => r['id'])).not.toContain(proof);
       const trail = table(files, 'audit_logs');
       expect(trail.header).not.toContain('ip_address');
       expect(trail.header).not.toContain('user_agent');

@@ -19,6 +19,14 @@ import { ObjectStorage, type DownloadTicket } from './object-storage.js';
 
 const READY = 2;
 
+/** A picture or PDF to look at and to keep, both links good until `expiresAt`. */
+export interface FileLinks {
+  previewUrl: string;
+  downloadUrl: string;
+  contentType: string;
+  expiresAt: Date;
+}
+
 /** What a list shows of a private file: never its key or bucket (API design 7.3). */
 export interface FileBrief {
   id: string;
@@ -170,21 +178,44 @@ export class FileDirectory {
    * module has already checked who may see the record. `null` when the file is gone, is not Ready or is another purpose.
    */
   async linkTo(tx: Tx, fileId: string, purpose: FilePurpose): Promise<DownloadTicket | null> {
-    const file = await this.files.find(tx, fileId);
-    if (
-      !file ||
-      file.file_status !== READY ||
-      file.purpose !== purpose ||
-      isDue(file, this.clock.now())
-    ) {
-      return null;
-    }
+    const file = await this.readyFile(tx, fileId, purpose);
+    if (!file) return null;
     return this.storage.createDownload({
       key: file.object_key,
       contentType: file.content_type,
       fileName: file.original_filename,
       expiresAt: new Date(this.clock.now().getTime() + TICKET_SECONDS * 1000),
     });
+  }
+
+  /**
+   * Two five-minute links to a Ready picture or PDF of the purpose, for the module that owns the record that points at
+   * it: one shows it in the browser, one saves it as `name` with the ending of its type. `null` as `linkTo`.
+   */
+  async previewAndDownload(
+    tx: Tx,
+    fileId: string,
+    purpose: FilePurpose,
+    name: string,
+  ): Promise<FileLinks | null> {
+    const file = await this.readyFile(tx, fileId, purpose);
+    if (!file) return null;
+    const expiresAt = new Date(this.clock.now().getTime() + TICKET_SECONDS * 1000);
+    const link = (inline: boolean) =>
+      this.storage.createDownload({
+        key: file.object_key,
+        contentType: file.content_type,
+        fileName: `${name}.${file.content_type.split('/')[1]!}`,
+        expiresAt,
+        inline,
+      });
+    const [preview, download] = await Promise.all([link(true), link(false)]);
+    return {
+      previewUrl: preview.url,
+      downloadUrl: download.url,
+      contentType: file.content_type,
+      expiresAt,
+    };
   }
 
   /** The files the caller can see among `ids`, by ID. */
@@ -201,5 +232,16 @@ export class FileDirectory {
         },
       ]),
     );
+  }
+
+  /** The file, if the caller sees it, and it is a Ready file of the purpose that is not on its way out. */
+  private async readyFile(tx: Tx, fileId: string, purpose: FilePurpose) {
+    const file = await this.files.find(tx, fileId);
+    return file &&
+      file.file_status === READY &&
+      file.purpose === purpose &&
+      !isDue(file, this.clock.now())
+      ? file
+      : undefined;
   }
 }

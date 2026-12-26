@@ -99,7 +99,7 @@ describe('AuditLogService.list (AUD-01)', () => {
       action: 'x.y',
       entityType: 't',
       entityId: 'e',
-      withoutEntityTypes: ['export_run'],
+      withoutEntityTypes: ['export_run', 'platform_due_proof'],
       from: new Date('2026-12-04T18:30:00.000Z'),
       until: new Date('2026-12-05T18:30:00.000Z'),
     });

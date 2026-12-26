@@ -5,6 +5,7 @@ import {
   PAYMENT_MODES,
   rateAtPeriodStart,
   requireDue,
+  requirePaid,
   requireNotes,
   requirePaidByToday,
   requirePeriod,
@@ -144,6 +145,20 @@ describe('requireDue', () => {
     const error = refusal(() => requireDue(status));
     expect([error.status, error.code]).toEqual([409, 'INVALID_STATE']);
   });
+});
+
+describe('requirePaid', () => {
+  it('lets a Paid due take a proof', () => {
+    expect(() => requirePaid(2)).not.toThrow();
+  });
+
+  it.each([0, 1])(
+    'refuses status %i, which has no payment to prove, with 409 INVALID_STATE',
+    (status) => {
+      const error = refusal(() => requirePaid(status));
+      expect([error.status, error.code]).toEqual([409, 'INVALID_STATE']);
+    },
+  );
 });
 
 describe('requirePaidByToday', () => {

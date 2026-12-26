@@ -9,7 +9,7 @@ import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditService } from '../audit/index.js';
 import { DatabaseService, type TenantContext } from '../database/index.js';
-import { ScopeService } from '../tenancy/index.js';
+import { ScopeService, SocietyDeletionRecords } from '../tenancy/index.js';
 import { FileReaders } from './file-readers.js';
 import { matchesDeclaredType } from './file-signature.js';
 import {
@@ -82,12 +82,14 @@ export class FilesService {
     private readonly readers: FileReaders,
     private readonly fetcher: ImageFetcher,
     private readonly importLimit: ImportLimiter,
+    private readonly deletions: SocietyDeletionRecords,
   ) {}
 
   /**
    * FIL-01: 413 over 5 MB, 415 for a type the purpose does not take, 403 for a role the purpose does not allow. A file is
    * for an Institution in scope; a Society's logo is for the Society that Super Admin names (404 for one that is not
-   * there or not active).
+   * there or not active), and the proof of a platform payment for any Institution Super Admin names (404 for one that
+   * is not there, 409 `INVALID_STATE` once its Society's data is being deleted).
    */
   async requestUpload(principal: Principal, body: RequestUploadDto): Promise<UploadGrant> {
     const rule = PURPOSES[body.purpose as FilePurpose];
@@ -105,8 +107,15 @@ export class FilesService {
     // A public file sits under `public/`, which is how the store tells it from the private ones.
     // A Society's own file has no Institution in its key (DDD 16.1: `{society}/{institution or _society}/...`).
     const key = `${rule.isPublic ? PUBLIC_KEY_PREFIX : ''}${context.societyId}/${context.institutionId ?? SOCIETY_KEY_PART}/${body.purpose}/${newId()}`;
-    const file = await this.database.transaction(context.tenant, (tx) =>
-      this.files.insert(tx, {
+    const file = await this.database.transaction(context.tenant, async (tx) => {
+      // A Society whose purge has begun takes no new proof: its files are being removed.
+      if (
+        body.purpose === FilePurpose.PlatformPaymentProof &&
+        !(await this.deletions.holdBeforePurge(tx, context.societyId))
+      ) {
+        throw AppException.conflict(ErrorCode.INVALID_STATE);
+      }
+      return this.files.insert(tx, {
         id: newId(),
         created_by: principal.personId,
         society_id: context.societyId,
@@ -118,8 +127,8 @@ export class FilesService {
         size_bytes: body.sizeBytes,
         original_filename: rule.keepsName ? plainName(body.fileName) : null,
         delete_after: new Date(now.getTime() + PENDING_HOURS * 3_600_000),
-      }),
-    );
+      });
+    });
     const upload = await this.storage.createUpload({
       key,
       contentType: body.contentType,
@@ -274,7 +283,10 @@ export class FilesService {
     });
   }
 
-  /** Where an upload belongs: the Society for its logo (purpose 1), otherwise an Institution in scope. */
+  /**
+   * Where an upload belongs: the Society for its logo (purpose 1), otherwise an Institution, which for a platform
+   * payment proof (purpose 15) Super Admin names and for the rest is one in scope.
+   */
   private async uploadTarget(principal: Principal, body: RequestUploadDto): Promise<UploadTarget> {
     const [wanted, unwanted] =
       body.purpose === FilePurpose.SocietyLogo
@@ -292,7 +304,9 @@ export class FilesService {
       const tenant = await this.scope.requirePlatformSociety(principal, id);
       return { societyId: id, institutionId: null, tenant };
     }
-    return this.scope.requireInstitution(principal, id);
+    return body.purpose === FilePurpose.PlatformPaymentProof
+      ? this.scope.requirePlatformInstitution(principal, id)
+      : this.scope.requireInstitution(principal, id);
   }
 
   private publicUrlOf(file: FileRow): string | undefined {

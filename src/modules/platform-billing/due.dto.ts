@@ -138,6 +138,26 @@ export class MarkDuePaidDto extends VersionDto {
   @IsString()
   @Length(1, 100)
   paymentReference?: string | null;
+
+  @ApiPropertyOptional({
+    nullable: true,
+    format: 'uuid',
+    description:
+      'A Ready file of purpose 15 uploaded for the Institution: the proof of the payment',
+  })
+  @IsOptional()
+  @IsUUID()
+  proofFileId?: string | null;
+}
+
+/** PLT-65 body: the proof of a Paid due, in place of any it has. */
+export class AttachDueProofDto {
+  @ApiProperty({
+    format: 'uuid',
+    description: 'A Ready file of purpose 15 uploaded for the Institution',
+  })
+  @IsUUID()
+  fileId!: string;
 }
 
 /** PLT-24 query: the period to prefill a due for. Query values are strings. */
