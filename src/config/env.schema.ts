@@ -147,7 +147,7 @@ export const envSchema = z
     AI_DRIVER: z.enum(['fake', 'gemini']).default('fake'),
     /** The Gemini key. Only in the secret store of the deployment, never in the repository or the app (SDD 13.6). */
     GEMINI_API_KEY: z.string().min(1).optional(),
-    AI_MODEL: z.string().min(1).default('gemini-2.5-flash'),
+    AI_MODEL: z.string().min(1).default('gemini-3.5-flash-lite'),
     /** How long one answer may take before the question is given up (API design 10.24: 25 seconds). */
     AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(25000),
     /** Questions a month for an Institution that has no cap of its own (PRD decision 39). */
