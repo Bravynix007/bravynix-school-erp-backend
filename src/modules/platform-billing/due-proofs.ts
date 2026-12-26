@@ -9,6 +9,7 @@ import { FileDirectory, FilePurpose, type FileLinks } from '../../platform/files
 import { SocietyDeletionRecords } from '../../platform/tenancy/index.js';
 import { DueProofRepository, type DueProofRow } from './due-proof.repository.js';
 import type { DueRow } from './due.repository.js';
+import { dueFileName } from './due.rules.js';
 
 /** The unique key by which a file proves one due (migration 0092). */
 const ONE_DUE_PER_FILE = 'uq_platform_due_proofs_file';
@@ -156,7 +157,7 @@ export class DueProofs {
       tx,
       proof.file_id,
       FilePurpose.PlatformPaymentProof,
-      `payment-proof-${due.invoice_no}`,
+      dueFileName('payment-proof', due.invoice_no),
     );
     if (!links) throw AppException.notFound();
     return links;

@@ -273,7 +273,7 @@ describe('DueProofs.clear and links', () => {
       tx,
       'file-1',
       15,
-      'payment-proof-BNX/FY2026-27/0007',
+      'payment-proof-BNX-FY2026-27-0007',
     );
     expect(t.record).toHaveBeenCalledWith(tx, entry('platform_due_proof.open', {}));
     expect(t.discard).not.toHaveBeenCalled();

@@ -11,6 +11,7 @@ import { personaByKey } from '../../src/seeds/two-worlds.js';
 import { superAdminToken } from '../support/admin-token.js';
 import { apiCaller } from '../support/api.js';
 import { readAuditRows } from '../support/audit-rows.js';
+import { clearBlocks, setBlock } from '../support/blocks.js';
 import { FixtureModule } from '../support/fixture.module.js';
 import { clearLoginState } from '../support/login-state.js';
 import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtures.js';
@@ -214,14 +215,14 @@ describe('the proof of a platform payment', () => {
       expect(answer.headers['content-type']).toContain('application/pdf');
     }
     expect(preview.headers['content-disposition']).toMatch(
-      /^inline; filename="payment-proof-[\w.\- ]+\.pdf"$/,
+      /^inline; filename="payment-proof-BNX-[\w-]+\.pdf"$/,
     );
     // The console shows the preview in a frame of its own page.
     expect(preview.headers['x-frame-options']).toBeUndefined();
     expect(preview.headers['content-security-policy']).toBeUndefined();
     expect(download.headers['content-security-policy']).toBeDefined();
     expect(download.headers['content-disposition']).toMatch(
-      /^attachment; filename="payment-proof-[\w.\- ]+\.pdf"$/,
+      /^attachment; filename="payment-proof-BNX-[\w-]+\.pdf"$/,
     );
     expect(download.headers['x-frame-options']).toBe('DENY');
     expect((await auditOf(id)).map((entry) => entry.action).toSorted()).toEqual([
@@ -494,6 +495,18 @@ describe('the proof of a platform payment', () => {
       }));
     expect(await read(2)).toEqual({ file: [{ id: fileId }], proofs: [{ file_id: fileId }] });
     expect(await read(3)).toEqual({ file: [], proofs: [] });
+    // The Owner of another Society, even one that names this school.
+    const otherSociety = await kit.society(admin);
+    const other = await fixtures.owner(otherSociety);
+    expect(
+      await database.transaction(
+        schoolTenant(other.person, otherSociety, first, 2),
+        async (tx) => ({
+          file: await tx.selectFrom('files').select('id').where('id', '=', fileId).execute(),
+          proofs: await tx.selectFrom('platform_due_proofs').select('file_id').execute(),
+        }),
+      ),
+    ).toEqual({ file: [], proofs: [] });
 
     const changed = await database.transaction(
       schoolTenant(owner.person, societyId, first, 2),
@@ -513,6 +526,16 @@ describe('the proof of a platform payment', () => {
       }),
     );
     expect(changed).toEqual({ file: [], hidden: [], dropped: [] });
+  });
+
+  it('is still opened by the Owners while they are blocked', async () => {
+    const id = await paid();
+    expect((await attach(id, await proofFile())).status).toBe(200);
+    expect((await show(id, true)).status).toBe(200);
+    await setBlock(ownerDb, societyId, null, 1, true);
+    expect(await offered(id)).toBe(true);
+    expect((await ownerLinks(id)).status).toBe(200);
+    await clearBlocks(ownerDb);
   });
 
   it('is still opened by the Owners once the Institution is deactivated', async () => {
