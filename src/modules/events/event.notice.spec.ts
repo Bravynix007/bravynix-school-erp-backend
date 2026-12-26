@@ -43,6 +43,16 @@ describe('eventNotice', () => {
     });
   });
 
+  it.each([
+    ['created', 'Holiday: '],
+    ['updated', 'Updated: '],
+    ['cancelled', 'Holiday cancelled: '],
+  ] as const)('shortens the longest title of an event to fit when %s', (kind, lead) => {
+    const event = { ...row, is_holiday: true, title: 'a'.repeat(150) };
+    const notice = eventNotice(event, kind, ['a']);
+    expect(notice.title).toBe(`${lead}${'a'.repeat(149 - lead.length)}…`);
+  });
+
   it('says one day once, and the place when there is one', () => {
     const notice = eventNotice(
       { ...row, end_date: row.start_date, venue: 'Main Hall' },
@@ -79,5 +89,20 @@ describe('eventNotice', () => {
     expect(JSON.stringify({ title: notice.title, body: notice.body })).not.toMatch(
       /inst-1|society-1|Prizes/,
     );
+  });
+
+  it('tells a cancelled holiday under its own key, with its days and no screen to open', () => {
+    const notice = eventNotice(
+      { ...row, version: 4, is_holiday: true, venue: 'Main Hall' },
+      'cancelled',
+      ['a'],
+    );
+    expect(notice).toMatchObject({
+      sourceKey: 'event:event-1:v4:cancelled',
+      occurredAt: row.updated_at,
+      title: 'Holiday cancelled: Annual Day',
+      body: 'The holiday on 22 Dec 2026 to 24 Dec 2026 is cancelled for your child.',
+      target: null,
+    });
   });
 });

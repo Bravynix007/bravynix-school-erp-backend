@@ -79,6 +79,16 @@ describe('ClassDirectory.ofPredefined', () => {
   });
 });
 
+describe('ClassDirectory.predefinedOf', () => {
+  it('gives the predefined class of each class', async () => {
+    const made = new Map([['class-1', 'p-1']]);
+    const predefinedIdsOf = vi.fn<ClassRepository['predefinedIdsOf']>().mockResolvedValue(made);
+    const directory = new ClassDirectory({ predefinedIdsOf } as unknown as ClassRepository);
+    expect(await directory.predefinedOf(tx, ['class-1'])).toBe(made);
+    expect(predefinedIdsOf).toHaveBeenCalledWith(tx, ['class-1']);
+  });
+});
+
 const findClass = (found?: { institution_id: string; display_name: string }) => {
   const read = vi.fn<ClassRepository['find']>().mockResolvedValue(found as never);
   return { directory: new ClassDirectory({ find: read } as unknown as ClassRepository), read };

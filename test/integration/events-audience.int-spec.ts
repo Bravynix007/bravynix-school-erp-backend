@@ -1,4 +1,4 @@
-import { Kysely, PostgresDialect } from 'kysely';
+import { Kysely, PostgresDialect, sql } from 'kysely';
 import { DatabaseService } from '../../src/platform/database/index.js';
 import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
@@ -76,6 +76,8 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
   let second: string;
   let classTen: string;
   let classNine: string;
+  /** A predefined class the first school has made no class from. */
+  let classEight: string;
   /** The parents of the student in class 10, of the one in class 9, of the second Institution's, and of a stranger's. */
   const parents: Record<'ten' | 'nine' | 'second' | 'both' | 'stranger', string> = {
     ten: '',
@@ -115,6 +117,11 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
     while (await runner.runNext()) {
       // the worker drains the queue
     }
+  };
+  /** Sends a change to an event as the Owner and lets the worker tell people of it. */
+  const changeEvent = async (path: string, send: object, method: 'patch' | 'post' = 'patch') => {
+    succeeded(await api(method, `/v1/events/${path}`, owner.token, send), 200, 'change');
+    await drain();
   };
   const inbox = async (token: string) => {
     const tabs = await Promise.all(
@@ -205,6 +212,7 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
     classTen = predefinedTen;
     const [placeNine, predefinedNine] = await placeIn(first, 'C09', placeTen.academicYearId);
     classNine = predefinedNine;
+    classEight = predefined.find((c) => c.code === 'C08')!.id;
     const [placeSecond] = await placeIn(second, 'C09');
     parents.ten = mail();
     parents.nine = mail();
@@ -405,6 +413,114 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
       expect((await inbox(tokens.teacher!)).length).toBe(before);
     });
 
+    /** A holiday some weeks ahead, so it is not over whenever the test runs. */
+    const ahead = { startDate: '2027-01-14', endDate: '2027-01-14', durationLabel: '1 Day' };
+    it('tells the parents of a class taken off a holiday that it is cancelled, and the others of the update', async () => {
+      const made = await create(
+        holiday({ ...ahead, title: 'Sports', holidayPredefinedClassIds: [classTen, classNine] }),
+      );
+      await changeEvent(made.id, { version: 1, holidayPredefinedClassIds: [classTen] });
+      expect(await reached('Holiday cancelled: Sports')).toEqual(['parent-both', 'parent-nine']);
+      expect(await reached('Updated: Sports')).toEqual(['firstAdmin', 'parent-ten', 'teacher']);
+      const [item] = (await inbox(tokens['parent-nine']!)).filter((i) =>
+        i.title.startsWith('Holiday cancelled'),
+      );
+      expect(item).toMatchObject({
+        body: 'The holiday on 14 Jan 2027 is cancelled for your child.',
+        category: 3,
+        target: null,
+      });
+    });
+
+    it('names the holiday as the parents knew it when its title, days and classes change at once', async () => {
+      const made = await create(
+        holiday({ ...ahead, title: 'Sports', holidayPredefinedClassIds: [classTen, classNine] }),
+      );
+      await changeEvent(made.id, {
+        version: 1,
+        title: 'Games',
+        startDate: '2027-01-21',
+        endDate: '2027-01-21',
+        holidayPredefinedClassIds: [classTen],
+      });
+      expect(await reached('Holiday cancelled: Games')).toEqual([]);
+      const [item] = (await inbox(tokens['parent-nine']!)).filter((i) =>
+        i.title.startsWith('Holiday cancelled'),
+      );
+      expect(item).toMatchObject({
+        title: 'Holiday cancelled: Sports',
+        body: 'The holiday on 14 Jan 2027 is cancelled for your child.',
+      });
+      expect(await reached('Updated: Games')).toEqual(['firstAdmin', 'parent-ten', 'teacher']);
+    });
+
+    it('tells every parent of a holiday moved to a class the school does not have that it is cancelled', async () => {
+      const made = await create(
+        holiday({ ...ahead, title: 'Sports', holidayPredefinedClassIds: [classNine] }),
+      );
+      await changeEvent(made.id, { version: 1, holidayPredefinedClassIds: [classEight] });
+      expect(await reached('Holiday cancelled: Sports')).toEqual(['parent-both', 'parent-nine']);
+      expect(await reached('Updated: Sports')).toEqual(['firstAdmin', 'teacher']);
+    });
+
+    it('tells of a holiday with the longest title as it is made and deleted, the title cut to fit', async () => {
+      const made = await create(holiday({ ...ahead, title: 'a'.repeat(150) }));
+      expect(await reached(`Holiday: ${'a'.repeat(140)}…`)).toEqual(
+        expect.arrayContaining(['parent-nine', 'teacher']),
+      );
+      succeeded(await api('delete', `/v1/events/${made.id}`, owner.token), 200, 'delete');
+      await drain();
+      expect(await reached(`Holiday cancelled: ${'a'.repeat(130)}…`)).toEqual([
+        'parent-both',
+        'parent-nine',
+        'parent-ten',
+      ]);
+    });
+
+    it('sends only the update, with the new days, when a holiday moves', async () => {
+      const made = await create(holiday({ ...ahead, title: 'Sports' }));
+      await changeEvent(made.id, { version: 1, startDate: '2027-01-21', endDate: '2027-01-21' });
+      expect(await reached('Holiday cancelled: Sports')).toEqual([]);
+      expect(await reached('Updated: Sports')).toEqual([
+        'firstAdmin',
+        'parent-both',
+        'parent-nine',
+        'parent-ten',
+        'teacher',
+      ]);
+    });
+
+    it('tells every parent who was told of a deleted holiday, once', async () => {
+      const made = await create(holiday({ ...ahead, title: 'Sports' }));
+      succeeded(await api('delete', `/v1/events/${made.id}`, owner.token), 200, 'delete');
+      await drain();
+      expect(await reached('Holiday cancelled: Sports')).toEqual([
+        'parent-both',
+        'parent-nine',
+        'parent-ten',
+      ]);
+      expect(
+        (await inbox(tokens['parent-both']!)).filter((i) =>
+          i.title.startsWith('Holiday cancelled'),
+        ),
+      ).toHaveLength(1);
+    });
+
+    it('tells only the schools a Society holiday leaves, and nobody when a holiday widens to the Society', async () => {
+      const wide = await create(
+        holiday({ ...ahead, title: 'Founders', scope: 1, institutionId: undefined }),
+      );
+      await changeEvent(`${wide.id}/scope`, { version: 1, scope: 2, institutionId: first }, 'post');
+      // The parent of two children loses it for the one in the second Institution.
+      expect(await reached('Holiday cancelled: Founders')).toEqual([
+        'parent-both',
+        'parent-second',
+      ]);
+      const narrow = await create(holiday({ ...ahead, title: 'Sports' }));
+      await changeEvent(`${narrow.id}/scope`, { version: 1, scope: 1 }, 'post');
+      expect(await reached('Holiday cancelled: Sports')).toEqual([]);
+    });
+
     it('sends the push with the title and the days only', async () => {
       const send = vi.spyOn(sender, 'send');
       const register = await api('put', '/v1/me/push-device', tokens.teacher!, {
@@ -560,6 +676,60 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
         (await api('get', `/v1/events/${everyone.id}?studentId=${students.ten}`, token)).status,
       ).toBe(404);
     });
+
+    it('reads a holiday of some classes only when the child is in one of them', async () => {
+      const made = await create(
+        holiday({ title: 'Class 9 Holiday', holidayPredefinedClassIds: [classNine] }),
+      );
+      const nine = tokens['parent-nine']!;
+      const ten = tokens['parent-ten']!;
+      expect(await titles(students.nine, nine)).toContain('Class 9 Holiday');
+      expect(await titles(students.ten, ten)).not.toContain('Class 9 Holiday');
+      expect(await titles(students.ten, ten, '&holidays=true')).toEqual(['Student Holiday']);
+      const open = (studentId: string, token: string) =>
+        api('get', `/v1/events/${made.id}?studentId=${studentId}`, token);
+      expect((await open(students.nine, nine)).status).toBe(200);
+      expect((await open(students.ten, ten)).status).toBe(404);
+      const staff = (await api('get', `/v1/events?${span}`, teacher)).body
+        .data as unknown as Event[];
+      expect(staff.map((e) => e.title)).toContain('Class 9 Holiday');
+      // The Society's holiday for class 9 reaches that class in another Institution too.
+      await create(
+        holiday({
+          title: 'Society Class 9',
+          scope: 1,
+          institutionId: undefined,
+          holidayPredefinedClassIds: [classNine],
+        }),
+      );
+      const both = tokens['parent-both']!;
+      expect(await titles(students.bothSecond, both)).toContain('Society Class 9');
+      expect(await titles(students.ten, ten)).not.toContain('Society Class 9');
+    });
+
+    it.each([
+      ['from a day after it', "start_date = '2026-12-25'", false],
+      ['until a day before it', "start_date = '2026-06-01', end_date = '2026-12-21'", false],
+      ['until its first day', "start_date = '2026-06-01', end_date = '2026-12-22'", true],
+      ['from its last day', "start_date = '2026-12-24'", true],
+    ])(
+      'goes by the class the child sits in on its days: placed %s, told and shown %s',
+      async (_when, change, applies) => {
+        await database.transaction(
+          { societyId, institutionIds: [first], personId: owner.person, roleCode: 2 },
+          async (tx) => {
+            await sql`update student_section_placements set ${sql.raw(change)}
+              where student_enrolment_id in (
+                select id from student_enrolments where student_id = ${students.nine})`.execute(tx);
+          },
+        );
+        await create(holiday({ title: 'Class 9 Holiday', holidayPredefinedClassIds: [classNine] }));
+        expect(
+          (await titles(students.nine, tokens['parent-nine']!)).includes('Class 9 Holiday'),
+        ).toBe(applies);
+        expect((await reached('Holiday: Class 9 Holiday')).includes('parent-nine')).toBe(applies);
+      },
+    );
 
     it('is refused every change, and a staff caller may not name a child', async () => {
       const token = tokens['parent-ten']!;

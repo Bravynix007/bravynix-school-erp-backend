@@ -4,6 +4,7 @@ import {
   MAX_SOURCE_KEY,
   MAX_TITLE,
   checkNotice,
+  fitTitle,
   noticeOfPayload,
   payloadOfNotice,
   type Notice,
@@ -24,6 +25,39 @@ const notice = (fields: Partial<Notice> = {}): Notice => ({
   body: 'Marked absent',
   receivers: [{ userId: USER }],
   ...fields,
+});
+
+describe('checkNotice counts characters, as the inbox does', () => {
+  it('takes a title and a body of emoji at the limits and refuses one more', () => {
+    expect(() =>
+      checkNotice(notice({ title: '🎉'.repeat(MAX_TITLE), body: '🎉'.repeat(MAX_BODY) })),
+    ).not.toThrow();
+    expect(() => checkNotice(notice({ title: '🎉'.repeat(MAX_TITLE + 1) }))).toThrow(/title/);
+    expect(() => checkNotice(notice({ body: '🎉'.repeat(MAX_BODY + 1) }))).toThrow(/body/);
+  });
+});
+
+describe('fitTitle', () => {
+  it('leaves a title that fits as it is', () => {
+    for (const title of ['Holiday: Sports', 't'.repeat(MAX_TITLE), '🎉'.repeat(MAX_TITLE)]) {
+      expect(fitTitle(title)).toBe(title);
+    }
+  });
+
+  it('cuts a longer one and ends it with an ellipsis, without a space before it', () => {
+    expect(fitTitle('t'.repeat(MAX_TITLE + 1))).toBe(`${'t'.repeat(MAX_TITLE - 1)}…`);
+    expect(fitTitle(`${'t'.repeat(MAX_TITLE - 2)} ends here`)).toBe(
+      `${'t'.repeat(MAX_TITLE - 2)}…`,
+    );
+  });
+
+  it('keeps an emoji or a letter with its marks whole', () => {
+    // A family is one emoji of five characters, "कि" one letter of two.
+    for (const whole of ['👩‍👩‍👧', 'कि', '🇮🇳']) {
+      const title = fitTitle(`${'t'.repeat(MAX_TITLE - 2)}${whole.repeat(2)}`);
+      expect(title).toBe(`${'t'.repeat(MAX_TITLE - 2)}…`);
+    }
+  });
 });
 
 describe('checkNotice', () => {

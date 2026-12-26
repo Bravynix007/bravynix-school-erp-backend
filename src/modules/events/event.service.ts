@@ -8,6 +8,7 @@ import { changedColumns } from '../../common/http/changed-columns.js';
 import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { newId } from '../../common/ids/ids.js';
+import { Clock } from '../../common/time/clock.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { parentReadErrors, staffReadErrors } from '../../common/validation/parent-read.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
@@ -37,9 +38,10 @@ import {
   type EventFilter,
   type EventRow,
 } from './event.repository.js';
-import { EventPeople } from './event-people.js';
+import { EventPeople, type HolidayReach } from './event-people.js';
 import { eventNotice, type EventNoticeKind } from './event.notice.js';
 import { eventResource, type EventResource } from './event.resource.js';
+import { HolidayCalendar } from './holiday-calendar.js';
 import {
   EventScope,
   audienceGroups,
@@ -77,6 +79,16 @@ function auditView(row: EventRow, classIds: readonly string[]): AuditValues {
 const sameSet = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id) => b.includes(id));
 
+/** The students the event keeps at home; null when it is no holiday for students. */
+function holidayReach(event: EventRow, classIds: readonly string[]): HolidayReach | null {
+  if (!event.is_holiday || !event.holiday_for_students) return null;
+  return {
+    institutionId: event.institution_id,
+    predefinedClassIds: classIds,
+    days: { from: event.start_date, to: event.end_date },
+  };
+}
+
 /**
  * EVT-01 to EVT-06 (API design 9.10, 10.26, PRD 7.12): the calendar of a Society and its Institutions. The Owner makes
  * and changes every event and moves it between the Society and an Institution; an Institution Admin makes and changes
@@ -96,6 +108,8 @@ export class EventService {
     private readonly audience: EventPeople,
     private readonly children: ChildContexts,
     private readonly files: FileDirectory,
+    private readonly holidays: HolidayCalendar,
+    private readonly clock: Clock,
   ) {}
 
   /**
@@ -114,14 +128,12 @@ export class EventService {
         audiences: visibleAudiences(principal.roleCode),
         forStudents: parent,
       });
-      return {
-        rows: found,
-        classes: await this.events.classesOf(
-          tx,
-          found.map((row) => row.id),
-        ),
-        images: await this.imagesOf(tx, found),
-      };
+      const limits = await this.events.classesOf(
+        tx,
+        found.map((row) => row.id),
+      );
+      const shown = parent ? await this.forChild(tx, query.studentId!, found, limits) : found;
+      return { rows: shown, classes: limits, images: await this.imagesOf(tx, shown) };
     });
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
@@ -134,7 +146,8 @@ export class EventService {
 
   /**
    * EVT-03: one active event the caller reads; one that is not theirs, or not for their audience, is 404. A parent
-   * names their child, and reads the Society's events and their child's Institution's for the parents' audiences.
+   * names their child, and reads the Society's events and their child's Institution's for the parents' audiences,
+   * without the holidays of classes the child is not in.
    */
   async get(principal: Principal, id: string, query: GetEventQueryDto): Promise<EventResource> {
     const tenant = await this.readTenant(principal, query);
@@ -152,11 +165,14 @@ export class EventService {
       ) {
         throw AppException.notFound();
       }
-      return {
-        row,
-        classIds: (await this.events.classesOf(tx, [id])).get(id) ?? [],
-        images: await this.imagesOf(tx, [row]),
-      };
+      const limits = await this.events.classesOf(tx, [id]);
+      if (
+        principal.roleCode === RoleCode.StudentParent &&
+        (await this.forChild(tx, query.studentId!, [row], limits)).length === 0
+      ) {
+        throw AppException.notFound();
+      }
+      return { row, classIds: limits.get(id) ?? [], images: await this.imagesOf(tx, [row]) };
     });
     return this.resource(principal, found.row, found.classIds, found.images);
   }
@@ -296,6 +312,13 @@ export class EventService {
         after: auditView(updated, fields.holidayPredefinedClassIds),
       });
       await this.announce(tx, principal, updated, fields.holidayPredefinedClassIds, 'updated');
+      await this.announceCancelled(
+        tx,
+        principal,
+        { event: current, classIds: currentClasses },
+        { event: updated, classIds: fields.holidayPredefinedClassIds },
+        updated,
+      );
       return {
         row: updated,
         classIds: fields.holidayPredefinedClassIds.toSorted(),
@@ -319,6 +342,7 @@ export class EventService {
         before: auditView(current, classIds),
         after: auditView(updated, classIds),
       });
+      await this.announceCancelled(tx, principal, { event: current, classIds }, null, updated);
     });
     return { id, status: 0 };
   }
@@ -361,6 +385,13 @@ export class EventService {
         before: auditView(current, classIds),
         after: auditView(updated, classIds),
       });
+      await this.announceCancelled(
+        tx,
+        principal,
+        { event: current, classIds },
+        { event: updated, classIds },
+        updated,
+      );
       return { row: updated, classIds, images: await this.imagesOf(tx, [updated]) };
     });
     return this.resource(principal, result.row, result.classIds, result.images);
@@ -388,6 +419,25 @@ export class EventService {
     return query.institutionId
       ? (await this.scopes.requireInstitution(principal, query.institutionId)).tenant
       : scope.tenant;
+  }
+
+  /**
+   * What a parent reads for their child: a holiday limited to classes is left out unless the child is in one of them on
+   * one of its days (PRD 7.12), as their attendance calendar and the holiday's notice have it.
+   */
+  private async forChild(
+    tx: Tx,
+    studentId: string,
+    rows: readonly EventRow[],
+    limits: ReadonlyMap<string, readonly string[]>,
+  ): Promise<readonly EventRow[]> {
+    const limited = rows.filter((row) => limits.has(row.id));
+    if (limited.length === 0) return rows;
+    const places = await this.audience.childPlaces(tx, studentId, {
+      from: limited.map((row) => row.start_date).reduce((a, b) => (a < b ? a : b)),
+      to: limited.map((row) => row.end_date).reduce((a, b) => (a > b ? a : b)),
+    });
+    return this.holidays.forPlaces(tx, rows, limits, places);
   }
 
   /** The days a list covers: the dates asked for, or the academic year named (400 `REQUIRED` for what is missing). */
@@ -536,8 +586,8 @@ export class EventService {
   /**
    * Tells the people the event is for, in the transaction of the change (SDD 9.3 rule 4, PRD 7.12): the staff, the
    * parents, or both, of the Institution or of the whole Society, except the person who made the change. The parents
-   * of a holiday limited to classes are those of children in those classes; a holiday for staff alone is not told to
-   * parents. A large audience is sent as several notices.
+   * of a holiday limited to classes are those of children in those classes on its days, who are also the ones that read
+   * it; a holiday for staff alone is not told to parents. A large audience is sent as several notices.
    */
   private async announce(
     tx: Tx,
@@ -560,12 +610,22 @@ export class EventService {
             tx,
             event.institution_id,
             event.is_holiday && event.holiday_for_students ? predefinedClassIds : [],
+            { from: event.start_date, to: event.end_date },
           )
         : Promise.resolve([]),
     ]);
-    const receivers = [...new Set([...staff, ...parents])].filter(
-      (id) => id !== principal.personId,
-    );
+    await this.send(tx, principal, event, kind, [...new Set([...staff, ...parents])]);
+  }
+
+  /** Sends a notice about the event to these people but the one who made the change, in as many as they need. */
+  private async send(
+    tx: Tx,
+    principal: Principal,
+    event: EventRow,
+    kind: EventNoticeKind,
+    people: readonly string[],
+  ): Promise<void> {
+    const receivers = people.filter((id) => id !== principal.personId);
     for (let from = 0; from < receivers.length; from += MAX_RECEIVERS) {
       await this.notifications.notify(
         tx,
@@ -573,6 +633,36 @@ export class EventService {
         principal.personId,
       );
     }
+  }
+
+  /**
+   * Tells the parents who were told of a holiday when a change stops it keeping their child at home: it is deleted
+   * (`after` null), stops being a holiday for students, no longer names their child's class, or leaves their
+   * Institution (PRD 7.12). Nothing is said of a holiday that is already over.
+   */
+  private async announceCancelled(
+    tx: Tx,
+    principal: Principal,
+    before: { event: EventRow; classIds: readonly string[] },
+    after: { event: EventRow; classIds: readonly string[] } | null,
+    changed: EventRow,
+  ): Promise<void> {
+    const was = holidayReach(before.event, before.classIds);
+    if (
+      was === null ||
+      !audienceGroups(before.event.audience).parents ||
+      was.days.to < this.clock.todayIst()
+    ) {
+      return;
+    }
+    const parents = await this.audience.parentsLosingHoliday(
+      tx,
+      was,
+      after === null ? null : holidayReach(after.event, after.classIds),
+    );
+    // The notice speaks of the holiday they were told of, as the change that took it away left it.
+    const told = { ...before.event, version: changed.version, updated_at: changed.updated_at };
+    await this.send(tx, principal, told, 'cancelled', parents);
   }
 
   /** The entry carries the event's Institution when it has one (API design 20.3). */

@@ -4,6 +4,7 @@ export { NotificationsService } from './notifications.service.js';
 export {
   ACCOUNT_CATEGORY,
   checkNotice,
+  fitTitle,
   MAX_RECEIVERS,
   NOTIFY_JOB,
   type Notice,
