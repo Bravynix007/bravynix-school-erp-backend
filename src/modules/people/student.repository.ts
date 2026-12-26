@@ -123,7 +123,6 @@ const SORT_COLUMN = {
   createdAt: sql`students.created_at`,
 } as const;
 
-/** Queries on the student tables; every one runs in the caller's transaction, under row-level security. */
 /** Whether student `s` is one the filter describes: a placement on the days, still on the roll then. */
 function isPlaced(
   eb: ExpressionBuilder<Database & { g: StudentGuardiansTable; s: StudentsTable }, 'g' | 's'>,
@@ -143,6 +142,7 @@ function isPlaced(
   );
 }
 
+/** Queries on the student tables; every one runs in the caller's transaction, under row-level security. */
 @Injectable()
 export class StudentRepository {
   /**

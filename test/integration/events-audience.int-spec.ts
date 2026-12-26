@@ -76,6 +76,8 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
   let second: string;
   let classTen: string;
   let classNine: string;
+  /** A predefined class the first school has made no class from. */
+  let classEight: string;
   /** The parents of the student in class 10, of the one in class 9, of the second Institution's, and of a stranger's. */
   const parents: Record<'ten' | 'nine' | 'second' | 'both' | 'stranger', string> = {
     ten: '',
@@ -210,6 +212,7 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
     classTen = predefinedTen;
     const [placeNine, predefinedNine] = await placeIn(first, 'C09', placeTen.academicYearId);
     classNine = predefinedNine;
+    classEight = predefined.find((c) => c.code === 'C08')!.id;
     const [placeSecond] = await placeIn(second, 'C09');
     parents.ten = mail();
     parents.nine = mail();
@@ -427,6 +430,37 @@ describe('who an event reaches, and what a parent reads of the calendar', () => 
         category: 3,
         target: null,
       });
+    });
+
+    it('names the holiday as the parents knew it when its title, days and classes change at once', async () => {
+      const made = await create(
+        holiday({ ...ahead, title: 'Sports', holidayPredefinedClassIds: [classTen, classNine] }),
+      );
+      await changeEvent(made.id, {
+        version: 1,
+        title: 'Games',
+        startDate: '2027-01-21',
+        endDate: '2027-01-21',
+        holidayPredefinedClassIds: [classTen],
+      });
+      expect(await reached('Holiday cancelled: Games')).toEqual([]);
+      const [item] = (await inbox(tokens['parent-nine']!)).filter((i) =>
+        i.title.startsWith('Holiday cancelled'),
+      );
+      expect(item).toMatchObject({
+        title: 'Holiday cancelled: Sports',
+        body: 'The holiday on 14 Jan 2027 is cancelled for your child.',
+      });
+      expect(await reached('Updated: Games')).toEqual(['firstAdmin', 'parent-ten', 'teacher']);
+    });
+
+    it('tells every parent of a holiday moved to a class the school does not have that it is cancelled', async () => {
+      const made = await create(
+        holiday({ ...ahead, title: 'Sports', holidayPredefinedClassIds: [classNine] }),
+      );
+      await changeEvent(made.id, { version: 1, holidayPredefinedClassIds: [classEight] });
+      expect(await reached('Holiday cancelled: Sports')).toEqual(['parent-both', 'parent-nine']);
+      expect(await reached('Updated: Sports')).toEqual(['firstAdmin', 'teacher']);
     });
 
     it('sends only the update, with the new days, when a holiday moves', async () => {
