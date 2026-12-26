@@ -7,6 +7,7 @@ import {
 import type { InstitutionName } from '../../platform/tenancy/index.js';
 import type { ProofRecord } from './due-proofs.js';
 import type { DueRow } from './due.repository.js';
+import { DueStatus, hasReceipt, receiptIssuedAt } from './due.rules.js';
 
 /** A line of the Dues ledger (PLT-25). */
 export interface DueSummary {
@@ -49,6 +50,8 @@ export interface DueResource extends DueSummary, AuthorStamps {
   version: number;
   /** Null while none is attached. */
   paymentProof: DueProof | null;
+  /** Null for a due that is not Paid. */
+  receipt: { issuedAt: string; withdrawnAt: string | null } | null;
 }
 
 /** A line of the Owner's list (BIL-01). The invoice file arrives with the Files module (Phase 4), so it is null until then. */
@@ -74,6 +77,8 @@ export interface OwnerDue extends OwnerDueLine {
   baseAmount: string;
   adjustmentAmount: string;
   adjustmentNote: string | null;
+  /** Whether BIL-04 gives a receipt. */
+  receiptAvailable: boolean;
 }
 
 /** BIL-01: "You are due ₹X" and the dues, newest first. */
@@ -140,6 +145,13 @@ export function dueResource(
       attachedAt: proof.attachedAt.toISOString(),
       attachedBy: authorOf(proof.attachedBy, people),
     },
+    receipt:
+      row.due_status === DueStatus.Paid
+        ? {
+            issuedAt: receiptIssuedAt(row).toISOString(),
+            withdrawnAt: row.receipt_withdrawn_at?.toISOString() ?? null,
+          }
+        : null,
     ...authorStamps(row, people),
   };
 }
@@ -184,5 +196,6 @@ export function ownerDue(row: DueRow, names: ReadonlyMap<string, InstitutionName
     baseAmount: row.base_amount,
     adjustmentAmount: row.adjustment_amount,
     adjustmentNote: row.adjustment_note,
+    receiptAvailable: hasReceipt(row),
   };
 }

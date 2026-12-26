@@ -67,6 +67,10 @@ export interface PlatformDuesTable {
   /** 1 Cash, 2 Bank transfer, 3 UPI, 4 Cheque. */
   payment_mode: number | null;
   payment_reference: string | null;
+  /** When the due was marked paid: the receipt's "Issued on". Null for a due paid before migration 0093. */
+  paid_marked_at: Date | null;
+  /** When Super Admin took the receipt back; null while the Society may have it. */
+  receipt_withdrawn_at: Date | null;
   cancelled_at: Date | null;
   cancelled_by: string | null;
   cancel_reason: string | null;

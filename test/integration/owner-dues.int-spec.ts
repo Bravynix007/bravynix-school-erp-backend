@@ -380,6 +380,7 @@ describe('BIL-01 and BIL-02 the Owner’s view of platform dues (PRD 9.3, API de
         paymentMode: 2,
         paymentReference: 'UTR 4821',
         invoiceFile: null,
+        receiptAvailable: true,
       });
     });
 

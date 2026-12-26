@@ -86,9 +86,13 @@ export class DueProofs {
 
   /** Takes the proof off the due and removes its file. 404 when it has none. */
   async clear(tx: Tx, due: DueRow): Promise<void> {
-    const current = await this.require(tx, due.id);
-    await this.drop(tx, current);
-    await this.record(tx, 'remove', due, { before: { file_id: current.file_id } });
+    await this.takeOff(tx, due, await this.require(tx, due.id));
+  }
+
+  /** `clear` for a due that may have no proof: one whose payment is undone. */
+  async clearAny(tx: Tx, due: DueRow): Promise<void> {
+    const current = await this.proofs.find(tx, due.id);
+    if (current) await this.takeOff(tx, due, current);
   }
 
   /** The proof's file, for a link to it, which is recorded. 404 when the due has none. */
@@ -114,6 +118,11 @@ export class DueProofs {
     const found = await this.proofs.find(tx, dueId);
     if (!found) throw AppException.notFound();
     return found;
+  }
+
+  private async takeOff(tx: Tx, due: DueRow, proof: DueProofRow): Promise<void> {
+    await this.drop(tx, proof);
+    await this.record(tx, 'remove', due, { before: { file_id: proof.file_id } });
   }
 
   private async drop(tx: Tx, proof: DueProofRow): Promise<void> {
