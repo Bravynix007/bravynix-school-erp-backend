@@ -1081,6 +1081,22 @@ describe('student and staff CSV import', () => {
       expect(await usersWith('asha@imported.test')).toBe(1);
     });
 
+    it('names a repeat beside the other mistakes of its row, in the order of the columns', async () => {
+      const run = await importStaff(
+        staffCsv(
+          person('First Copy', 'twin@imported.test'),
+          person('Second Copy', 'twin@imported.test', { Phone: '12' }),
+        ),
+        owner.token,
+        { checkOnly: true },
+      );
+      expect(run.result).toMatchObject({ importedRows: 1, skippedRows: 1 });
+      expect(run.result.rowErrors.map((e) => [e.row, e.column])).toEqual([
+        [3, 'Email'],
+        [3, 'Phone'],
+      ]);
+    });
+
     it('takes an Employee ID that differs only in case for the same one, as the real run does', async () => {
       const bytes = staffCsv(
         person('Asha Rao', 'asha@imported.test', { EmployeeID: 'EMP1' }),
