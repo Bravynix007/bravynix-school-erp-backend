@@ -20,6 +20,7 @@ import { changeJobs, readJobs } from '../support/job-rows.js';
 import { clearLoginState } from '../support/login-state.js';
 import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtures.js';
 import { SchoolKit, succeeded, type StudentPlace } from '../support/school-kit.js';
+import { removeScratchMasters } from '../support/scratch-masters.js';
 import { createTestApp, type TestApp } from '../support/test-app.js';
 
 const migrationUrl = process.env.TEST_DATABASE_MIGRATION_URL!;
@@ -1150,7 +1151,7 @@ describe('student and staff CSV import', () => {
         ]);
         expect(run.result.rowErrors[0]!.fix).not.toContain(name);
       } finally {
-        await sql`delete from designations where id = ${made.id}`.execute(ownerDb);
+        await removeScratchMasters(ownerDb, [{ table: 'designations', id: made.id }]);
       }
     });
 
