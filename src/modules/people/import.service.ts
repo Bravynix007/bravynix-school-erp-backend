@@ -2,10 +2,11 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
-import { ErrorCode, ResultCode } from '../../common/http/error-codes.js';
+import { ErrorCode, FieldErrorCode, ResultCode } from '../../common/http/error-codes.js';
 import { newId } from '../../common/ids/ids.js';
 import { pageMeta, pageOffset } from '../../common/pagination/pagination.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
+import { fieldError } from '../../common/validation/field-error.js';
 import { AuditService } from '../../platform/audit/index.js';
 import { DatabaseService, isDuplicateOn } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
@@ -13,12 +14,13 @@ import { IdempotencyService } from '../../platform/idempotency/index.js';
 import { JobQueue } from '../../platform/jobs/index.js';
 import { ScopeService } from '../../platform/tenancy/index.js';
 import { AcademicYearDirectory } from '../academic-setup/index.js';
-import { sampleCsv } from './import.csv.js';
 import type { ListImportsQueryDto, StartImportDto } from './import.dto.js';
 import { ImportRepository } from './import.repository.js';
 import { importResource, type ImportResource } from './import.resource.js';
-import { RunStatus } from './import.rules.js';
-import { STUDENT_IMPORT_JOB } from './import.processor.js';
+import { ImportType, RunStatus } from './import.rules.js';
+import { IMPORT_JOB } from './import.processor.js';
+import { StaffImport } from './staff-import.js';
+import { StudentImport } from './student-import.js';
 
 /** The name the idempotency store keeps with a start (API design 14.5). */
 const OPERATION = 'imports.start';
@@ -31,7 +33,8 @@ export interface ImportStarted {
 }
 
 /**
- * IMP-01 to IMP-04 (API design 10.8, 16.2): a student CSV import, which the worker settles (`ImportProcessor`). The API
+ * IMP-01 to IMP-05 (API design 10.8, 16.2): a CSV import of students or staff, which the worker settles
+ * (`ImportProcessor`). The API
  * only checks the request, records the run and queues the job; the caller polls IMP-03 until the run is Completed or
  * Failed. One run at a time for an Institution.
  */
@@ -46,17 +49,20 @@ export class ImportService {
     private readonly idempotency: IdempotencyService,
     private readonly queue: JobQueue,
     private readonly audit: AuditService,
+    private readonly students: StudentImport,
+    private readonly staff: StaffImport,
   ) {}
 
-  /** IMP-01: the sample file, which shows the header and how a row reads. */
-  template(): string {
-    return sampleCsv();
+  /** IMP-01 and IMP-05: the sample file of a kind, which shows the header and how a row reads. */
+  template(type: ImportType): string {
+    return type === ImportType.Students ? this.students.sample() : this.staff.sample();
   }
 
   /**
    * IMP-02: records the run and queues it. The file is a Ready one of purpose 12 that the caller uploaded to the
-   * Institution (404, 400 `INVALID_VALUE` on `fileId`, 422 `FILE_NOT_READY`); the year is an active year of the
-   * Institution (404, 422 `YEAR_NOT_ACTIVE`); 409 `IMPORT_ALREADY_RUNNING` while another run of the Institution is
+   * Institution (404, 400 `INVALID_VALUE` on `fileId`, 422 `FILE_NOT_READY`); a student import names an active year
+   * of the Institution (400 `REQUIRED`, 404, 422 `YEAR_NOT_ACTIVE`) and a staff import none (400
+   * `FIELD_NOT_ALLOWED`); 409 `IMPORT_ALREADY_RUNNING` while another run of the Institution is
    * Queued or Running. The file itself is read by the worker: a file that cannot be imported fails the run.
    */
   async start(
@@ -65,6 +71,11 @@ export class ImportService {
     body: StartImportDto,
   ): Promise<ApiResult<ImportStarted>> {
     const context = await this.scope.requireInstitution(principal, body.institutionId);
+    const students = body.importType === ImportType.Students;
+    if (students !== (body.academicYearId !== undefined)) {
+      const code = students ? FieldErrorCode.REQUIRED : FieldErrorCode.FIELD_NOT_ALLOWED;
+      throw AppException.validation([fieldError('academicYearId', code)]);
+    }
     return this.idempotency.run(
       {
         tenant: { ...context.tenant, personId: principal.personId },
@@ -83,9 +94,11 @@ export class ImportService {
           },
           'fileId',
         );
-        const year = await this.years.openYear(tx, body.academicYearId, context.institutionId);
-        if (year === undefined) throw AppException.notFound();
-        if (!year.open) throw AppException.businessRule(ErrorCode.YEAR_NOT_ACTIVE);
+        if (body.academicYearId !== undefined) {
+          const year = await this.years.openYear(tx, body.academicYearId, context.institutionId);
+          if (year === undefined) throw AppException.notFound();
+          if (!year.open) throw AppException.businessRule(ErrorCode.YEAR_NOT_ACTIVE);
+        }
         const id = newId();
         try {
           await this.runs.insert(tx, {
@@ -94,7 +107,9 @@ export class ImportService {
             society_id: context.societyId,
             institution_id: context.institutionId,
             file_id: body.fileId,
-            academic_year_id: body.academicYearId,
+            import_type: body.importType,
+            check_only: body.checkOnly ?? false,
+            academic_year_id: body.academicYearId ?? null,
           });
         } catch (error) {
           if (isDuplicateOn(error, ONE_RUNNING)) {
@@ -103,7 +118,7 @@ export class ImportService {
           throw error;
         }
         await this.queue.enqueue(tx, {
-          kind: STUDENT_IMPORT_JOB,
+          kind: IMPORT_JOB,
           societyId: context.societyId,
           institutionId: context.institutionId,
           startedBy: principal.personId,
@@ -114,6 +129,7 @@ export class ImportService {
           institutionId: context.institutionId,
           entityType: 'import_run',
           entityId: id,
+          after: { importType: body.importType, checkOnly: body.checkOnly ?? false },
         });
         return {
           result: new ApiResult<ImportStarted>(

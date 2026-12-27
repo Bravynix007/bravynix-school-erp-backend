@@ -94,7 +94,8 @@ export class PeopleExportTables implements OnModuleInit {
       {
         import_runs: {
           purge: 'delete',
-          reason: 'The record of each CSV import; the students it added are in students.csv',
+          reason:
+            'The record of each CSV import; the people it added are in students.csv and staff_members.csv',
         },
       },
     );

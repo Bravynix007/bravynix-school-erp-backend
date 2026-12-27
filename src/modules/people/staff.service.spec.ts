@@ -357,7 +357,9 @@ describe('StaffService', () => {
       it('leaves a record that is based at an open Institution to answer DUPLICATE', async () => {
         const t = build();
         closed(t, staff({ id: 'staff-old', home_institution_id: 'institution-2' }));
-        await t.service.create(owner, body);
+        expect(await fail(t.service.create(owner, body))).toMatchObject({ code: 'DUPLICATE' });
+        // Before the insert, so a taken Employee ID is never named for the person's own record.
+        expect(t.insert).not.toHaveBeenCalled();
         expect(t.update).not.toHaveBeenCalled();
         expect(t.endAllOfStaff).not.toHaveBeenCalled();
       });
@@ -373,7 +375,7 @@ describe('StaffService', () => {
         const t = build();
         closed(t);
         const admin = { ...owner, personId: 'admin-1', roleCode: 3 } as Principal;
-        await t.service.create(admin, body);
+        expect(await fail(t.service.create(admin, body))).toMatchObject({ code: 'DUPLICATE' });
         expect(t.activeHomeIds).not.toHaveBeenCalled();
         expect(t.update).not.toHaveBeenCalled();
       });

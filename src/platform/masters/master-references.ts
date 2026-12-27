@@ -3,7 +3,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { FieldErrorCode } from '../../common/http/error-codes.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import type { Tx } from '../database/index.js';
-import type { MasterTable } from './master.catalog.js';
+import { MASTER_SPECS, type MasterTable } from './master.catalog.js';
 import { MasterRepository } from './master.repository.js';
 
 /** The place an Institution (or any record with an address) names: each part optional, but a chain. */
@@ -97,6 +97,18 @@ export class MasterReferences {
     if (found.status === 0) throw AppException.referenceInactive(field);
     const { status: _status, ...ref } = found;
     return ref;
+  }
+
+  /** The entries of a list that are shown, in its order: what a name typed into a file is matched with. */
+  async shownNames(
+    tx: Tx,
+    type: 'class-categories' | 'designations',
+  ): Promise<{ id: string; name: string }[]> {
+    const rows = await this.masters.list(tx, MASTER_SPECS[type], {
+      includeHidden: false,
+      filters: [],
+    });
+    return rows.map((row) => ({ id: row.id, name: row['name'] as string }));
   }
 
   /** The class categories with these IDs (hidden ones too: a link that exists stays), in the order of the list. */

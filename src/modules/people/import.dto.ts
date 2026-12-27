@@ -1,19 +1,22 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsIn, IsInt, IsUUID } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsBoolean, IsIn, IsInt, IsUUID } from 'class-validator';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { PageQueryDto } from '../../common/pagination/pagination.js';
+import { WhenPresent } from '../../common/validation/when-present.js';
 
-/** The kinds of import: 1 Students. */
-export const IMPORT_TYPES = [1] as const;
+import { ImportType } from './import.rules.js';
 
-/** IMP-02 body (API design 10.8): the uploaded file and the academic year the students join. */
+/** The kinds of import: 1 Students, 2 Staff. */
+export const IMPORT_TYPES = Object.values(ImportType);
+
+/** IMP-02 body (API design 10.8): the uploaded file, what it holds and, for students, the academic year they join. */
 export class StartImportDto {
   @ApiProperty({ format: 'uuid' })
   @LowerCaseUuid()
   @IsUUID()
   institutionId!: string;
 
-  @ApiProperty({ enum: IMPORT_TYPES, description: '1 Students' })
+  @ApiProperty({ enum: IMPORT_TYPES, description: '1 Students, 2 Staff' })
   @IsInt()
   @IsIn(IMPORT_TYPES)
   importType!: number;
@@ -26,10 +29,23 @@ export class StartImportDto {
   @IsUUID()
   fileId!: string;
 
-  @ApiProperty({ format: 'uuid', description: 'An active academic year of the Institution' })
+  @ApiPropertyOptional({
+    format: 'uuid',
+    description:
+      'An active academic year of the Institution: required for students, not sent for staff',
+  })
+  @WhenPresent()
   @LowerCaseUuid()
   @IsUUID()
-  academicYearId!: string;
+  academicYearId?: string;
+
+  @ApiPropertyOptional({
+    default: false,
+    description: 'Only checks the file: reports the rows that would be skipped and adds nobody',
+  })
+  @WhenPresent()
+  @IsBoolean()
+  checkOnly?: boolean;
 }
 
 /** IMP-04 query: the Institution, and a page. */

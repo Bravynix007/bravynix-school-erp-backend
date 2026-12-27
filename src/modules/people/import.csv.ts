@@ -1,17 +1,7 @@
 /**
- * The student CSV file (API design 10.8): UTF-8, comma separated, one header row, at most 5,000 data rows. A file
+ * The CSV files of the import (API design 10.8): UTF-8, comma separated, one header row, at most 5,000 data rows. A file
  * that cannot be read at all fails the whole run, and no row is imported.
  */
-export const IMPORT_HEADER = [
-  'Name',
-  'RollNumber',
-  'Class',
-  'Section',
-  'GuardianName',
-  'GuardianPhone',
-  'GuardianEmail',
-] as const;
-
 export const MAX_IMPORT_ROWS = 5_000;
 
 /** Why a file fails the whole run. The codes are the ones API design 10.8 and 16.3 name. */
@@ -96,10 +86,10 @@ export function parseCsv(text: string): string[][] {
 const isBlank = (cells: readonly string[]): boolean => cells.every((cell) => cell.trim() === '');
 
 /**
- * The data rows of a student CSV. The file is UTF-8 (a byte order mark is allowed) and starts with exactly the
- * header `IMPORT_HEADER`; blank records are skipped. `CsvRejected` otherwise, and `TooLarge` past 5,000 data rows.
+ * The data rows of a CSV file. The file is UTF-8 (a byte order mark is allowed) and starts with exactly `expected` as
+ * its header; blank records are skipped. `CsvRejected` otherwise, and `TooLarge` past 5,000 data rows.
  */
-export function readStudentCsv(file: Buffer): CsvRow[] {
+export function readImportCsv(file: Buffer, expected: readonly string[]): CsvRow[] {
   let text: string;
   try {
     // The decoder drops a byte order mark (Excel saves "CSV UTF-8" with one) unless told to keep it.
@@ -110,8 +100,8 @@ export function readStudentCsv(file: Buffer): CsvRow[] {
   const [header, ...records] = parseCsv(text);
   if (
     header === undefined ||
-    header.length !== IMPORT_HEADER.length ||
-    header.some((name, position) => name !== IMPORT_HEADER[position])
+    header.length !== expected.length ||
+    header.some((name, position) => name !== expected[position])
   ) {
     throw new CsvRejected(CsvFailure.HeaderInvalid);
   }
@@ -122,12 +112,7 @@ export function readStudentCsv(file: Buffer): CsvRow[] {
   return rows;
 }
 
-/** The sample file IMP-01 sends: the header and two rows to show how a row reads. */
-export function sampleCsv(): string {
-  const rows = [
-    IMPORT_HEADER.join(','),
-    'Asha Rao,1,5th,A,Meera Rao,9876543210,meera.rao@example.com',
-    'Kabir Shah,2,5th,A,Imran Shah,9123456780,',
-  ];
-  return `${rows.join('\r\n')}\r\n`;
+/** A CSV file of these lines, as a sample file is sent. A line is written as it is: a sample needs no quoting. */
+export function csvFile(header: readonly string[], rows: readonly string[]): string {
+  return `${[header.join(','), ...rows].join('\r\n')}\r\n`;
 }
