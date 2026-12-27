@@ -22,6 +22,12 @@ import {
  */
 export const STORE_TIMEOUT_MS = 3000;
 
+/**
+ * The longest a file may take to be read, its bytes included: a store that stops answering fails the request or the job
+ * instead of keeping it, and the memory it holds, for as long as it likes.
+ */
+export const READ_TIMEOUT_MS = 5000;
+
 /** The two buckets and the address the public one is read at (DDD 16.1). */
 export interface R2Buckets {
   privateBucket: string;
@@ -125,6 +131,7 @@ export class R2ObjectStorage extends ObjectStorage {
           Key: key,
           Range: `bytes=0-${MAX_FILE_BYTES}`,
         }),
+        { abortSignal: AbortSignal.timeout(READ_TIMEOUT_MS) },
       );
       return Buffer.from((await answer.Body?.transformToByteArray()) ?? []);
     } catch (error) {

@@ -13,6 +13,7 @@ import * as blocks from '../support/blocks.js';
 import { FixtureModule } from '../support/fixture.module.js';
 import { clearLoginState } from '../support/login-state.js';
 import { PlatformFixtures, type SignedInPerson } from '../support/platform-fixtures.js';
+import { removeScratchMasters } from '../support/scratch-masters.js';
 import { removeScratchSocieties } from '../support/scratch-society.js';
 import { signInMobile } from '../support/sessions.js';
 import { createTestApp, type TestApp } from '../support/test-app.js';
@@ -216,20 +217,6 @@ describe('STF-02 to STF-05 staff (API design 9.5)', () => {
     asPlatform((trx) =>
       sql`update designations set status = ${status} where id = ${id}`.execute(trx),
     );
-  /**
-   * After the Societies are gone, so no staff record still points at them. The table has no delete policy (a master
-   * is hidden, never deleted), so the owner lifts the forced policy for this one transaction, as the audit helper does.
-   */
-  const removeScratchDesignations = async () => {
-    const ids = scratchDesignations.splice(0);
-    if (ids.length === 0) return;
-    await ownerDb.transaction().execute(async (trx) => {
-      await sql`alter table designations no force row level security`.execute(trx);
-      await sql`delete from designations where id = any(${sql.val(ids)}::uuid[])`.execute(trx);
-      await sql`alter table designations force row level security`.execute(trx);
-    });
-  };
-
   const readyPhoto = async (institutionId = first, purpose = 4, status = 2) => {
     const id = newId();
     await database.transaction({ societyId: societyA, institutionIds: [institutionId] }, (tx) =>
@@ -298,7 +285,11 @@ describe('STF-02 to STF-05 staff (API design 9.5)', () => {
     await blocks.clearBlocks(ownerDb);
     await clearLoginState(ownerDb);
     await removeScratchSocieties(ownerDb, societies.splice(0));
-    await removeScratchDesignations();
+    // After the Societies are gone, so no staff record still points at them.
+    await removeScratchMasters(
+      ownerDb,
+      scratchDesignations.splice(0).map((id) => ({ table: 'designations', id })),
+    );
     // The staff logins were made by the owner, so they go first.
     for (const id of staffUsers.splice(0)) {
       await sql`delete from users where id = ${id}`.execute(ownerDb);

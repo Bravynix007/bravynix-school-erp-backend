@@ -186,9 +186,10 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
       by,
       roleCode,
     };
-    const content = await this.database.transaction(context.tenant, (tx) =>
-      this.files.contentOf(tx, run.file_id),
+    const key = await this.database.transaction(context.tenant, (tx) =>
+      this.files.keyOf(tx, run.file_id),
     );
+    const content = await this.files.read(key);
     let rows: CsvRow[];
     try {
       if (content === null) throw new CsvRejected(CsvFailure.Unreadable);

@@ -1,3 +1,4 @@
+import { receiptAmount } from '../../common/money/money.js';
 import { paymentModeName } from '../../common/money/payment-modes.js';
 import { toIstDate, toIstTime } from '../../common/time/clock.js';
 import {
@@ -7,7 +8,6 @@ import {
   writeLines,
   type LabelledLine,
 } from '../../platform/pdf/index.js';
-import { rupees } from './due.rules.js';
 import { RECEIPT_LOGO } from './receipt-logo.js';
 
 const LEFT = 56;
@@ -46,12 +46,6 @@ export interface PlatformReceipt {
   paidDate: string;
   paymentMode: number;
   paymentReference: string | null;
-}
-
-/** `-1234.50` as `- Rs. 1,234.50`: the built-in font has no rupee sign. */
-export function receiptAmount(amount: string): string {
-  const negative = amount.startsWith('-');
-  return `${negative ? '- ' : ''}Rs. ${rupees(negative ? amount.slice(1) : amount).slice(1)}`;
 }
 
 /** The lines of the receipt, in order. */

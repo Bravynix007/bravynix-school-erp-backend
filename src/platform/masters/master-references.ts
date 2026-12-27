@@ -58,6 +58,12 @@ export interface PredefinedSectionRef {
 export class MasterReferences {
   constructor(private readonly masters: MasterRepository) {}
 
+  /** The name of the city an address holds, hidden since or not. */
+  async cityName(tx: Tx, id: string): Promise<string | undefined> {
+    const row = await this.masters.find(tx, MASTER_SPECS.cities, id);
+    return row?.name as string | undefined;
+  }
+
   /** A new record points at an entry that exists and is shown. */
   async requireShown(tx: Tx, table: MasterTable, id: string, field: string): Promise<void> {
     await this.requireAllShown(tx, table, [{ id, field }]);

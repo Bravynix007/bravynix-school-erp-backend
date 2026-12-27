@@ -23,3 +23,18 @@ export function fromCents(cents: bigint): string {
 
 /** Money as a request writes it: whole rupees (up to ten digits) and exactly two decimals, never negative. */
 export const MONEY_PATTERN = /^\d{1,10}\.\d{2}$/;
+
+/** `1234567.5` as the Indian grouping people read, `12,34,567.50`. */
+export function rupees(amount: string): string {
+  const [whole, fraction] = amount.split('.') as [string, string];
+  const last3 = whole.slice(-3);
+  const rest = whole.slice(0, -3);
+  const grouped = rest ? `${rest.replace(/\B(?=(\d{2})+(?!\d))/g, ',')},${last3}` : last3;
+  return `₹${grouped}.${fraction}`;
+}
+
+/** `-1234.50` as `- Rs. 1,234.50`: the built-in font has no rupee sign. */
+export function receiptAmount(amount: string): string {
+  const negative = amount.startsWith('-');
+  return `${negative ? '- ' : ''}Rs. ${rupees(negative ? amount.slice(1) : amount).slice(1)}`;
+}

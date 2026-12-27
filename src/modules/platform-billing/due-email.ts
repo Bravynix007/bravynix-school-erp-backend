@@ -1,6 +1,6 @@
 import type { EmailMessage } from '../../platform/email/index.js';
 import type { DueResource } from './due.resource.js';
-import { rupees } from './due.rules.js';
+import { rupees } from '../../common/money/money.js';
 
 /** `2026-04-01` as `1 Apr 2026`. The value is a calendar date, so no time zone applies. */
 function readableDate(isoDate: string): string {

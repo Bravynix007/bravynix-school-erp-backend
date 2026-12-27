@@ -92,31 +92,40 @@ export function settle(
 /** Writes text on the page in the font of each of its scripts. */
 export type TextWriter = (
   text: string,
-  at: { x: number; y: number; width: number; size: number; centred?: boolean },
+  at: { x: number; y: number; width: number; size: number; centred?: boolean; regular?: boolean },
 ) => void;
 
 /**
- * A writer for one document: on one line when the text fits (`width` wraps it when it does not). `off` is the layout
+ * The words of `text` set into lines no wider than `width`, each as full as it can be. A word wider than a line keeps
+ * a line to itself, and the page breaks it.
+ */
+function linesOf(text: string, width: number, widthOf: (line: string) => number): string[] {
+  const lines: string[] = [];
+  for (const word of text.split(/\s+/)) {
+    const last = lines.at(-1);
+    if (last !== undefined && widthOf(`${last} ${word}`) <= width) {
+      lines[lines.length - 1] = `${last} ${word}`;
+    } else lines.push(word);
+  }
+  return lines;
+}
+
+/**
+ * A writer for one document: on one line when the text fits (`width` wraps it when it does not), and every line of a
+ * `centred` text is centred by itself. Latin letters are bold unless the text is `regular`. `off` is the layout
  * features switched off per font; a test passes `{}` to show a run that cannot be laid out is written as question marks
  * and does not stop the document.
  */
 export function textWriter(document: Pdf, off: typeof FEATURES_OFF = FEATURES_OFF): TextWriter {
   const registered = new Set<string>();
-  return (text, { x, y, width, size, centred = false }) => {
-    const runs = settle(document, registered, text, size, off);
-    let left = x;
-    if (centred) {
-      const wide = runs.reduce(
-        (sum, run) =>
-          sum +
-          document
-            .font(run.font)
-            .fontSize(size)
-            .widthOfString(run.text, { features: run.features }),
-        0,
-      );
-      if (wide < width) left = x + (width - wide) / 2;
-    }
+  const widthOf = (runs: SetRun[], size: number) =>
+    runs.reduce(
+      (sum, run) =>
+        sum +
+        document.font(run.font).fontSize(size).widthOfString(run.text, { features: run.features }),
+      0,
+    );
+  const line = (runs: SetRun[], left: number, y: number, width: number, size: number) => {
     // A line wrapped over several runs is one pdfkit line wrapper, which keeps the features object of the first run and
     // measures every later run with it: fontkit would meet `abvm` again in a Gurmukhi or Telugu run that follows Latin.
     // So every run is given this one object, holding that run's switches while it is measured and drawn.
@@ -134,6 +143,29 @@ export function textWriter(document: Pdf, off: typeof FEATURES_OFF = FEATURES_OF
       if (index === 0) document.text(run.text, left, y, options);
       else document.text(run.text, options);
     });
+  };
+  return (text, { x, y, width, size, centred = false, regular = false }) => {
+    const set = (words: string) => {
+      const runs = settle(document, registered, words, size, off);
+      if (!regular) return runs;
+      return runs.map((run) =>
+        run.font === 'Helvetica-Bold' ? { ...run, font: 'Helvetica' } : run,
+      );
+    };
+    if (!centred) {
+      line(set(text), x, y, width, size);
+      return;
+    }
+    let top = y;
+    for (const words of linesOf(text, width, (part) => widthOf(set(part), size))) {
+      const runs = set(words);
+      const wide = widthOf(runs, size);
+      // pdfkit adds a line up word by word, which can come out wider than the line measured whole (the kerning across a
+      // space). A line that fits is given room to spare, so it is not broken again and left off centre.
+      if (wide > width) line(runs, x, top, width, size);
+      else line(runs, x + (width - wide) / 2, top, 2 * width, size);
+      top = document.y;
+    }
   };
 }
 

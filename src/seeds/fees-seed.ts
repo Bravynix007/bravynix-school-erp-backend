@@ -171,7 +171,19 @@ export async function writeFeesSeed(db: Kysely<unknown>): Promise<void> {
   await db.transaction().execute(writeIn);
 }
 
+/** Writes the choice of one Institution for the head of its receipts: nothing chosen, so seeded receipts stay bare. */
+async function insertFeeReceiptSettings(db: Kysely<unknown>, institutionId: string): Promise<void> {
+  const societyId = await scopeTo(db, institutionId, `receipt settings of ${institutionId}`);
+  await sql`
+    insert into fee_receipt_settings (society_id, institution_id, show_logo, show_address, show_phone)
+    values (${societyId}, ${institutionId}, false, false, false)
+    on conflict (institution_id) do nothing
+  `.execute(db);
+  await clearScope(db);
+}
+
 async function writeIn(tx: Kysely<unknown>): Promise<void> {
+  for (const institution of institutions) await insertFeeReceiptSettings(tx, institution.id);
   for (const n of classes.keys()) await insertFeeStructure(tx, seededFeeStructure(n));
   // The first student of each Institution has paid the first part, so every table has rows in every world.
   const paying = new Set(

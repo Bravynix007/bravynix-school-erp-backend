@@ -538,7 +538,7 @@ describe('AI schema (DDD 9.11)', () => {
   describe('the partitions', () => {
     it('makes today and the days ahead, once', async () => {
       const ahead = await dayName(3);
-      await sql`drop table ${sql.table(ahead)}`.execute(ownerDb);
+      await sql`drop table if exists ${sql.table(ahead)}`.execute(ownerDb);
       const made = await sql<{ made: number }>`
         select maintenance.ensure_ai_chat_partitions((now() at time zone 'Asia/Kolkata')::date, 3) as made
       `.execute(ownerDb);

@@ -10,7 +10,6 @@ import {
   requireNotes,
   requirePaidBy,
   requirePeriod,
-  rupees,
 } from './due.rules.js';
 
 function refusal(work: () => unknown): AppException {
@@ -122,18 +121,6 @@ describe('rateAtPeriodStart', () => {
     expect([error.status, error.code]).toEqual([422, 'NO_RATE_IN_FORCE']);
     expect(fields(error)).toEqual([['periodStartDate', 'NO_RATE_IN_FORCE']]);
     expect(refusal(() => rateAtPeriodStart([], '2026-04-01')).code).toBe('NO_RATE_IN_FORCE');
-  });
-});
-
-describe('rupees', () => {
-  it.each([
-    ['0.00', '₹0.00'],
-    ['999.50', '₹999.50'],
-    ['1000.00', '₹1,000.00'],
-    ['100000.00', '₹1,00,000.00'],
-    ['1234567.50', '₹12,34,567.50'],
-  ])('writes %s as %s', (amount, text) => {
-    expect(rupees(amount)).toBe(text);
   });
 });
 

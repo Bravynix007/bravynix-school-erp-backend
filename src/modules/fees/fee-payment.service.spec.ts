@@ -22,6 +22,7 @@ import type {
   FeeAccountRow,
 } from './fee-account.repository.js';
 import type { FeePeople } from './fee-people.js';
+import type { FeeReceiptHead, ReceiptHead } from './fee-receipt-head.js';
 import type { RecordPaymentDto } from './fee-payment.dto.js';
 import { FeePaymentService } from './fee-payment.service.js';
 import type { FeeReceiptRepository, FeeReceiptRow } from './fee-receipt.repository.js';
@@ -55,6 +56,7 @@ function build(
     fileRefused?: boolean;
     firstLabel?: string;
     guardians?: object[];
+    head?: ReceiptHead;
   } = {},
 ) {
   const order: string[] = [];
@@ -95,6 +97,9 @@ function build(
   const requireReady = vi.fn<FileDirectory['requireReady']>(() =>
     options.fileRefused ? Promise.reject(AppException.notFound()) : Promise.resolve(),
   );
+  const headOfSchool = vi
+    .fn<FeeReceiptHead['of']>()
+    .mockResolvedValue(options.head ?? { logoFileId: null, lines: {} });
   const audit = { record: vi.fn<AuditService['record']>().mockResolvedValue('audit-1') };
   const enqueue = vi.fn<JobQueue['enqueue']>((_tx, _request) => {
     order.push('job-queued');
@@ -173,6 +178,7 @@ function build(
     classes as unknown as ClassDirectory,
     sections as unknown as SectionDirectory,
     { requireReady } as unknown as FileDirectory,
+    { of: headOfSchool } as unknown as FeeReceiptHead,
     { nextFeeReceipt } as unknown as NumberSequenceService,
     { run } as unknown as IdempotencyService,
     audit as unknown as AuditService,
@@ -295,6 +301,7 @@ describe('FeePaymentService.record', () => {
       note: 'Term 1',
       reference_no: 'R-1',
       created_by: 'admin-1',
+      logo_file_id: null,
     });
     expect(JSON.parse(values.receipt_snapshot)).toEqual({
       institution: { name: 'Green Valley', code: 'GVS' },
@@ -308,6 +315,19 @@ describe('FeePaymentService.record', () => {
       totalPayableAmount: '1000.00',
       paidAmount: '500.00',
       balanceAmount: '500.00',
+    });
+  });
+
+  it('freezes the head the school chose: the address and number in the snapshot, the logo on the receipt', async () => {
+    const lines = { address: '12 Temple Road, Bengaluru 560041', phone: '+91 90000 00000' };
+    const t = build({ head: { logoFileId: 'logo-1', lines } });
+    await t.service.record(principal, 'key', 'acc-1', sent());
+    const values = t.insert.mock.calls[0]![1];
+    expect(values.logo_file_id).toBe('logo-1');
+    expect((JSON.parse(values.receipt_snapshot) as { institution: object }).institution).toEqual({
+      name: 'Green Valley',
+      code: 'GVS',
+      ...lines,
     });
   });
 

@@ -4,7 +4,8 @@
  * the PDF. Never edited: a database trigger refuses any change to it.
  */
 export interface ReceiptSnapshot {
-  institution: { name: string; code: string };
+  /** The school's head: its address and phone number are there when it chose to print them (PRD 8.4). */
+  institution: { name: string; code: string; address?: string; phone?: string };
   student: {
     name: string;
     admissionNo: string | null;

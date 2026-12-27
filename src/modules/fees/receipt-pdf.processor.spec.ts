@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { png } from '../../../test/support/images.js';
 import type { DatabaseService, Tx } from '../../platform/database/index.js';
 import type { FileDirectory } from '../../platform/files/index.js';
 import type { ClaimedJob, JobLease, JobRegistry } from '../../platform/jobs/index.js';
@@ -34,6 +35,7 @@ const receipt = (fields: Partial<FeeReceiptRow> = {}) =>
     receipt_snapshot: snapshot,
     receipt_status: 1,
     receipt_pdf_file_id: null,
+    logo_file_id: null,
     cancelled_at: null,
     ...fields,
   }) as FeeReceiptRow;
@@ -50,8 +52,8 @@ const lease: JobLease = { keep: () => Promise.resolve() };
 
 function build(found: FeeReceiptRow | undefined, fileId = 'file-new') {
   const order: string[] = [];
-  const find = vi.fn<FeeReceiptRepository['find']>(() => {
-    order.push('receipt-locked');
+  const find = vi.fn<FeeReceiptRepository['find']>((_tx, _id, held) => {
+    order.push(held ? 'receipt-locked' : 'receipt-read');
     return Promise.resolve(found);
   });
   const update = vi.fn<FeeReceiptRepository['update']>(() => {
@@ -66,17 +68,31 @@ function build(found: FeeReceiptRow | undefined, fileId = 'file-new') {
     order.push('old-file-let-go');
     return Promise.resolve();
   });
-  const transaction = vi.fn<(tenant: unknown, work: (tx: Tx) => unknown) => unknown>((_t, work) =>
-    work(tx),
+  let open = false;
+  const transaction = vi.fn<(tenant: unknown, work: (tx: Tx) => unknown) => unknown>(
+    async (_t, work) => {
+      open = true;
+      const result = await work(tx);
+      open = false;
+      return result;
+    },
   );
+  const keyOf = vi.fn<FileDirectory['keyOf']>((_tx, id) =>
+    Promise.resolve(id === null ? null : `key-${id}`),
+  );
+  const read = vi.fn<FileDirectory['read']>((key) => {
+    if (key === null) return Promise.resolve(null);
+    order.push(open ? 'logo-read-with-the-receipt-held' : 'logo-read');
+    return Promise.resolve(png());
+  });
   const register = vi.fn<JobRegistry['register']>();
   const processor = new ReceiptPdfProcessor(
     { transaction } as unknown as DatabaseService,
     { find, update } as unknown as FeeReceiptRepository,
-    { storeMade, discard } as unknown as FileDirectory,
+    { storeMade, discard, keyOf, read } as unknown as FileDirectory,
     { register } as unknown as JobRegistry,
   );
-  return { processor, order, update, storeMade, discard, transaction, register };
+  return { processor, order, update, storeMade, discard, keyOf, transaction, register };
 }
 
 describe('ReceiptPdfProcessor', () => {
@@ -91,7 +107,7 @@ describe('ReceiptPdfProcessor', () => {
     const t = build(receipt());
     await t.processor.run(job(), lease);
     expect(t.transaction.mock.calls[0]![0]).toEqual({ societyId: 'soc', institutionIds: ['inst'] });
-    expect(t.order).toEqual(['receipt-locked', 'file-stored', 'receipt-linked']);
+    expect(t.order).toEqual(['receipt-read', 'receipt-locked', 'file-stored', 'receipt-linked']);
     const made = t.storeMade.mock.calls[0]![1];
     expect(made).toMatchObject({
       societyId: 'soc',
@@ -121,13 +137,34 @@ describe('ReceiptPdfProcessor', () => {
     expect(t.storeMade).not.toHaveBeenCalled();
   });
 
+  it('draws the logo the receipt was made with, read from the store before the receipt is held', async () => {
+    const drawn = build(receipt({ logo_file_id: 'logo-1' }));
+    await drawn.processor.run(job(), lease);
+    expect(drawn.keyOf).toHaveBeenCalledWith(tx, 'logo-1');
+    expect(drawn.order.slice(0, 3)).toEqual(['receipt-read', 'logo-read', 'receipt-locked']);
+    expect(drawn.storeMade.mock.calls[0]![1].bytes.toString('latin1')).toContain('/Subtype /Image');
+
+    const plain = build(receipt());
+    await plain.processor.run(job(), lease);
+    expect(plain.order).not.toContain('logo-read');
+    expect(plain.storeMade.mock.calls[0]![1].bytes.toString('latin1')).not.toContain(
+      '/Subtype /Image',
+    );
+  });
+
   it('after a cancel draws the PDF again with the stamp, links the new file and lets the old one go', async () => {
     const cancelledAt = new Date('2026-06-02T08:00:00Z');
     const t = build(
       receipt({ receipt_status: 0, cancelled_at: cancelledAt, receipt_pdf_file_id: 'file-old' }),
     );
     await t.processor.run(job({ receiptId: RECEIPT, cancelled: true }), lease);
-    expect(t.order).toEqual(['receipt-locked', 'file-stored', 'receipt-linked', 'old-file-let-go']);
+    expect(t.order).toEqual([
+      'receipt-read',
+      'receipt-locked',
+      'file-stored',
+      'receipt-linked',
+      'old-file-let-go',
+    ]);
     expect(t.discard).toHaveBeenCalledWith(tx, 'file-old');
     const plain = build(receipt());
     await plain.processor.run(job(), lease);

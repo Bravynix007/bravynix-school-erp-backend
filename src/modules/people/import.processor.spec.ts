@@ -177,8 +177,9 @@ function build(found: ImportRunRow, locked: ImportRunRow = found) {
     fail: vi.fn<ImportRepository['fail']>(),
   };
   const files = {
-    contentOf: vi
-      .fn<FileDirectory['contentOf']>()
+    keyOf: vi.fn<FileDirectory['keyOf']>().mockResolvedValue('the-file'),
+    read: vi
+      .fn<FileDirectory['read']>()
       .mockResolvedValue(
         Buffer.from(`${STUDENT_HEADER.join(',')}\r\nAsha Rao,1,9th,A,Meera Rao,9876500001,\r\n`),
       ),
@@ -217,7 +218,7 @@ describe('ImportProcessor.run', () => {
     async (runStatus) => {
       const { processor, runs, files, students } = build(row({ run_status: runStatus }));
       await expect(processor.run(job, lease)).resolves.toBeUndefined();
-      expect(files.contentOf).not.toHaveBeenCalled();
+      expect(files.read).not.toHaveBeenCalled();
       expect(students.addWithin).not.toHaveBeenCalled();
       expect(runs.settle).not.toHaveBeenCalled();
       expect(runs.start).not.toHaveBeenCalled();
