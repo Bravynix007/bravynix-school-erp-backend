@@ -78,7 +78,10 @@ describe('Society resource (API design 10.4b)', () => {
 
   it('summarises a row for the list, with its stamps', () => {
     expect(
-      societySummary(row({ owners_blocked: true }), people, '19500.00', 'https://cdn.test/logo'),
+      societySummary(row({ owners_blocked: true }), people, '19500.00', 'https://cdn.test/logo', {
+        activeStudents: 420,
+        activeStaff: 31,
+      }),
     ).toEqual({
       id: 's1',
       code: 'SUN',
@@ -89,6 +92,8 @@ describe('Society resource (API design 10.4b)', () => {
       institutionCount: 2,
       outstandingDuesAmount: '19500.00',
       logoUrl: 'https://cdn.test/logo',
+      activeStudents: 420,
+      activeStaff: 31,
       createdBy: people.get('p1'),
       createdAt: '2026-10-01T00:00:00.000Z',
       updatedBy: people.get('p2'),
@@ -112,11 +117,39 @@ describe('Society resource (API design 10.4b)', () => {
   it('names the blocked sections of each Institution in the detail', () => {
     const base = { id: 'i', code: 'C', name: 'N', status: 1 };
     expect(
-      institutionsOf([
-        { ...base, staff_blocked: false, students_blocked: false },
-        { ...base, staff_blocked: true, students_blocked: true },
-        { ...base, staff_blocked: false, students_blocked: true },
-      ]).map((institution) => institution.blockedSections),
+      institutionsOf(
+        [
+          { ...base, staff_blocked: false, students_blocked: false },
+          { ...base, staff_blocked: true, students_blocked: true },
+          { ...base, staff_blocked: false, students_blocked: true },
+        ],
+        new Map([['i', { activeStudents: 1, activeStaff: 1 }]]),
+      ).institutions.map((institution) => institution.blockedSections),
     ).toEqual([[], ['staff', 'students'], ['students']]);
+  });
+
+  it('gives each Institution its own people, and totals the active Institutions only', () => {
+    const base = { code: 'C', name: 'N', staff_blocked: false, students_blocked: false };
+    const detail = institutionsOf(
+      [
+        { ...base, id: 'a', status: 1 },
+        { ...base, id: 'b', status: 1 },
+        { ...base, id: 'closed', status: 0 },
+      ],
+      new Map([
+        ['a', { activeStudents: 200, activeStaff: 12 }],
+        ['b', { activeStudents: 80, activeStaff: 7 }],
+        ['closed', { activeStudents: 50, activeStaff: 4 }],
+      ]),
+    );
+    expect(detail).toMatchObject({
+      activeStudents: 280,
+      activeStaff: 19,
+      institutions: [
+        { id: 'a', activeStudents: 200, activeStaff: 12 },
+        { id: 'b', activeStudents: 80, activeStaff: 7 },
+        { id: 'closed', activeStudents: 50, activeStaff: 4 },
+      ],
+    });
   });
 });

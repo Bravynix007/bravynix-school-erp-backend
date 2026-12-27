@@ -178,6 +178,20 @@ export class SocietyRepository {
     await tx.updateTable('societies').set(changes).where('id', '=', id).execute();
   }
 
+  /** The active Institutions of these Societies: the ones a Society's totals count (API design 10.4n). */
+  async activeInstitutions(
+    tx: Tx,
+    societyIds: readonly string[],
+  ): Promise<{ id: string; society_id: string }[]> {
+    if (societyIds.length === 0) return [];
+    return tx
+      .selectFrom('institutions')
+      .select(['id', 'society_id'])
+      .where('society_id', 'in', societyIds)
+      .where('status', '=', 1)
+      .execute();
+  }
+
   async institutions(tx: Tx, societyId: string): Promise<SocietyInstitution[]> {
     const rows = await tx
       .selectFrom('institutions')

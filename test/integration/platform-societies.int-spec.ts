@@ -155,6 +155,8 @@ describe('PLT-02 to PLT-08 Societies', () => {
         blockedSections: [],
         institutionCount: 0,
         outstandingDuesAmount: '0.00',
+        activeStudents: 0,
+        activeStaff: 0,
         logoFileId: null,
         logoUrl: null,
         institutions: [],
@@ -292,6 +294,8 @@ describe('PLT-02 to PLT-08 Societies', () => {
         blocked: false,
         institutionCount: 0,
         outstandingDuesAmount: '0.00',
+        activeStudents: 0,
+        activeStaff: 0,
         logoUrl: null,
         createdBy: expect.objectContaining({ id: superAdmin.id }),
         createdAt: expect.any(String),
@@ -348,8 +352,24 @@ describe('PLT-02 to PLT-08 Societies', () => {
       expect(res.status).toBe(200);
       expect(res.body.data).toMatchObject({ id: society.id, institutionCount: 1 });
       expect(res.body.data.institutions).toEqual([
-        { id: expect.any(String), code: 'A', name: 'Alpha School', status: 0, blockedSections: [] },
-        { id: first, code: 'Z', name: 'Zed School', status: 1, blockedSections: [] },
+        {
+          id: expect.any(String),
+          code: 'A',
+          name: 'Alpha School',
+          status: 0,
+          blockedSections: [],
+          activeStudents: 0,
+          activeStaff: 0,
+        },
+        {
+          id: first,
+          code: 'Z',
+          name: 'Zed School',
+          status: 1,
+          blockedSections: [],
+          activeStudents: 0,
+          activeStaff: 0,
+        },
       ]);
       expect(res.body.data.owners).toEqual([
         { id: owner.person, displayName: owner.email, email: owner.email, accountStatus: 1 },

@@ -12,13 +12,6 @@ export const DueErrorCode = {
   NOTE_REQUIRED: 'NOTE_REQUIRED',
 } as const;
 
-/**
- * The student count the system works out by itself. It stays 0 until the People
- * module (Phase 4) holds students, so for now every count is typed by hand with a
- * note saying where it came from (Phase 2 scope decision, 28 October 2026).
- */
-export const STUDENT_COUNT_AUTO = 0;
-
 /** A due's state (DDD 9.10). */
 export const DueStatus = { Cancelled: 0, Due: 1, Paid: 2 } as const;
 export type DueStatus = (typeof DueStatus)[keyof typeof DueStatus];

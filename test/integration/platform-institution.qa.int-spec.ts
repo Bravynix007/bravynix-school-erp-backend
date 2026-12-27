@@ -128,19 +128,18 @@ describe('QA: PLT-45 one Institution for Super Admin, adversarial (API design 10
   });
 
   describe('Q2 what it shows', () => {
-    it('is the Owner’s INS-03 view of the same Institution plus societyName and blockedSections, nothing else', async () => {
+    it('is the Owner’s INS-03 view of the same Institution plus societyName, blockedSections and the head counts, nothing else', async () => {
       const societyId = await society();
       const made = await institution(societyId, { name: 'Hill View', email: 'office@hill.test' });
       const owner = await ownerOf(societyId);
       const theirs = await read(owner.token, made.id);
       const ours = await one(made.id);
       expect([theirs.status, ours.status]).toEqual([200, 200]);
-      const { societyName, societyStatus, blockedSections, ...rest } = ours.body.data as Record<
-        string,
-        unknown
-      >;
+      const { societyName, societyStatus, blockedSections, activeStudents, activeStaff, ...rest } =
+        ours.body.data as Record<string, unknown>;
       expect(rest).toEqual(theirs.body.data);
       expect([societyName, societyStatus, blockedSections]).toEqual(['Sunrise Trust', 1, []]);
+      expect([activeStudents, activeStaff]).toEqual([0, 0]);
     });
 
     it('lists both blocked sections, drops one when lifted, and never shows another Institution’s block or the Owners block', async () => {

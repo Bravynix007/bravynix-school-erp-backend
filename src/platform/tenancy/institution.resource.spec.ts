@@ -52,6 +52,8 @@ const people = new Map([
   ['p2', { id: 'p2', displayName: 'R. Nair', roleName: 'Super Admin' }],
 ]);
 
+const counts = { activeStudents: 40, activeStaff: 5 };
+
 describe('Institution resource (API design 10.4c)', () => {
   it('shows every empty field as null; the first address line is always there', () => {
     expect(institutionResource(row(), people, null)).toMatchObject({
@@ -107,25 +109,31 @@ describe('Institution resource (API design 10.4c)', () => {
       updatedBy: people.get('p2'),
       updatedAt: '2026-10-02T00:00:00.000Z',
     });
-    expect(institutionSummary(listRow(), people, null)).toMatchObject({
+    expect(institutionSummary(listRow(), people, null, counts)).toMatchObject({
       societyId: 's1',
       societyName: 'Sunrise',
       status: 1,
       blockedSections: [],
+      activeStudents: 40,
+      activeStaff: 5,
     });
     expect(
-      institutionSummary(listRow({ staff_blocked: true, students_blocked: true }), people, null)
-        .blockedSections,
+      institutionSummary(
+        listRow({ staff_blocked: true, students_blocked: true }),
+        people,
+        null,
+        counts,
+      ).blockedSections,
     ).toEqual(['staff', 'students']);
     expect(
-      institutionSummary(listRow({ students_blocked: true }), people, null).blockedSections,
+      institutionSummary(listRow({ students_blocked: true }), people, null, counts).blockedSections,
     ).toEqual(['students']);
   });
 
   it('gives Super Admin the whole resource with the Society’s name and the blocked sections', () => {
     const offered = [{ id: 'c1', code: 'LOWER_PRIMARY', name: 'Lower Primary' }];
     expect(
-      platformInstitution(listRow({ staff_blocked: true }), people, offered, null),
+      platformInstitution(listRow({ staff_blocked: true }), people, offered, null, counts),
     ).toMatchObject({
       id: 'i1',
       societyId: 's1',
@@ -135,6 +143,8 @@ describe('Institution resource (API design 10.4c)', () => {
       version: 4,
       classesOffered: offered,
       blockedSections: ['staff'],
+      activeStudents: 40,
+      activeStaff: 5,
     });
   });
 
@@ -149,8 +159,10 @@ describe('Institution resource (API design 10.4c)', () => {
       logoUrl: null,
     });
     expect(institutionOption(row({ logo_file_id: 'f1' }), people, url).logoUrl).toBe(url);
-    expect(institutionSummary(listRow(), people, url).logoUrl).toBe(url);
-    expect(platformInstitution(listRow({ logo_file_id: 'f1' }), people, [], url)).toMatchObject({
+    expect(institutionSummary(listRow(), people, url, counts).logoUrl).toBe(url);
+    expect(
+      platformInstitution(listRow({ logo_file_id: 'f1' }), people, [], url, counts),
+    ).toMatchObject({
       logoFileId: 'f1',
       logoUrl: url,
     });

@@ -4,6 +4,7 @@ import {
   type AuthorStamps,
 } from '../../common/http/author-stamps.js';
 import type { Phone } from '../../common/validation/phone.dto.js';
+import { totalHeadCounts, type HeadCounts } from './head-counts.js';
 import type { SocietyInstitution, SocietyRow } from './society.repository.js';
 
 /** The Society as the API shows it (API design 10.4b). Every field is present; empty ones are `null`. */
@@ -34,8 +35,8 @@ export interface SocietyResource extends AuthorStamps {
   version: number;
 }
 
-/** One row of the PLT-02 list. */
-export interface SocietySummary extends AuthorStamps {
+/** One row of the PLT-02 list, with the people of its active Institutions. */
+export interface SocietySummary extends AuthorStamps, HeadCounts {
   id: string;
   code: string;
   name: string;
@@ -51,14 +52,15 @@ export interface SocietySummary extends AuthorStamps {
   logoUrl: string | null;
 }
 
-export interface SocietyDetail extends SocietyResource {
-  institutions: {
+/** PLT-03 and PLT-04: the totals are of the active Institutions; each Institution carries its own. */
+export interface SocietyDetail extends SocietyResource, HeadCounts {
+  institutions: ({
     id: string;
     code: string;
     name: string;
     status: number;
     blockedSections: ('staff' | 'students')[];
-  }[];
+  } & HeadCounts)[];
   owners: { id: string; displayName: string; email: string; accountStatus: number }[];
 }
 
@@ -101,6 +103,7 @@ export function societySummary(
   people: People,
   outstandingDuesAmount: string,
   logoUrl: string | null,
+  counts: HeadCounts,
 ): SocietySummary {
   return {
     id: row.id,
@@ -112,14 +115,17 @@ export function societySummary(
     institutionCount: row.institution_count,
     outstandingDuesAmount,
     logoUrl,
+    ...counts,
     ...authorStamps(row, people),
   };
 }
 
+/** The Society's Institutions as PLT-04 lists them, and the totals of the active ones. */
 export function institutionsOf(
   institutions: readonly SocietyInstitution[],
-): SocietyDetail['institutions'] {
-  return institutions.map(({ id, code, name, status, staff_blocked, students_blocked }) => ({
+  counts: ReadonlyMap<string, HeadCounts>,
+): Pick<SocietyDetail, 'institutions' | keyof HeadCounts> {
+  const list = institutions.map(({ id, code, name, status, staff_blocked, students_blocked }) => ({
     id,
     code,
     name,
@@ -128,5 +134,7 @@ export function institutionsOf(
       ...(staff_blocked ? (['staff'] as const) : []),
       ...(students_blocked ? (['students'] as const) : []),
     ],
+    ...counts.get(id)!,
   }));
+  return { institutions: list, ...totalHeadCounts(list.filter(({ status }) => status === 1)) };
 }

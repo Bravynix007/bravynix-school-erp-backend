@@ -163,6 +163,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
   const lock = vi.fn<PriceRateRepository['lock']>().mockResolvedValue(undefined);
   const findInstitution = vi.fn<InstitutionDirectory['find']>().mockResolvedValue(ref);
   const namesOf = vi.fn<InstitutionDirectory['names']>().mockResolvedValue(names);
+  const activeStudents = vi.fn<InstitutionDirectory['activeStudents']>().mockResolvedValue(280);
   const describe = vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map());
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const calls: IdempotentCall[] = [];
@@ -193,7 +194,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     { transaction } as unknown as DatabaseService,
     { insert, find, update, page } as unknown as DueRepository,
     { history, lock } as unknown as PriceRateRepository,
-    { find: findInstitution, names: namesOf } as unknown as InstitutionDirectory,
+    { find: findInstitution, names: namesOf, activeStudents } as unknown as InstitutionDirectory,
     { describe } as unknown as PersonDirectory,
     { record } as unknown as AuditService,
     { run } as unknown as IdempotencyService,
@@ -221,6 +222,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     send,
     notify,
     nextPlatformInvoice,
+    activeStudents,
     setProof,
     viewProof,
     clearProof,
@@ -273,8 +275,8 @@ describe('DueService', () => {
   describe('quote (PLT-24)', () => {
     const period = { periodStartDate: '2026-10-01', periodEndDate: '2027-03-31' };
 
-    it('gives the automatic count and the rate in force on the first day of the period', async () => {
-      const { service, history } = build();
+    it('gives the active students as the automatic count, at the rate in force on the first day of the period', async () => {
+      const { service, history, activeStudents } = build();
       history.mockResolvedValue([
         rate({
           id: 'october',
@@ -286,12 +288,13 @@ describe('DueService', () => {
       expect(await service.quote(admin, 'inst-1', period)).toEqual({
         institutionId: 'inst-1',
         ...period,
-        studentCountAuto: 0,
+        studentCountAuto: 280,
         priceRateId: 'october',
         ratePerStudentAmount: '65.00',
         rateEffectiveFromDate: '2026-10-01',
-        baseAmount: '0.00',
+        baseAmount: '18200.00',
       });
+      expect(activeStudents).toHaveBeenCalledWith(tx, 'inst-1');
     });
 
     it('has no rate and no base before the first rate starts, and does not refuse', async () => {
@@ -348,7 +351,7 @@ describe('DueService', () => {
         invoice_no: 'BNX/FY2026-27/0007',
         period_start_date: '2026-04-01',
         period_end_date: '2027-03-31',
-        student_count_auto: 0,
+        student_count_auto: 280,
         student_count: 300,
         student_count_note: 'From the register',
         price_rate_id: 'rate-1',
@@ -369,6 +372,20 @@ describe('DueService', () => {
         totalAmount: '14500.00',
         dueStatus: 1,
       });
+    });
+
+    it('asks for no note when the count is the automatic one, and counts that Institution', async () => {
+      const { service, insert, activeStudents } = build();
+      await service.raise(admin, key, raise({ studentCount: 280, studentCountNote: undefined }));
+      expect(activeStudents).toHaveBeenCalledWith(tx, 'inst-1');
+      expect(insert).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({
+          student_count_auto: 280,
+          student_count: 280,
+          student_count_note: null,
+        }),
+      );
     });
 
     it('locks the rates before it reads them, so none is deleted while the due is written', async () => {

@@ -12,6 +12,7 @@ import { containsPattern, type SortKey } from '../../common/pagination/paginatio
 import type { Database, Tx } from '../database/index.js';
 import { BlockSection } from '../../common/auth/block-section.js';
 import { institutionHasBlock } from './block-columns.js';
+import type { HeadCounts } from './head-counts.js';
 import type { InstitutionClassCategoriesTable, InstitutionsTable } from './tenancy.tables.js';
 
 export type InstitutionRow = Selectable<InstitutionsTable> & {
@@ -109,6 +110,23 @@ export class InstitutionRepository {
   /** One Institution with its blocked sections, for Super Admin (PLT-45); `undefined` when there is none. */
   async findWithBlocks(tx: Tx, id: string): Promise<InstitutionListRow | undefined> {
     return this.withBlocks(tx).where('institutions.id', '=', id).executeTakeFirst();
+  }
+
+  /**
+   * The active students and staff of each of these Institutions, by ID, every ID asked about included (API design
+   * 10.4n). For a Super Admin's transaction only: the database refuses anyone else.
+   */
+  async headCounts(tx: Tx, ids: readonly string[]): Promise<Map<string, HeadCounts>> {
+    if (ids.length === 0) return new Map();
+    const { rows } = await sql<{ institution_id: string; students: number; staff: number }>`
+      select institution_id, students, staff from maintenance.head_counts(${ids}::uuid[])
+    `.execute(tx);
+    return new Map(
+      rows.map((row) => [
+        row.institution_id,
+        { activeStudents: row.students, activeStaff: row.staff },
+      ]),
+    );
   }
 
   /** How many Institutions are active in an active Society. */

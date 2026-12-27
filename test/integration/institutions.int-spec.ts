@@ -762,6 +762,8 @@ describe('PLT-19 and INS-01 to INS-05 Institutions', () => {
         logoUrl: null,
         status: 1,
         blockedSections: [],
+        activeStudents: 0,
+        activeStaff: 0,
         createdBy: expect.objectContaining({ id: (await ownerOf(s1)).person }),
         createdAt: expect.any(String),
         updatedBy: expect.objectContaining({ id: (await ownerOf(s1)).person }),
