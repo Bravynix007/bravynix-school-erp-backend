@@ -5,10 +5,11 @@ import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.
 import { Policy } from '../../common/auth/policy.decorator.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
+import type { FileLinks } from '../../platform/files/index.js';
 import type { OwnerDue, OwnerDues } from './due.resource.js';
 import { OwnerDueService } from './owner-due.service.js';
 
-/** BIL-01 and BIL-02: a Society Owner reads the platform dues of their Society (PRD 9.3). */
+/** BIL-01, BIL-02 and BIL-04: a Society Owner reads the platform dues of their Society (PRD 9.3). */
 @ApiTags('Society: Platform dues')
 @Controller('platform-dues')
 export class OwnerDueController {
@@ -39,5 +40,20 @@ export class OwnerDueController {
     @Param('dueId', UuidParamPipe) dueId: string,
   ): Promise<OwnerDue> {
     return this.dues.get(principal, dueId);
+  }
+
+  @Policy({
+    roles: [RoleCode.SocietyOwner],
+    scope: 'society',
+    operationId: 'BIL-04',
+    rule: 'The receipt of a Paid due of the Owner’s own Society, as links; open while the Owners are blocked',
+    allowWhenBlocked: true,
+  })
+  @Get(':dueId/receipt')
+  receipt(
+    @CurrentPrincipal() principal: Principal,
+    @Param('dueId', UuidParamPipe) dueId: string,
+  ): Promise<FileLinks> {
+    return this.dues.receipt(principal, dueId);
   }
 }

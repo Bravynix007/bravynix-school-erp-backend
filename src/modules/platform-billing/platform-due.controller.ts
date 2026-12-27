@@ -1,4 +1,15 @@
-import { Body, Controller, Get, Headers, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Headers,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import { ApiHeader, ApiTags } from '@nestjs/swagger';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { CurrentPrincipal } from '../../common/auth/current-principal.decorator.js';
@@ -6,18 +17,24 @@ import { superAdminPolicy } from '../../common/auth/platform-policy.js';
 import type { ApiResult } from '../../common/http/api-result.js';
 import { UuidParamPipe } from '../../common/http/uuid-param.pipe.js';
 import { VersionedStatedReasonDto } from '../../common/validation/reason.dto.js';
+import { VersionDto } from '../../common/validation/version.dto.js';
+import type { FileLinks } from '../../platform/files/index.js';
 import { IDEMPOTENCY_HEADER } from '../../platform/idempotency/index.js';
 import {
   DueQuoteQueryDto,
   ListDuesQueryDto,
   MarkDuePaidDto,
+  PaymentDto,
   RaiseDueDto,
   UpdateDueDto,
 } from './due.dto.js';
 import type { DueQuote, DueResource, DueSummary } from './due.resource.js';
 import { DueService } from './due.service.js';
 
-/** PLT-24 to PLT-30: Super Admin quotes, raises, reads, edits, settles and cancels the dues of Institutions (PRD 9.3). */
+/**
+ * PLT-24 to PLT-30 and PLT-68 to PLT-72: Super Admin quotes, raises, reads, edits, settles and cancels the dues of
+ * Institutions, puts a wrong payment right and looks after its receipt (PRD 9.3).
+ */
 @ApiTags('Platform: Dues')
 @Controller('platform')
 export class PlatformDueController {
@@ -99,5 +116,64 @@ export class PlatformDueController {
     @Body() body: VersionedStatedReasonDto,
   ): Promise<DueResource> {
     return this.dues.cancel(principal, dueId, body);
+  }
+
+  @superAdminPolicy(
+    'PLT-70',
+    'Corrects the date, the mode and the reference of a Paid due’s payment; 409 INVALID_STATE for a due that is not Paid',
+  )
+  @Put('dues/:dueId/payment')
+  correctPayment(
+    @CurrentPrincipal() principal: Principal,
+    @Param('dueId', UuidParamPipe) dueId: string,
+    @Body() body: PaymentDto,
+  ): Promise<DueResource> {
+    return this.dues.correctPayment(principal, dueId, body);
+  }
+
+  @superAdminPolicy(
+    'PLT-71',
+    'Undoes the payment of a Paid due, which is Due again; its receipt and payment proof are removed',
+  )
+  @Post('dues/:dueId/undo-payment')
+  undoPayment(
+    @CurrentPrincipal() principal: Principal,
+    @Param('dueId', UuidParamPipe) dueId: string,
+    @Body() body: VersionDto,
+  ): Promise<DueResource> {
+    return this.dues.undoPayment(principal, dueId, body.version);
+  }
+
+  @superAdminPolicy(
+    'PLT-72',
+    'Gives five-minute links to look at the receipt of a Paid due and to save it; 404 once it is taken back',
+  )
+  @Get('dues/:dueId/receipt')
+  receipt(
+    @CurrentPrincipal() principal: Principal,
+    @Param('dueId', UuidParamPipe) dueId: string,
+  ): Promise<FileLinks> {
+    return this.dues.receiptLinks(principal, dueId);
+  }
+
+  @superAdminPolicy(
+    'PLT-68',
+    'Takes the receipt of a Paid due back, so the Society is not given it; 404 when already taken back',
+  )
+  @Delete('dues/:dueId/receipt')
+  withdrawReceipt(
+    @CurrentPrincipal() principal: Principal,
+    @Param('dueId', UuidParamPipe) dueId: string,
+  ): Promise<DueResource> {
+    return this.dues.withdrawReceipt(principal, dueId);
+  }
+
+  @superAdminPolicy('PLT-69', 'Issues the receipt of a Paid due again after it was taken back')
+  @Post('dues/:dueId/receipt')
+  issueReceipt(
+    @CurrentPrincipal() principal: Principal,
+    @Param('dueId', UuidParamPipe) dueId: string,
+  ): Promise<DueResource> {
+    return this.dues.issueReceipt(principal, dueId);
   }
 }

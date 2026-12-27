@@ -14,10 +14,11 @@ import {
   Min,
 } from 'class-validator';
 import { IsCalendarDate } from '../../common/validation/calendar-date.js';
+import { PAYMENT_MODES } from '../../common/money/payment-modes.js';
 import { PageQueryDto } from '../../common/pagination/pagination.js';
 import { VersionDto } from '../../common/validation/version.dto.js';
 import { WhenPresent } from '../../common/validation/when-present.js';
-import { DueStatus, PAYMENT_MODES } from './due.rules.js';
+import { DueStatus } from './due.rules.js';
 
 /** A signed adjustment: a plain decimal string with exactly two decimals (API design 7.5). */
 const SIGNED_MONEY = /^-?\d{1,8}\.\d{2}$/;
@@ -122,8 +123,11 @@ export class UpdateDueDto extends VersionDto {
   dueDate?: string | null;
 }
 
-/** PLT-29 body: when the money arrived, how, and the reference to find it by (a bank reference, a cheque number). */
-export class MarkDuePaidDto extends VersionDto {
+/**
+ * When the money arrived, how, and the reference to find it by (a bank reference, a cheque number): the body of
+ * PLT-70, which corrects what was recorded.
+ */
+export class PaymentDto extends VersionDto {
   @ApiProperty({ example: '2026-05-10', description: 'Not in the future' })
   @IsCalendarDate()
   paidDate!: string;
@@ -138,7 +142,10 @@ export class MarkDuePaidDto extends VersionDto {
   @IsString()
   @Length(1, 100)
   paymentReference?: string | null;
+}
 
+/** PLT-29 body: the payment, and the proof of it when there is one. */
+export class MarkDuePaidDto extends PaymentDto {
   @ApiPropertyOptional({
     nullable: true,
     format: 'uuid',

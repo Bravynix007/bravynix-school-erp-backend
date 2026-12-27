@@ -6,6 +6,7 @@ import type {
   InstitutionName,
   ScopeService,
 } from '../../platform/tenancy/index.js';
+import type { DueReceipts } from './due-receipts.js';
 import type { DueRepository, DueRow } from './due.repository.js';
 import { OwnerDueService } from './owner-due.service.js';
 
@@ -50,6 +51,9 @@ const due = (overrides: Partial<DueRow> = {}): DueRow =>
     ...overrides,
   }) as DueRow;
 
+const paidDue = (overrides: Partial<DueRow> = {}) =>
+  due({ due_status: 2, paid_date: '2026-05-10', payment_mode: 2, ...overrides });
+
 function build() {
   const tenants: TenantContext[] = [];
   const transaction = vi.fn<DatabaseService['transaction']>((context, work) => {
@@ -60,13 +64,15 @@ function build() {
   const find = vi.fn<DueRepository['find']>();
   const namesOf = vi.fn<InstitutionDirectory['names']>().mockResolvedValue(names);
   const forPrincipal = vi.fn<ScopeService['forPrincipal']>().mockResolvedValue({ tenant } as never);
+  const receiptLinks = vi.fn<DueReceipts['links']>().mockResolvedValue({} as never);
   const service = new OwnerDueService(
     { transaction } as unknown as DatabaseService,
     { all, find } as unknown as DueRepository,
     { names: namesOf } as unknown as InstitutionDirectory,
     { forPrincipal } as unknown as ScopeService,
+    { links: receiptLinks } as unknown as DueReceipts,
   );
-  return { service, tenants, all, find, namesOf, forPrincipal };
+  return { service, tenants, all, find, namesOf, forPrincipal, receiptLinks };
 }
 
 describe('OwnerDueService', () => {
@@ -174,6 +180,38 @@ describe('OwnerDueService', () => {
       const error = await service.get(owner, 'due-9').catch((e: unknown) => e);
       expect(error).toBeInstanceOf(AppException);
       expect((error as AppException).status).toBe(404);
+    });
+  });
+
+  describe('the receipt (BIL-02, BIL-04)', () => {
+    it('says a receipt is there for a Paid due until it is taken back', async () => {
+      const { service, find } = build();
+      for (const [row, available] of [
+        [due({ receipt_withdrawn_at: null }), false],
+        [paidDue({ receipt_withdrawn_at: null }), true],
+        [paidDue({ receipt_withdrawn_at: new Date() }), false],
+      ] as const) {
+        find.mockResolvedValue(row);
+        expect((await service.get(owner, 'due-1')).receiptAvailable).toBe(available);
+      }
+    });
+
+    it('draws the receipt of a due the Owner’s tenant sees, naming the due’s own Institution', async () => {
+      const { service, find, receiptLinks, tenants } = build();
+      const row = paidDue();
+      find.mockResolvedValue(row);
+      await service.receipt(owner, 'due-1');
+      expect(receiptLinks).toHaveBeenCalledWith(tx, row);
+      // The Owner's tenant holds only active Institutions; the due's one may have been deactivated since.
+      expect(tenants).toEqual([tenant, { ...tenant, institutionIds: ['inst-1'] }]);
+    });
+
+    it('answers 404 for a due the Owner’s tenant cannot see', async () => {
+      const { service, find, receiptLinks } = build();
+      find.mockResolvedValue(undefined);
+      const error = await service.receipt(owner, 'due-9').catch((e: unknown) => e);
+      expect((error as AppException).status).toBe(404);
+      expect(receiptLinks).not.toHaveBeenCalled();
     });
   });
 });

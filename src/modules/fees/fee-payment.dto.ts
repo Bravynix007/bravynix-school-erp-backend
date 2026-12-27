@@ -4,7 +4,7 @@ import { MONEY_PATTERN } from '../../common/money/money.js';
 import { IsCalendarDate } from '../../common/validation/calendar-date.js';
 import { LowerCaseUuid } from '../../common/validation/lower-case-uuid.js';
 import { NotBlank } from '../../common/validation/not-blank.js';
-import { PAYMENT_MODES } from './fee-payment.rules.js';
+import { PAYMENT_MODES } from '../../common/money/payment-modes.js';
 
 /** FEE-12 body: one payment against a student's account (API design 10.20). */
 export class RecordPaymentDto {

@@ -179,6 +179,8 @@ yourself as a required reviewer, so every deploy waits for your approval. Give i
 | `R2_BUCKET`                | `bravynix-school-erp-prod-private`, for every file that needs a signed link   |
 | `R2_PUBLIC_BUCKET`         | `bravynix-school-erp-prod-public`, for pictures anyone may see, such as logos |
 | `R2_PUBLIC_BASE_URL`       | `https://school-files.bravynix.com`, the custom domain of the public bucket   |
+| `RECEIPT_ISSUER_PHONE`     | the phone printed on BravyNix's receipts; unset prints none                   |
+| `RECEIPT_ISSUER_ADDRESS`   | the address printed on BravyNix's receipts; unset prints none                 |
 | `API_BEHIND_LOAD_BALANCER` | leave unset until step 7; `true` once `api.<domain>` serves the API           |
 
 These are variables, not secrets: none of them is a key or password.
