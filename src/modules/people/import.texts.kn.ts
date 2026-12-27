@@ -1,7 +1,7 @@
 import type { ImportTexts } from './import.texts.types.js';
 
 export const KANNADA_IMPORT_TEXTS: ImportTexts = {
-  columnCount: (expected, found) => `${expected} ಕಾಲಮ್‌ಗಳು ಇರಬೇಕು, ಆದರೆ ${found} ಇವೆ`,
+  columnCount: (expected, found) => `${expected} ಕಾಲಂಗಳು ಇರಬೇಕು, ಆದರೆ ${found} ಇವೆ`,
   checkCommas:
     'ಸಾಲಿನಲ್ಲಿ ಕಾಮಾ ಕಡಿಮೆ ಅಥವಾ ಹೆಚ್ಚು ಇದೆಯೇ ನೋಡಿ. ಕಾಮಾ ಇರುವ ಮೌಲ್ಯವನ್ನು ಉದ್ಧರಣ ಚಿಹ್ನೆಗಳ ಒಳಗೆ ಬರೆಯಿರಿ.',
   required: (column) => `${column} ಅಗತ್ಯ`,
@@ -11,10 +11,10 @@ export const KANNADA_IMPORT_TEXTS: ImportTexts = {
   useAtMostEachPart: (max) => `ಹೆಸರಿನ ಪ್ರತಿ ಭಾಗಕ್ಕೆ ಗರಿಷ್ಠ ${max} ಅಕ್ಷರಗಳನ್ನು ಬಳಸಿ.`,
   writeStudentName: 'ವಿದ್ಯಾರ್ಥಿಯ ಹೆಸರನ್ನು ಬರೆಯಿರಿ.',
   writePersonName: 'ವ್ಯಕ್ತಿಯ ಹೆಸರನ್ನು ಬರೆಯಿರಿ.',
-  writeGuardianName: 'ಪೋಷಕರ ಹೆಸರನ್ನು ಬರೆಯಿರಿ.',
+  writeGuardianName: 'ಪೋಷಕರ ಅಥವಾ ಪಾಲಕರ ಹೆಸರನ್ನು ಬರೆಯಿರಿ.',
   writePhone: '10 ಅಂಕಿಯ ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯನ್ನು ಬರೆಯಿರಿ, ಉದಾಹರಣೆಗೆ 9876543210.',
   invalidPhone: (column) => `${column} ಸರಿಯಾದ ಫೋನ್ ಸಂಖ್ಯೆಯಲ್ಲ`,
-  writeRollNumber: 'ವಿದ್ಯಾರ್ಥಿಯ ರೋಲ್ ನಂಬರ್ ಬರೆಯಿರಿ.',
+  writeRollNumber: 'ವಿದ್ಯಾರ್ಥಿಯ ರೋಲ್ ಸಂಖ್ಯೆ ಬರೆಯಿರಿ.',
   notAClass: (name) => `${name} ಎಂಬ ತರಗತಿ ಇಲ್ಲ`,
   notASection: (section, className) => `${className} ತರಗತಿಯಲ್ಲಿ ${section} ಎಂಬ ವಿಭಾಗ ಇಲ್ಲ`,
   addClassFirst: 'ಮೊದಲು "ಶಾಲೆಯ ಸೆಟಪ್" ನಲ್ಲಿ ತರಗತಿಯನ್ನು ಸೇರಿಸಿ.',
@@ -35,15 +35,15 @@ export const KANNADA_IMPORT_TEXTS: ImportTexts = {
   notADate: (column) => `${column} ಸರಿಯಾದ ದಿನಾಂಕವಲ್ಲ`,
   writeDate: 'DD-MM-YYYY ರೀತಿಯಲ್ಲಿ ಬರೆಯಿರಿ, ಉದಾಹರಣೆಗೆ 01-06-2026, ಅಥವಾ ಖಾಲಿ ಬಿಡಿ.',
   sameAsRow: (column, row) => `${row} ನೇ ಸಾಲಿನಲ್ಲೂ ಇದೇ ${column} ಇದೆ`,
-  ownRollNumber: 'ಒಂದು ವಿಭಾಗದ ಪ್ರತಿ ವಿದ್ಯಾರ್ಥಿಗೂ ಪ್ರತ್ಯೇಕ ರೋಲ್ ನಂಬರ್ ನೀಡಿ.',
+  ownRollNumber: 'ಒಂದು ವಿಭಾಗದ ಪ್ರತಿ ವಿದ್ಯಾರ್ಥಿಗೂ ಪ್ರತ್ಯೇಕ ರೋಲ್ ಸಂಖ್ಯೆ ನೀಡಿ.',
   ownEmail: 'ಪ್ರತಿ ವ್ಯಕ್ತಿಗೂ ಪ್ರತ್ಯೇಕ ಇಮೇಲ್ ಬೇಕು.',
   ownEmployeeId: 'ಪ್ರತಿ ವ್ಯಕ್ತಿಗೂ ಪ್ರತ್ಯೇಕ EmployeeID ನೀಡಿ, ಅಥವಾ ಖಾಲಿ ಬಿಡಿ.',
   rollNumberUsed: 'ಈ ವಿಭಾಗದಲ್ಲಿ RollNumber ಈಗಾಗಲೇ ಬಳಕೆಯಲ್ಲಿದೆ',
   rollNumberUsedFix:
-    'ಬೇರೆ ರೋಲ್ ನಂಬರ್ ಬಳಸಿ, ಅಥವಾ ಈ ವಿದ್ಯಾರ್ಥಿಯನ್ನು ಈಗಾಗಲೇ ಸೇರಿಸಿದ್ದರೆ ಸಾಲನ್ನು ತೆಗೆಯಿರಿ.',
+    'ಬೇರೆ ರೋಲ್ ಸಂಖ್ಯೆ ಬಳಸಿ, ಅಥವಾ ಈ ವಿದ್ಯಾರ್ಥಿಯನ್ನು ಈಗಾಗಲೇ ಸೇರಿಸಿದ್ದರೆ ಸಾಲನ್ನು ತೆಗೆಯಿರಿ.',
   guardianEmailNotParent: 'GuardianEmail ಇರುವ ಖಾತೆಯನ್ನು ಪೋಷಕರ ಖಾತೆಯಾಗಿಯೂ ಬಳಸಲಾಗದು',
   guardianEmailNotLinked: 'GuardianEmail ಇರುವ ಖಾತೆಯನ್ನು ಲಿಂಕ್ ಮಾಡಲಾಗದು',
-  anotherGuardianEmail: 'ಪೋಷಕರಿಗೆ ಬೇರೆ ಇಮೇಲ್ ಬಳಸಿ, ಅಥವಾ ಖಾಲಿ ಬಿಡಿ.',
+  anotherGuardianEmail: 'ಪಾಲಕರಿಗೆ ಬೇರೆ ಇಮೇಲ್ ಬಳಸಿ, ಅಥವಾ ಖಾಲಿ ಬಿಡಿ.',
   chooseActiveYear: 'ಸಕ್ರಿಯ ಶೈಕ್ಷಣಿಕ ವರ್ಷವನ್ನು ಆಯ್ಕೆ ಮಾಡಿ ಮತ್ತೆ ಪ್ರಾರಂಭಿಸಿ.',
   openSectionAgain: 'ವಿಭಾಗವನ್ನು ಮತ್ತೆ ತೆರೆಯಿರಿ, ಅಥವಾ ಬೇರೆಯದನ್ನು ಆಯ್ಕೆ ಮಾಡಿ.',
   uploadAgain: 'ಫೈಲ್ ಅನ್ನು ಮತ್ತೆ ಅಪ್‌ಲೋಡ್ ಮಾಡಿ.',

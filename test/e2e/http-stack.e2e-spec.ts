@@ -247,6 +247,17 @@ describe('HTTP stack', () => {
       const res = await request(http).get('/v1/nowhere').set('Accept-Language', 'hi-IN');
       expect(res.body.message).toBe('Not found');
     });
+
+    it('answers a wrong field in the language asked for, message and field alike', async () => {
+      const res = await request(http)
+        .post('/v1/fixtures/echo')
+        .set('Accept-Language', 'kn-IN')
+        .send({})
+        .expect(400);
+      expect(res.body.errors).toContainEqual(
+        expect.objectContaining({ field: 'name', message: 'ಇದನ್ನು ತುಂಬುವುದು ಕಡ್ಡಾಯ' }),
+      );
+    });
   });
 
   describe('policy guard (API design 6.4)', () => {

@@ -164,18 +164,19 @@ describe('fee payments and receipts', () => {
   const pay = (
     id: string,
     fields: object = {},
-    options: { token?: string; key?: string | null } = {},
+    options: { token?: string; key?: string | null; language?: string } = {},
   ) => {
     let req = request(t.app.getHttpServer())
       .post(`/v1/fee-accounts/${id}/payments`)
-      .set('Authorization', `Bearer ${options.token ?? owner.token}`);
+      .set('Authorization', `Bearer ${options.token ?? owner.token}`)
+      .set('Accept-Language', options.language ?? 'en');
     if (options.key !== null) req = req.set('Idempotency-Key', options.key ?? randomUUID());
     return req.send(paymentBody(fields)).then((res) => ({
       status: res.status,
       body: res.body as {
         data?: unknown;
         code?: string;
-        errors?: { field: string; code: string; params?: unknown }[];
+        errors?: { field: string; code: string; message?: string; params?: unknown }[];
       },
       headers: res.headers,
     }));
@@ -710,6 +711,10 @@ describe('fee payments and receipts', () => {
         expect(codeOf(res)).toEqual([422, 'AMOUNT_EXCEEDS_BALANCE']);
         expect(res.body.errors).toMatchObject([
           { field: 'amount', code: 'AMOUNT_EXCEEDS_BALANCE', params: { max: '1000.00' } },
+        ]);
+        const inKannada = await pay(id, { amount: '1000.01' }, { language: 'kn' });
+        expect(inKannada.body.errors).toMatchObject([
+          { field: 'amount', message: 'ಗರಿಷ್ಠ 1000.00' },
         ]);
         expect((await receiptRows(id)).map((row) => row.receipt_seq)).toEqual([1]);
         expect((await pay(id, { amount: '1000.00' })).status).toBe(201);

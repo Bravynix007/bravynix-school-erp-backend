@@ -751,7 +751,7 @@ describe('student and staff CSV import', () => {
         {
           column: 'RollNumber',
           message: 'RollNumber ಅಗತ್ಯ',
-          fix: 'ವಿದ್ಯಾರ್ಥಿಯ ರೋಲ್ ನಂಬರ್ ಬರೆಯಿರಿ.',
+          fix: 'ವಿದ್ಯಾರ್ಥಿಯ ರೋಲ್ ಸಂಖ್ಯೆ ಬರೆಯಿರಿ.',
         },
       ]);
     });

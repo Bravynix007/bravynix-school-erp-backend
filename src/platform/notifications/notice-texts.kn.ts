@@ -18,9 +18,12 @@ const MONTHS = [
 
 const day = (date: string): string => formatDay(date, MONTHS);
 
-/** The first day, or both ends of a stretch. */
+/** "X ರಿಂದ Y", to be closed with "ವರೆಗೆ" or "ವರೆಗಿನ" as its sentence needs. */
+const stretch = (start: string, end: string): string => `${day(start)} ರಿಂದ ${day(end)}`;
+
+/** The one day, or the stretch from the first to the last. */
 const days = (start: string, end: string): string =>
-  start === end ? day(start) : `${day(start)} ರಿಂದ ${day(end)}`;
+  start === end ? day(start) : `${stretch(start, end)} ವರೆಗೆ`;
 
 function reportReason(reason: number): string {
   switch (reason) {
@@ -68,7 +71,8 @@ export const KANNADA_NOTICES: NoticeCatalogue = {
     const created = isHoliday ? 'ರಜೆ' : 'ಹೊಸ ಕಾರ್ಯಕ್ರಮ';
     const lead = { created, updated: 'ಬದಲಾವಣೆ', cancelled: 'ರಜೆ ರದ್ದು' }[change];
     const when = days(startDate, endDate);
-    const holiday = startDate === endDate ? `${when} ರ ರಜೆ` : `${when} ವರೆಗಿನ ರಜೆ`;
+    const holiday =
+      startDate === endDate ? `${when} ರ ರಜೆ` : `${stretch(startDate, endDate)} ವರೆಗಿನ ರಜೆ`;
     return {
       title: `${lead}: ${title}`,
       body:

@@ -105,80 +105,182 @@ it('writes alerts in every language it writes messages in', () => {
   expect(Object.keys(NOTICE_CATALOGUES)).toEqual(Object.keys(MESSAGE_CATALOGUES));
 });
 
-/** The facts an alert's body repeats as they are given; dates and codes are written the language's way. */
-const NAMED_IN_BODY = new Set([
-  'firstName',
-  'studentName',
-  'subjectName',
-  'examName',
-  'sectionLabel',
-  'institutionName',
-  'students',
-  'venue',
-]);
+const reported = (reason: string) =>
+  `Sunrise School ನಲ್ಲಿ ಒಬ್ಬ ಪೋಷಕರು ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ ಮಾಡಿದ್ದಾರೆ (${reason}). ನೋಡಲು "AI ವರದಿಗಳು" ತೆರೆಯಿರಿ.`;
 
+// Each alert whole, so one that says the opposite (added for removed, given for taken away) cannot pass.
 describe('the Kannada alerts', () => {
-  const cases: NoticeTemplate[] = [
-    { key: 'attendance.absent', params: { firstName: 'Meera', date: '2026-11-16' } },
-    { key: 'diary.entry', params: { subjectName: 'Maths', date: '2026-11-16' } },
-    { key: 'fees.due_soon', params: { studentName: 'Meera', dueDate: '2026-11-16' } },
-    { key: 'fees.due_today', params: { studentName: 'Meera' } },
-    { key: 'fees.overdue', params: { studentName: 'Meera', dueDate: '2026-11-16' } },
-    { key: 'fees.payment_recorded', params: { studentName: 'Meera' } },
-    { key: 'fees.overdue_list', params: { students: 1 } },
-    { key: 'fees.overdue_list', params: { students: 3 } },
-    { key: 'events.notice', params: holiday },
-    {
-      key: 'events.notice',
-      params: { ...holiday, change: 'updated', isHoliday: false, venue: 'Hall' },
-    },
-    { key: 'events.notice', params: { ...holiday, change: 'cancelled', endDate: '2026-11-10' } },
-    {
-      key: 'exams.datesheet_published',
-      params: { examName: 'Term 1', startDate: '2026-11-16', endDate: '2026-11-20' },
-    },
-    ...(['added', 'changed', 'removed'] as const).map((change) => ({
-      key: 'exams.datesheet_paper' as const,
-      params: { examName: 'Term 1', subjectName: 'Maths', change },
-    })),
-    { key: 'exams.result_published', params: { examName: 'Term 1' } },
-    ...(['submitted', 'changed'] as const).map((event) => ({
-      key: 'exams.marks_sheet' as const,
-      params: { event, examName: 'Term 1', subjectName: 'Maths', sectionLabel: '5 A' },
-    })),
-    { key: 'billing.due_raised', params: { institutionName: 'Sunrise School' } },
-    { key: 'ai.cap', params: { institutionName: 'Sunrise School', reached: true } },
-    { key: 'ai.cap', params: { institutionName: 'Sunrise School', reached: false } },
-    ...[1, 2, 3].map((reason) => ({
-      key: 'ai.report' as const,
-      params: { institutionName: 'Sunrise School', reason },
-    })),
-    { key: 'admissions.follow_up', params: { studentName: 'Meera' } },
-    ...[true, false].flatMap((granted) =>
-      ['Sunrise School', ''].map((institutionName) => ({
-        key: 'people.admin_access' as const,
-        params: { granted, institutionName },
-      })),
-    ),
+  const meera = { studentName: 'Meera' };
+  const paper = { examName: 'Term 1', subjectName: 'Maths' };
+  const sheet = { ...paper, sectionLabel: '5 A' };
+  const institutionName = 'Sunrise School';
+
+  type Alert = [NoticeTemplate, title: string, body: string];
+  const alerts: Alert[] = [
+    [
+      { key: 'attendance.absent', params: { firstName: 'Meera', date: '2026-11-16' } },
+      'ಗೈರು ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ',
+      '16 ನವೆಂಬರ್ 2026 ರಂದು Meera ಅವರನ್ನು ಗೈರು ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ.',
+    ],
+    [
+      { key: 'diary.entry', params: { subjectName: 'Maths', date: '2026-01-02' } },
+      'ಹೊಸ ಡೈರಿ ನಮೂದು',
+      'Maths: 2 ಜನವರಿ 2026 ರ ಡೈರಿ ನಮೂದು.',
+    ],
+    [
+      { key: 'fees.due_soon', params: { ...meera, dueDate: '2026-11-16' } },
+      'ಶುಲ್ಕದ ಕೊನೆಯ ದಿನ ಹತ್ತಿರವಿದೆ',
+      'Meera ಅವರ ಶುಲ್ಕ ಪಾವತಿಗೆ 16 ನವೆಂಬರ್ 2026 ಕೊನೆಯ ದಿನ.',
+    ],
+    [
+      { key: 'fees.due_today', params: meera },
+      'ಇಂದು ಶುಲ್ಕದ ಕೊನೆಯ ದಿನ',
+      'Meera ಅವರ ಶುಲ್ಕ ಪಾವತಿಗೆ ಇಂದು ಕೊನೆಯ ದಿನ.',
+    ],
+    [
+      { key: 'fees.overdue', params: { ...meera, dueDate: '2026-11-16' } },
+      'ಶುಲ್ಕದ ಅವಧಿ ಮೀರಿದೆ',
+      'Meera ಅವರ ಶುಲ್ಕಕ್ಕೆ 16 ನವೆಂಬರ್ 2026 ಕೊನೆಯ ದಿನವಾಗಿತ್ತು, ಇನ್ನೂ ಪಾವತಿಯಾಗಿಲ್ಲ.',
+    ],
+    [
+      { key: 'fees.payment_recorded', params: meera },
+      'ಪಾವತಿ ಸ್ವೀಕರಿಸಲಾಗಿದೆ',
+      'Meera ಅವರ ಪಾವತಿ ದಾಖಲಾಗಿದೆ. ರಸೀದಿ "ಶುಲ್ಕ" ವಿಭಾಗದಲ್ಲಿ ಸಿದ್ಧವಿದೆ.',
+    ],
+    [
+      { key: 'fees.overdue_list', params: { students: 1 } },
+      'ಅವಧಿ ಮೀರಿದ ಶುಲ್ಕ',
+      '1 ವಿದ್ಯಾರ್ಥಿಯ ಶುಲ್ಕದ ಅವಧಿ ಮೀರಿದೆ.',
+    ],
+    [
+      { key: 'fees.overdue_list', params: { students: 3 } },
+      'ಅವಧಿ ಮೀರಿದ ಶುಲ್ಕ',
+      '3 ವಿದ್ಯಾರ್ಥಿಗಳ ಶುಲ್ಕದ ಅವಧಿ ಮೀರಿದೆ.',
+    ],
+    [{ key: 'events.notice', params: holiday }, 'ರಜೆ: Deepavali', '8 ನವೆಂಬರ್ 2026'],
+    [
+      {
+        key: 'events.notice',
+        params: { ...holiday, isHoliday: false, title: 'Sports Day', venue: 'Hall' },
+      },
+      'ಹೊಸ ಕಾರ್ಯಕ್ರಮ: Sports Day',
+      '8 ನವೆಂಬರ್ 2026, ಸ್ಥಳ: Hall',
+    ],
+    [
+      { key: 'events.notice', params: { ...holiday, change: 'updated', endDate: '2026-11-10' } },
+      'ಬದಲಾವಣೆ: Deepavali',
+      '8 ನವೆಂಬರ್ 2026 ರಿಂದ 10 ನವೆಂಬರ್ 2026 ವರೆಗೆ',
+    ],
+    [
+      { key: 'events.notice', params: { ...holiday, change: 'cancelled' } },
+      'ರಜೆ ರದ್ದು: Deepavali',
+      'ನಿಮ್ಮ ಮಗುವಿಗೆ 8 ನವೆಂಬರ್ 2026 ರ ರಜೆ ರದ್ದಾಗಿದೆ.',
+    ],
+    [
+      { key: 'events.notice', params: { ...holiday, change: 'cancelled', endDate: '2026-11-10' } },
+      'ರಜೆ ರದ್ದು: Deepavali',
+      'ನಿಮ್ಮ ಮಗುವಿಗೆ 8 ನವೆಂಬರ್ 2026 ರಿಂದ 10 ನವೆಂಬರ್ 2026 ವರೆಗಿನ ರಜೆ ರದ್ದಾಗಿದೆ.',
+    ],
+    [
+      {
+        key: 'exams.datesheet_published',
+        params: { examName: 'Term 1', startDate: '2026-11-16', endDate: '2026-11-20' },
+      },
+      'ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಪ್ರಕಟವಾಗಿದೆ',
+      'Term 1: 16 ನವೆಂಬರ್ 2026 ರಿಂದ 20 ನವೆಂಬರ್ 2026 ವರೆಗೆ.',
+    ],
+    [
+      { key: 'exams.datesheet_paper', params: { ...paper, change: 'added' } },
+      'ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಬದಲಾಗಿದೆ',
+      'Term 1: Maths ಪತ್ರಿಕೆಯನ್ನು ಸೇರಿಸಲಾಗಿದೆ.',
+    ],
+    [
+      { key: 'exams.datesheet_paper', params: { ...paper, change: 'changed' } },
+      'ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಬದಲಾಗಿದೆ',
+      'Term 1: Maths ಪತ್ರಿಕೆಯನ್ನು ಬದಲಿಸಲಾಗಿದೆ.',
+    ],
+    [
+      { key: 'exams.datesheet_paper', params: { ...paper, change: 'removed' } },
+      'ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಬದಲಾಗಿದೆ',
+      'Term 1: Maths ಪತ್ರಿಕೆಯನ್ನು ತೆಗೆಯಲಾಗಿದೆ.',
+    ],
+    [
+      { key: 'exams.result_published', params: { examName: 'Term 1' } },
+      'ಪರೀಕ್ಷಾ ಫಲಿತಾಂಶ ಪ್ರಕಟವಾಗಿದೆ',
+      'Term 1: ಫಲಿತಾಂಶ ಬಂದಿದೆ.',
+    ],
+    [
+      { key: 'exams.marks_sheet', params: { ...sheet, event: 'submitted' } },
+      'ಅಂಕಗಳು ಸಲ್ಲಿಕೆಯಾಗಿವೆ',
+      'Term 1: 5 A ವಿಭಾಗದ Maths ಅಂಕಗಳನ್ನು ಪರಿಶೀಲನೆಗೆ ಸಲ್ಲಿಸಲಾಗಿದೆ.',
+    ],
+    [
+      { key: 'exams.marks_sheet', params: { ...sheet, event: 'changed' } },
+      'ಅಂಕಗಳು ಬದಲಾಗಿವೆ',
+      'Term 1: 5 A ವಿಭಾಗದ Maths ಅಂಕಗಳನ್ನು ಸಲ್ಲಿಸಿದ ನಂತರ ಬದಲಿಸಲಾಗಿದೆ.',
+    ],
+    [
+      { key: 'billing.due_raised', params: { institutionName } },
+      'ಹೊಸ ಪ್ಲಾಟ್‌ಫಾರ್ಮ್ ಬಾಕಿ',
+      'Sunrise School ಗೆ ಪ್ಲಾಟ್‌ಫಾರ್ಮ್ ಬಾಕಿ ವಿಧಿಸಲಾಗಿದೆ. ನೋಡಲು "ಪ್ಲಾಟ್‌ಫಾರ್ಮ್ ಬಾಕಿ" ತೆರೆಯಿರಿ.',
+    ],
+    [
+      { key: 'ai.cap', params: { institutionName, reached: true } },
+      'ಸಹಾಯಕದ ಮಿತಿ ಮುಗಿದಿದೆ',
+      'ಮುಂದಿನ ತಿಂಗಳವರೆಗೆ Sunrise School ನ ಪೋಷಕರು ಸಹಾಯಕಕ್ಕೆ ಹೆಚ್ಚಿನ ಪ್ರಶ್ನೆ ಕೇಳಲಾಗದು. ಮಿತಿ ಹೆಚ್ಚಿಸಬೇಕಿದ್ದರೆ BravyNix ಅನ್ನು ಕೇಳಿ.',
+    ],
+    [
+      { key: 'ai.cap', params: { institutionName, reached: false } },
+      'ಸಹಾಯಕದ ಬಳಕೆ ಮಿತಿಯ 80% ತಲುಪಿದೆ',
+      'Sunrise School ನಲ್ಲಿ ಸಹಾಯಕಕ್ಕೆ ಕೇಳಿದ ಪ್ರಶ್ನೆಗಳು ಈ ತಿಂಗಳ ಮಿತಿಯ 80% ತಲುಪಿವೆ.',
+    ],
+    [
+      { key: 'ai.report', params: { institutionName, reason: 1 } },
+      'ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ',
+      reported('ತಪ್ಪು ಉತ್ತರ'),
+    ],
+    [
+      { key: 'ai.report', params: { institutionName, reason: 2 } },
+      'ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ',
+      reported('ಅನುಮಾನಾಸ್ಪದ ಅಥವಾ ಅಸುರಕ್ಷಿತ'),
+    ],
+    [
+      { key: 'ai.report', params: { institutionName, reason: 3 } },
+      'ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ',
+      reported('ಇತರೆ'),
+    ],
+    [
+      { key: 'admissions.follow_up', params: meera },
+      'ಇಂದು ಪ್ರವೇಶದ ಅನುಸರಣೆ',
+      'Meera ಅವರ ಪ್ರವೇಶ ವಿಚಾರಣೆಯನ್ನು ಅನುಸರಿಸಿ.',
+    ],
+    [
+      { key: 'people.admin_access', params: { institutionName, granted: true } },
+      'ಅಡ್ಮಿನ್ ಪ್ರವೇಶ ನೀಡಲಾಗಿದೆ',
+      'ನೀವು ಈಗ Sunrise School ನ ಅಡ್ಮಿನ್.',
+    ],
+    [
+      { key: 'people.admin_access', params: { institutionName, granted: false } },
+      'ಅಡ್ಮಿನ್ ಪ್ರವೇಶ ತೆಗೆಯಲಾಗಿದೆ',
+      'ನೀವು ಇನ್ನು Sunrise School ನ ಅಡ್ಮಿನ್ ಅಲ್ಲ.',
+    ],
+    [
+      { key: 'people.admin_access', params: { institutionName: '', granted: true } },
+      'ಅಡ್ಮಿನ್ ಪ್ರವೇಶ ನೀಡಲಾಗಿದೆ',
+      'ನೀವು ಈಗ ಶಾಲೆಯ ಅಡ್ಮಿನ್.',
+    ],
+    [
+      { key: 'people.admin_access', params: { institutionName: '', granted: false } },
+      'ಅಡ್ಮಿನ್ ಪ್ರವೇಶ ತೆಗೆಯಲಾಗಿದೆ',
+      'ನೀವು ಇನ್ನು ಶಾಲೆಯ ಅಡ್ಮಿನ್ ಅಲ್ಲ.',
+    ],
   ];
-  const kannada = /[\u0C80-\u0CFF]/;
 
-  it('has a case for every alert', () => {
-    expect(new Set(cases.map(({ key }) => key))).toEqual(new Set(Object.keys(ENGLISH_NOTICES)));
+  it('has every alert', () => {
+    expect(new Set(alerts.map(([{ key }]) => key))).toEqual(new Set(Object.keys(ENGLISH_NOTICES)));
   });
 
-  it.each(cases)('writes $key with its facts', (template) => {
-    const text = textIn({ title: '', body: '', template }, 'kn');
-    expect(text.title).toMatch(kannada);
-    expect(`${text.title} ${text.body}`).not.toMatch(/undefined|\$\{|null/);
-    const facts = Object.entries(template.params)
-      .filter(([name, value]) => NAMED_IN_BODY.has(name) && value !== '' && value !== null)
-      .map(([, value]) => String(value));
-    expect(facts.filter((fact) => !text.body.includes(fact))).toEqual([]);
-  });
-
-  it('writes dates with Kannada months', () => {
-    const template = cases.find(({ key }) => key === 'attendance.absent')!;
-    expect(textIn({ title: '', body: '', template }, 'kn').body).toContain('16 ನವೆಂಬರ್ 2026');
+  it.each(alerts)('writes %o', (template, title, body) => {
+    expect(textIn({ title: '', body: '', template }, 'kn')).toEqual({ title, body });
   });
 });

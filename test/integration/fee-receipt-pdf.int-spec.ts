@@ -96,13 +96,15 @@ describe('the receipt PDF', () => {
     return (res.body as { data: { receipt: Receipt } }).data.receipt;
   };
   const receipt = (id: string, token = owner.token) => api('get', `/v1/fee-receipts/${id}`, token);
-  const download = async (id: string, token = owner.token) => {
+  const download = async (id: string, token = owner.token, language = 'en') => {
     const res = await request(t.app.getHttpServer())
       .get(`/v1/fee-receipts/${id}/download`)
-      .set('Authorization', `Bearer ${token}`);
+      .set('Authorization', `Bearer ${token}`)
+      .set('Accept-Language', language);
     return {
       status: res.status,
       code: (res.body as { code?: string }).code,
+      message: (res.body as { message?: string }).message,
       data: (res.body as { data?: { url: string; expiresAt: string } }).data,
       retryAfter: res.headers['retry-after'] as string | undefined,
     };
@@ -236,6 +238,10 @@ describe('the receipt PDF', () => {
       expect((await receipt(made.id)).body.data).toMatchObject({ isPdfReady: false });
       const early = await download(made.id);
       expect([early.status, early.code, early.retryAfter]).toEqual([409, 'FILE_NOT_READY', '5']);
+      expect(early.message).toBe('The receipt is being prepared; try again in a few seconds');
+      expect((await download(made.id, owner.token, 'kn')).message).toBe(
+        'ರಸೀದಿ ಸಿದ್ಧವಾಗುತ್ತಿದೆ; ಕೆಲವು ಸೆಕೆಂಡುಗಳ ನಂತರ ಮತ್ತೆ ಪ್ರಯತ್ನಿಸಿ',
+      );
     });
 
     it('queues nothing for a payment that is refused', async () => {
