@@ -40,6 +40,20 @@ describe('headOf', () => {
     });
   });
 
+  it.each([
+    ['3rd Cross\nJayanagar\r\nBengaluru', '3rd Cross, Jayanagar, Bengaluru'],
+    ['3rd Cross,\n\n  Jayanagar , \n', '3rd Cross, Jayanagar'],
+    ['12, Temple Road', '12, Temple Road'],
+  ])('prints %j on one line with its commas', (address, printed) => {
+    expect(headOf({ ...everything, address }, profile).lines.address).toBe(printed);
+  });
+
+  it('leaves out an address of commas and line breaks alone', () => {
+    expect(headOf({ ...everything, address: ',\n,' }, profile).lines).toEqual({
+      phone: profile.phone,
+    });
+  });
+
   it('keeps what was typed to itself while its switch is off', () => {
     const off = { ...NOTHING_CHOSEN, address: 'Opposite the lake', phone: '080 0000 0000' };
     expect(headOf(off, profile)).toEqual({ logoFileId: null, lines: {} });

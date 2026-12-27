@@ -30,9 +30,19 @@ export interface ReceiptHead {
   lines: { address?: string; phone?: string };
 }
 
+/**
+ * An address as the receipt prints it: typed over several lines, each break reads as a comma, so two lines never run
+ * into each other. `null` when nothing is left.
+ */
+function asOneLine(address: string): string | null {
+  const parts = address.split(/[\r\n]+/).map((part) => part.replace(/[\s,]+$/, '').trim());
+  return parts.filter((part) => part !== '').join(', ') || null;
+}
+
 /** The head these choices give with this profile. A line the school chose but has nothing for is left out. */
 export function headOf(choices: ReceiptChoices, profile: Letterhead): ReceiptHead {
-  const address = choices.showAddress ? (choices.address ?? profile.address) : null;
+  const written = choices.showAddress ? (choices.address ?? profile.address) : null;
+  const address = written === null ? null : asOneLine(written);
   const phone = choices.showPhone ? (choices.phone ?? profile.phone) : null;
   return {
     logoFileId: choices.showLogo ? profile.logoFileId : null,
