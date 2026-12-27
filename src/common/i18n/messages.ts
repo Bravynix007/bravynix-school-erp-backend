@@ -1,4 +1,5 @@
 import { ENGLISH_MESSAGES, type Messages } from './messages.en.js';
+import { HINDI_MESSAGES } from './messages.hi.js';
 import { KANNADA_MESSAGES } from './messages.kn.js';
 
 /**
@@ -11,6 +12,7 @@ export type Language = (typeof SUPPORTED_LANGUAGES)[number];
 /** The languages the messages are written in. */
 export const MESSAGE_CATALOGUES: Partial<Record<Language, Messages>> = {
   en: ENGLISH_MESSAGES,
+  hi: HINDI_MESSAGES,
   kn: KANNADA_MESSAGES,
 };
 

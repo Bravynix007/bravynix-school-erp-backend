@@ -18,20 +18,25 @@ describe('the words of an import', () => {
     expect(Object.keys(IMPORT_TEXTS)).toEqual(Object.keys(MESSAGE_CATALOGUES));
   });
 
-  it.each(Object.keys(ENGLISH_IMPORT_TEXTS) as (keyof typeof ENGLISH_IMPORT_TEXTS)[])(
-    'says %s in Kannada with the facts the English one has',
-    (key) => {
-      const english = written(ENGLISH_IMPORT_TEXTS[key] as Text);
-      const kannada = written(KANNADA_IMPORT_TEXTS[key] as Text);
-      expect(kannada).toMatch(/[\u0C80-\u0CFF]/);
-      expect(marks(kannada)).toEqual(marks(english));
-    },
-  );
+  describe.each([
+    ['hi', /[\u0900-\u097F]/],
+    ['kn', /[\u0C80-\u0CFF]/],
+  ] as const)('in %s', (language, letters) => {
+    it.each(Object.keys(ENGLISH_IMPORT_TEXTS) as (keyof typeof ENGLISH_IMPORT_TEXTS)[])(
+      'says %s with the facts the English one has',
+      (key) => {
+        const english = written(ENGLISH_IMPORT_TEXTS[key] as Text);
+        const translated = written(IMPORT_TEXTS[language]![key] as Text);
+        expect(translated).toMatch(letters);
+        expect(marks(translated)).toEqual(marks(english));
+      },
+    );
+  });
 
   it('are those of the language asked for, else of the request, else English', () => {
     expect(importTexts('kn')).toBe(KANNADA_IMPORT_TEXTS);
     expect(importTexts()).toBe(ENGLISH_IMPORT_TEXTS);
-    expect(importTexts('hi')).toBe(ENGLISH_IMPORT_TEXTS);
+    expect(importTexts('ta')).toBe(ENGLISH_IMPORT_TEXTS);
     RequestContext.run({ requestId: 'r', language: 'kn' }, () => {
       expect(importTexts()).toBe(KANNADA_IMPORT_TEXTS);
     });
