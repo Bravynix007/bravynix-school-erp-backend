@@ -24,12 +24,17 @@ export interface DueSummary {
   paidDate: string | null;
 }
 
-/** The proof that a due was paid: what it is and who attached it. PLT-67 gives the links to the file itself. */
+/**
+ * The proof that a due was paid: what it is, who attached it and whether the school is shown it. PLT-67 gives the
+ * links to the file itself.
+ */
 export interface DueProof {
   contentType: string;
   sizeBytes: number;
   attachedAt: string;
   attachedBy: AuthorRef;
+  /** Whether the Society's Owners can open it (PLT-73). */
+  showToSchool: boolean;
 }
 
 /** One due in full (PLT-26, PLT-27): the frozen rate and amounts, the notes, the payment and the stamps. */
@@ -79,6 +84,8 @@ export interface OwnerDue extends OwnerDueLine {
   adjustmentNote: string | null;
   /** Whether BIL-04 gives a receipt. */
   receiptAvailable: boolean;
+  /** Whether BIL-05 gives the proof of the payment: Super Admin has shown it to the school. */
+  paymentProofAvailable: boolean;
 }
 
 /** BIL-01: "You are due ₹X" and the dues, newest first. */
@@ -144,6 +151,7 @@ export function dueResource(
       sizeBytes: proof.sizeBytes,
       attachedAt: proof.attachedAt.toISOString(),
       attachedBy: authorOf(proof.attachedBy, people),
+      showToSchool: proof.shownToSchool,
     },
     receipt:
       row.due_status === DueStatus.Paid
@@ -188,7 +196,11 @@ export function ownerDueLine(
   };
 }
 
-export function ownerDue(row: DueRow, names: ReadonlyMap<string, InstitutionName>): OwnerDue {
+export function ownerDue(
+  row: DueRow,
+  names: ReadonlyMap<string, InstitutionName>,
+  proofShown: boolean,
+): OwnerDue {
   return {
     ...ownerDueLine(row, names),
     studentCount: row.student_count,
@@ -197,5 +209,6 @@ export function ownerDue(row: DueRow, names: ReadonlyMap<string, InstitutionName
     adjustmentAmount: row.adjustment_amount,
     adjustmentNote: row.adjustment_note,
     receiptAvailable: hasReceipt(row),
+    paymentProofAvailable: proofShown,
   };
 }

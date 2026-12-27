@@ -76,7 +76,10 @@ export interface PlatformDuesTable {
   cancel_reason: string | null;
 }
 
-/** The proof that a Paid due was paid (DDD 9.10): at most one for a due, replaced by removing and adding. */
+/**
+ * The proof that a Paid due was paid (DDD 9.10): at most one for a due, replaced by removing and adding. Only whether
+ * the school is shown it is ever changed.
+ */
 export interface PlatformDueProofsTable {
   id: Generated<string>;
   created_at: ColumnType<Date, never, never>;
@@ -85,4 +88,5 @@ export interface PlatformDueProofsTable {
   institution_id: ColumnType<string, string, never>;
   due_id: ColumnType<string, string, never>;
   file_id: ColumnType<string, string, never>;
+  shown_to_school: Generated<boolean>;
 }

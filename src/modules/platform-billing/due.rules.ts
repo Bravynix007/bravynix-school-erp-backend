@@ -69,6 +69,11 @@ export function requirePaidBy(paidDate: string, lastDay: string): void {
   }
 }
 
+/** What a file of a due is saved as, without its extension: `receipt-BNX-FY2026-27-0007`. */
+export function dueFileName(kind: 'receipt' | 'payment-proof', invoiceNo: string): string {
+  return `${kind}-${invoiceNo.replace(/[^\w.-]+/g, '-')}`;
+}
+
 /** What a Society still owes BravyNix: the total of its dues that are still Due (PRD 9.3). */
 export function outstandingAmount(
   dues: readonly { due_status: number; total_amount: string }[],

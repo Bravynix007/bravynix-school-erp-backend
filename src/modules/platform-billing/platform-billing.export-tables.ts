@@ -31,7 +31,8 @@ export class PlatformBillingExportTables implements OnModuleInit {
       {
         platform_due_proofs: {
           purge: 'delete',
-          reason: 'BravyNix’s proof that a due was paid, which only the Super Admin reads',
+          reason:
+            'BravyNix’s proof that a due was paid: the Owners open in the app one they are shown',
         },
       },
     );

@@ -7,7 +7,7 @@ import type { Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose, type FileLinks } from '../../platform/files/index.js';
 import { InstitutionDirectory, SocietyDeletionRecords } from '../../platform/tenancy/index.js';
 import type { DueRow } from './due.repository.js';
-import { receiptIssuedAt, requirePaid } from './due.rules.js';
+import { dueFileName, receiptIssuedAt, requirePaid } from './due.rules.js';
 import { renderPlatformReceipt } from './platform-receipt.pdf.js';
 
 /**
@@ -59,7 +59,7 @@ export class DueReceipts {
       paymentMode: due.payment_mode!,
       paymentReference: due.payment_reference,
     });
-    const name = `receipt-${due.invoice_no.replace(/[^\w.-]+/g, '-')}`;
+    const name = dueFileName('receipt', due.invoice_no);
     const fileId = await this.files.storeMade(tx, {
       societyId: due.society_id,
       institutionId: due.institution_id,

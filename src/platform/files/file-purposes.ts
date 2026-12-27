@@ -21,7 +21,10 @@ export const FilePurpose = {
   ImportCsv: 12,
   /** The full Institution export: one ZIP of CSV files, made by the worker (PLT-38). */
   ExportCsv: 13,
-  /** The proof that an Institution paid BravyNix a due (PLT-65): a screenshot or a PDF, Super Admin's alone. */
+  /**
+   * The proof that an Institution paid BravyNix a due (PLT-65): a screenshot or a PDF, Super Admin's to upload, which
+   * the Society's Owners open only once it is shown to them (BIL-05).
+   */
   PlatformPaymentProof: 15,
   /** BravyNix's receipt for a paid due, drawn when it is asked for (BIL-04, PLT-72). */
   PlatformReceiptPdf: 16,

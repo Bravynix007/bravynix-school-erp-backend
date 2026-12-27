@@ -2,11 +2,12 @@ import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
-import { ErrorCode } from '../../common/http/error-codes.js';
+import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { pageMeta, pageOffset, parseSort } from '../../common/pagination/pagination.js';
 import { fromCents, toCents } from '../../common/money/money.js';
 import { Clock, toIstDate } from '../../common/time/clock.js';
+import { fieldError } from '../../common/validation/field-error.js';
 import { VersionedStatedReasonDto } from '../../common/validation/reason.dto.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import {
@@ -357,10 +358,15 @@ export class DueService {
   /**
    * PLT-29: the money arrived. The paid date is today in India or earlier (400 on `paidDate`); the due must
    * still be Due (409 `INVALID_STATE`). A `proofFileId` is attached in the same transaction, under the rules of
-   * PLT-65, so a refused file leaves the due unpaid.
+   * PLT-65, so a refused file leaves the due unpaid. `showProofToSchool` with no proof is refused.
    */
   async markPaid(principal: Principal, dueId: string, body: MarkDuePaidDto): Promise<DueResource> {
-    const { proofFileId } = body;
+    const { proofFileId, showProofToSchool } = body;
+    if (showProofToSchool !== undefined && !proofFileId) {
+      throw AppException.validation([
+        fieldError('showProofToSchool', FieldErrorCode.INVALID_VALUE),
+      ]);
+    }
     return this.change(principal, dueId, { version: body.version, only: requireDue }, () => {
       requirePaidBy(body.paidDate, this.clock.todayIst());
       return {
@@ -374,7 +380,13 @@ export class DueService {
         },
         afterwards: proofFileId
           ? (tx: Tx, paid: DueRow) =>
-              this.proofs.set(tx, principal, paid, proofFileId, 'proofFileId')
+              this.proofs.set(
+                tx,
+                principal,
+                paid,
+                { fileId: proofFileId, showToSchool: showProofToSchool },
+                'proofFileId',
+              )
           : undefined,
       };
     });

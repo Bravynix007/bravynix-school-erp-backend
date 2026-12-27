@@ -580,6 +580,7 @@ describe('DueService', () => {
         sizeBytes: 900,
         attachedAt: new Date(now),
         attachedBy: 'admin-2',
+        shownToSchool: true,
       });
       const due = await t.service.get(admin, 'due-1');
       expect(due.paymentProof).toEqual({
@@ -587,6 +588,7 @@ describe('DueService', () => {
         sizeBytes: 900,
         attachedAt: now,
         attachedBy: expect.objectContaining({ id: 'admin-2' }),
+        showToSchool: true,
       });
       expect(t.describe.mock.calls.at(-1)![0]).toContain('admin-2');
     });
@@ -598,12 +600,40 @@ describe('DueService', () => {
         tx,
         admin,
         expect.objectContaining({ due_status: 2 }),
-        'file-1',
+        { fileId: 'file-1', showToSchool: undefined },
         'proofFileId',
       );
       expect(t.update.mock.invocationCallOrder[0]).toBeLessThan(
         t.setProof.mock.invocationCallOrder[0]!,
       );
+    });
+
+    it('is shown to the school by mark paid when that is ticked', async () => {
+      const t = arrangeDue(stored(), { due_status: 2, version: 2 });
+      await t.service.markPaid(
+        admin,
+        'due-1',
+        paid({ proofFileId: 'file-1', showProofToSchool: true }),
+      );
+      expect(t.setProof).toHaveBeenCalledWith(
+        tx,
+        admin,
+        expect.objectContaining({ due_status: 2 }),
+        { fileId: 'file-1', showToSchool: true },
+        'proofFileId',
+      );
+    });
+
+    it('refuses the tick with no proof, and marks nothing paid', async () => {
+      const t = arrangeDue(stored());
+      await expect(
+        t.service.markPaid(admin, 'due-1', paid({ showProofToSchool: true })),
+      ).rejects.toMatchObject({
+        options: {
+          errors: [expect.objectContaining({ field: 'showProofToSchool', code: 'INVALID_VALUE' })],
+        },
+      });
+      expect(t.update).not.toHaveBeenCalled();
     });
 
     it.each([[undefined], [null]])(
