@@ -109,13 +109,11 @@ export class InstitutionDirectory {
     tx: Tx,
   ): Promise<{ societies: number; institutions: number; students: number }> {
     const active = await this.societies.activeWithInstitutions(tx);
-    const counts = await this.institutions.headCounts(
-      tx,
-      active.flatMap((society) => society.institutionIds),
-    );
+    const institutionIds = active.flatMap((society) => society.institutionIds);
+    const counts = await this.institutions.headCounts(tx, institutionIds);
     return {
-      societies: await this.societies.countActive(tx),
-      institutions: await this.institutions.countActive(tx),
+      societies: active.length,
+      institutions: institutionIds.length,
       students: totalHeadCounts([...counts.values()]).activeStudents,
     };
   }

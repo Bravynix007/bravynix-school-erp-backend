@@ -137,16 +137,6 @@ export class SocietyRepository {
     return new Map(rows.map((row) => [row.id, row]));
   }
 
-  /** How many Societies are active. */
-  async countActive(tx: Tx): Promise<number> {
-    const { total } = await tx
-      .selectFrom('societies')
-      .select((eb) => eb.fn.countAll<number>().as('total'))
-      .where('status', '=', 1)
-      .executeTakeFirstOrThrow();
-    return Number(total);
-  }
-
   /** Every active Society, oldest first, with the IDs of its active Institutions. */
   async activeWithInstitutions(tx: Tx): Promise<{ societyId: string; institutionIds: string[] }[]> {
     const rows = await tx
