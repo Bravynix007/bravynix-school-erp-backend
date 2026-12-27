@@ -121,16 +121,16 @@ const SORT_COLUMN = {
 export class StudentRepository {
   /**
    * The people with an active login as a guardian of an active student, each once: of one Institution, or of the
-   * whole Society for none. With `classIds` only guardians of a student whose open placement is in one of those
-   * classes. Read under the caller's row-level security.
+   * whole Society for none. With `placed` only guardians of a student placed, on one of the days from `from` to `to`,
+   * in one of those classes. Read under the caller's row-level security.
    */
   async guardianUserIds(
     tx: Tx,
     institutionId: string | null,
-    classIds: ReadonlySet<string> | null,
+    placed: { classIds: ReadonlySet<string>; from: string; to: string } | null,
     reachableOnly = false,
   ): Promise<string[]> {
-    if (classIds?.size === 0) return [];
+    if (placed?.classIds.size === 0) return [];
     if (reachableOnly) {
       // The Institution's students section is asked once: it is the same answer for every child.
       if (institutionId === null)
@@ -147,7 +147,7 @@ export class StudentRepository {
       .where('s.status', '=', 1)
       .$if(reachableOnly, (query) => query.where('s.access_blocked_at', 'is', null))
       .$if(institutionId !== null, (query) => query.where('s.institution_id', '=', institutionId))
-      .$if(classIds !== null, (query) =>
+      .$if(placed !== null, (query) =>
         query.where((eb) =>
           eb.exists(
             eb
@@ -156,8 +156,14 @@ export class StudentRepository {
               .select(sql.lit(1).as('one'))
               .whereRef('e.student_id', '=', 's.id')
               .where('e.status', '=', 1)
-              .where('p.end_date', 'is', null)
-              .where('p.class_id', 'in', [...classIds!]),
+              .where('p.start_date', '<=', placed!.to)
+              .where((on) =>
+                on.or([on('p.end_date', 'is', null), on('p.end_date', '>=', placed!.from)]),
+              )
+              .where((on) =>
+                on.or([on('e.left_date', 'is', null), on('e.left_date', '>=', placed!.from)]),
+              )
+              .where('p.class_id', 'in', [...placed!.classIds]),
           ),
         ),
       )

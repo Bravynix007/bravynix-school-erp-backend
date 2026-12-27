@@ -32,6 +32,20 @@ describe('ClassRepository.orders', () => {
   });
 });
 
+describe('ClassRepository.predefinedIdsOf', () => {
+  it('reads what the active classes are made from, and asks nothing for none', async () => {
+    const { tx, queries } = sqlRecorder();
+    expect(await new ClassRepository().predefinedIdsOf(tx, ['class-1', 'class-2'])).toEqual(
+      new Map(),
+    );
+    expect(queries[0]!.sql).toContain('"status" = $1 and "id" in ($2, $3)');
+    expect(queries[0]!.parameters).toEqual([1, 'class-1', 'class-2']);
+    const none = sqlRecorder();
+    expect(await new ClassRepository().predefinedIdsOf(none.tx, [])).toEqual(new Map());
+    expect(none.queries).toEqual([]);
+  });
+});
+
 describe('ClassRepository.idsOfPredefined', () => {
   it('reads the active classes made from the predefined ones, and asks nothing for none', async () => {
     const { tx, queries } = sqlRecorder();

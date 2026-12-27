@@ -873,6 +873,35 @@ describe('HOME-01 the home screen (API design 10.27)', () => {
       ]);
     });
 
+    it('sees a coming holiday of some classes only when the child is in one of them', async () => {
+      const predefined = await kit.masters(admin, 'predefined-classes');
+      for (const [title, code] of [
+        ['Class 9 trip', 'C09'],
+        ['Class 10 study leave', 'C10'],
+      ] as const) {
+        succeeded(
+          await api('post', '/v1/events', owner.token, {
+            title,
+            startDate: '2026-11-24',
+            endDate: '2026-11-24',
+            durationLabel: '1 Day',
+            scope: 2,
+            institutionId: first,
+            isHoliday: true,
+            holidayType: 1,
+            holidayForStudents: true,
+            holidayPredefinedClassIds: [predefined.find((c) => c.code === code)!.id],
+          }),
+          201,
+          'holiday',
+        );
+      }
+      const { data } = await home(`?studentId=${childA}`, parentA);
+      expect((data.upcomingEvents as { title: string }[]).map((e) => e.title)).toEqual([
+        'Class 10 study leave',
+      ]);
+    });
+
     it('sees the days of the strip from the registers taken and the holidays, oldest first', async () => {
       succeeded(
         (await request(t.app.getHttpServer())

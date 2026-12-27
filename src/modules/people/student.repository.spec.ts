@@ -298,20 +298,26 @@ describe('StudentRepository.guardianUserIds', () => {
     expect(queries[0]!.parameters).toEqual([1, 1, 'institution-1']);
   });
 
-  it('narrows to the students now placed in the classes, and reads nothing for no class', async () => {
+  it('narrows to the students placed in the classes on the days, and reads nothing for no class', async () => {
     const { tx, queries } = recorder();
-    await repository.guardianUserIds(tx, null, new Set(['class-1', 'class-2']));
+    const days = { from: '2026-11-17', to: '2026-11-18' };
+    await repository.guardianUserIds(tx, null, {
+      classIds: new Set(['class-1', 'class-2']),
+      ...days,
+    });
     const { sql, parameters } = queries[0]!;
     expect(sql).toContain('exists (select 1 as "one" from "student_section_placements" as "p"');
     expect(sql).toContain(
       'inner join "student_enrolments" as "e" on "e"."id" = "p"."student_enrolment_id"',
     );
     expect(sql).toContain(
-      '"e"."student_id" = "s"."id" and "e"."status" = $3 and "p"."end_date" is null and "p"."class_id" in ($4, $5)',
+      '"e"."student_id" = "s"."id" and "e"."status" = $3 and "p"."start_date" <= $4 and ("p"."end_date" is null or "p"."end_date" >= $5) and ("e"."left_date" is null or "e"."left_date" >= $6) and "p"."class_id" in ($7, $8)',
     );
-    expect(parameters).toEqual([1, 1, 1, 'class-1', 'class-2']);
+    expect(parameters).toEqual([1, 1, 1, days.to, days.from, days.from, 'class-1', 'class-2']);
     const none = recorder();
-    expect(await repository.guardianUserIds(none.tx, null, new Set())).toEqual([]);
+    expect(
+      await repository.guardianUserIds(none.tx, null, { classIds: new Set(), ...days }),
+    ).toEqual([]);
     expect(none.queries).toEqual([]);
   });
 });

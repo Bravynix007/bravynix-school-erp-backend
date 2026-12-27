@@ -69,4 +69,12 @@ export class ClassDirectory {
   async ofPredefined(tx: Tx, predefinedClassIds: readonly string[]): Promise<ReadonlySet<string>> {
     return new Set(await this.classes.idsOfPredefined(tx, predefinedClassIds));
   }
+
+  /**
+   * `ofPredefined` asked the other way round: the predefined class each of these active classes is made from, so that
+   * many limits are checked against a few classes with one read.
+   */
+  predefinedOf(tx: Tx, classIds: readonly string[]): Promise<ReadonlyMap<string, string>> {
+    return this.classes.predefinedIdsOf(tx, classIds);
+  }
 }

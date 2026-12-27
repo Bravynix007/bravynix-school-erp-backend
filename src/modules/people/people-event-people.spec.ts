@@ -17,13 +17,14 @@ function build() {
   const guardianUserIds = vi
     .fn<StudentRepository['guardianUserIds']>()
     .mockResolvedValue(['parent-1']);
+  const placementSpans = vi.fn<StudentRepository['placementSpans']>();
   const ofPredefined = vi
     .fn<ClassDirectory['ofPredefined']>()
     .mockResolvedValue(new Set(['class-1']));
   const people = new PeopleEventPeople(
     { adminIdsOf } as unknown as GrantDirectory,
     { activeUserIds } as unknown as StaffRepository,
-    { guardianUserIds } as unknown as StudentRepository,
+    { guardianUserIds, placementSpans } as unknown as StudentRepository,
     { ofPredefined } as unknown as ClassDirectory,
   );
   return {
@@ -31,9 +32,12 @@ function build() {
     adminIdsOf,
     activeUserIds,
     guardianUserIds,
+    placementSpans,
     ofPredefined,
   };
 }
+
+const days = { from: '2026-11-17', to: '2026-11-18' };
 
 describe('PeopleEventPeople', () => {
   it('names the Owners, the Admins and the Teachers and Staff of the Institution, each person once', async () => {
@@ -49,15 +53,26 @@ describe('PeopleEventPeople', () => {
 
   it('names the guardians of the Institution, with no class limit for no predefined classes', async () => {
     const t = build();
-    expect(await t.people.parentUserIds(tx, 'inst-1', [])).toEqual(['parent-1']);
+    expect(await t.people.parentUserIds(tx, 'inst-1', [], days)).toEqual(['parent-1']);
     expect(t.ofPredefined).not.toHaveBeenCalled();
     expect(t.guardianUserIds).toHaveBeenCalledWith(tx, 'inst-1', null);
   });
 
   it('limits the guardians to the classes made from the predefined classes', async () => {
     const t = build();
-    await t.people.parentUserIds(tx, null, ['p-1']);
+    await t.people.parentUserIds(tx, null, ['p-1'], days);
     expect(t.ofPredefined).toHaveBeenCalledWith(tx, ['p-1']);
-    expect(t.guardianUserIds).toHaveBeenCalledWith(tx, null, new Set(['class-1']));
+    expect(t.guardianUserIds).toHaveBeenCalledWith(tx, null, {
+      classIds: new Set(['class-1']),
+      ...days,
+    });
+  });
+
+  it('tells where a child sat on the days asked about', async () => {
+    const t = build();
+    const spans = [{ classId: 'class-1', startDate: '2026-06-01', endDate: null }];
+    t.placementSpans.mockResolvedValue(spans as never);
+    expect(await t.people.childPlaces(tx, 'student-1', days)).toBe(spans);
+    expect(t.placementSpans).toHaveBeenCalledWith(tx, 'student-1', days.from, days.to);
   });
 });
