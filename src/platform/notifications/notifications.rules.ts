@@ -13,6 +13,7 @@ export const MAX_RECEIVERS = 5000;
 
 /** Longest `sourceKey` (`inbox_items.source_key`). */
 export const MAX_SOURCE_KEY = 100;
+/** Longest title and body, in characters (`inbox_items.title` and `body`). */
 export const MAX_TITLE = 150;
 export const MAX_BODY = 1000;
 const MAX_SENDER = 200;
@@ -74,6 +75,27 @@ export interface NoticePayload {
   receivers: { userId: string; studentId: string | null }[];
 }
 
+/** The length of a text as the inbox columns count it: in characters, so an emoji is one and not JavaScript's two. */
+const lengthOf = (text: string): number => [...text].length;
+
+const graphemes = new Intl.Segmenter();
+
+/**
+ * A title that fits a notice, for one made of a lead of ours and words someone typed: cut and ended with "…" when it
+ * is too long. A letter with its marks, or an emoji, is kept whole or left out.
+ */
+export function fitTitle(title: string): string {
+  if (lengthOf(title) <= MAX_TITLE) return title;
+  let kept = '';
+  let room = MAX_TITLE - 1; // one for the ellipsis
+  for (const { segment } of graphemes.segment(title)) {
+    room -= lengthOf(segment);
+    if (room < 0) break;
+    kept += segment;
+  }
+  return `${kept.trimEnd()}…`;
+}
+
 function fail(what: string): never {
   throw new Error(`A notice ${what}`);
 }
@@ -87,10 +109,10 @@ export function checkNotice(notice: Notice): void {
     fail('needs a category from 0 to 10');
   }
   if (!INBOX_TABS.includes(notice.tab)) fail('needs a tab from 1 to 4');
-  if (notice.title.trim() === '' || notice.title.length > MAX_TITLE) {
+  if (notice.title.trim() === '' || lengthOf(notice.title) > MAX_TITLE) {
     fail(`needs a title of 1 to ${MAX_TITLE.toString()} characters`);
   }
-  if (notice.body.length > MAX_BODY)
+  if (lengthOf(notice.body) > MAX_BODY)
     fail(`needs a body of at most ${MAX_BODY.toString()} characters`);
   if ((notice.senderDisplayName?.length ?? 0) > MAX_SENDER)
     fail('has a sender name that is too long');
