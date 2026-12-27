@@ -98,4 +98,11 @@ describe('importSummary', () => {
   ])('words the result of %o', (kind, words) => {
     expect(importSummary(kind, 1, 1)).toBe(words);
   });
+
+  it('words it in the language of the caller', () => {
+    const finished = run({ run_status: 3, imported_rows: 4, skipped_rows: 1 });
+    expect(importResource(finished, 'kn').result.summary).toBe(
+      '4 ವಿದ್ಯಾರ್ಥಿಗಳನ್ನು ಆಮದು ಮಾಡಲಾಗಿದೆ, 1 ಸಾಲುಗಳನ್ನು ಬಿಡಲಾಗಿದೆ',
+    );
+  });
 });

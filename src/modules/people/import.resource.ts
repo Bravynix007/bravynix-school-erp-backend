@@ -1,6 +1,7 @@
 import { message, type Language } from '../../common/i18n/messages.js';
 import type { ImportRunRow } from './import.repository.js';
 import { ImportType, type RowError } from './import.rules.js';
+import { importTexts } from './import.texts.js';
 
 /** IMP-03's answer: the operation resource (API design 16.2) for an import. */
 export interface ImportResource {
@@ -38,10 +39,13 @@ export function importSummary(
   { import_type: type, check_only: checkOnly }: Pick<ImportRunRow, 'import_type' | 'check_only'>,
   imported: number,
   skipped: number,
+  language?: Language,
 ): string {
-  if (checkOnly) return `${imported} row(s) ready, ${skipped} row(s) with mistakes`;
-  const added = type === ImportType.Students ? 'students' : 'staff';
-  return `${imported} ${added} imported, ${skipped} row(s) skipped`;
+  const texts = importTexts(language);
+  if (checkOnly) return texts.checked(imported, skipped);
+  return type === ImportType.Students
+    ? texts.studentsImported(imported, skipped)
+    : texts.staffImported(imported, skipped);
 }
 
 /** A run of before row errors named their column and fix keeps the row and the message only. */
@@ -70,7 +74,7 @@ export function importResource(row: ImportRunRow, language?: Language): ImportRe
       importedRows: row.imported_rows,
       skippedRows: row.skipped_rows,
       overCapacity: row.over_capacity,
-      summary: importSummary(row, row.imported_rows, row.skipped_rows),
+      summary: importSummary(row, row.imported_rows, row.skipped_rows, language),
       rowErrors: (row.row_errors as RowError[]).map(rowErrorOf),
     },
     error:

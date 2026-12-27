@@ -5,7 +5,7 @@ import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode, FieldErrorCode, ResultCode } from '../../common/http/error-codes.js';
 import { fromCents, toCents } from '../../common/money/money.js';
 import { Clock } from '../../common/time/clock.js';
-import { fieldError } from '../../common/validation/field-error.js';
+import { fieldError, overLimit } from '../../common/validation/field-error.js';
 import { AuditService } from '../../platform/audit/index.js';
 import { insertStamp, type Tx } from '../../platform/database/index.js';
 import { FileDirectory, FilePurpose } from '../../platform/files/index.js';
@@ -265,13 +265,6 @@ export class FeePaymentService {
 /** 422 `AMOUNT_EXCEEDS_BALANCE` on `amount`, with the most it can be. */
 function exceeds(balance: bigint): AppException {
   return new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.AMOUNT_EXCEEDS_BALANCE, {
-    errors: [
-      {
-        field: 'amount',
-        code: ErrorCode.AMOUNT_EXCEEDS_BALANCE,
-        message: `At most ${fromCents(balance)}`,
-        params: { max: fromCents(balance) },
-      },
-    ],
+    errors: [overLimit('amount', ErrorCode.AMOUNT_EXCEEDS_BALANCE, fromCents(balance))],
   });
 }

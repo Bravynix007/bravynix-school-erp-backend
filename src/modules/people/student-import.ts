@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
-import { message } from '../../common/i18n/messages.js';
+import { translated } from '../../common/i18n/translated.js';
 import { isDuplicateOn, type TenantContext, type Tx } from '../../platform/database/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import { SectionDirectory } from '../academic-setup/index.js';
@@ -9,6 +9,7 @@ import { FeeAccounts } from '../fees/index.js';
 import { csvFile } from './import.csv.js';
 import type { ImportBatch, ImportKind, ImportScope, SavedRow } from './import.kind.js';
 import { IMPORT_COUNTRY_CODE, problem, type RowProblem } from './import.rules.js';
+import { importTexts } from './import.texts.js';
 import {
   checkStudentRow,
   SectionIndex,
@@ -109,31 +110,26 @@ function newStudent(
 }
 
 const guardianEmailProblem = (text: string): RowProblem =>
-  problem('GuardianEmail', text, 'Use another email for the guardian, or leave it empty.');
+  problem('GuardianEmail', text, importTexts().anotherGuardianEmail);
 
 /** `ImportKind.refusal` for a student row. */
 export function studentRowProblem(error: unknown): RowProblem | null {
+  const texts = importTexts();
   if (isDuplicateOn(error, ROLL_NUMBER)) {
-    return problem(
-      'RollNumber',
-      'RollNumber is already used in this section',
-      'Use a different roll number, or remove the row if this student is already added.',
-    );
+    return problem('RollNumber', texts.rollNumberUsed, texts.rollNumberUsedFix);
   }
   if (!(error instanceof AppException)) return null;
   switch (error.code) {
     case ErrorCode.ROLE_CONFLICT:
-      return guardianEmailProblem(
-        'GuardianEmail belongs to an account that cannot also be a parent',
-      );
+      return guardianEmailProblem(texts.guardianEmailNotParent);
     case 'ACCOUNT_BLOCKED':
     case ErrorCode.INVALID_STATE:
     case ErrorCode.EMAIL_IN_USE:
-      return guardianEmailProblem('GuardianEmail belongs to an account that cannot be linked');
+      return guardianEmailProblem(texts.guardianEmailNotLinked);
     case ErrorCode.YEAR_NOT_ACTIVE:
-      return problem(null, message(error.code), 'Choose an active academic year and start again.');
+      return problem(null, translated(error.code), texts.chooseActiveYear);
     case ErrorCode.INACTIVE_SECTION:
-      return problem('Section', message(error.code), 'Open the section again, or choose another.');
+      return problem('Section', translated(error.code), texts.openSectionAgain);
     default:
       return null;
   }

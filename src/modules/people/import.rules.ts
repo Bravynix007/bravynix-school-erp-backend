@@ -1,3 +1,5 @@
+import { importTexts } from './import.texts.js';
+
 /** `import_type` and `importType`: what the file holds (API design 10.8). */
 export const ImportType = { Students: 1, Staff: 2 } as const;
 export type ImportType = (typeof ImportType)[keyof typeof ImportType];
@@ -84,11 +86,8 @@ export function columnCountProblem(
   cells: readonly string[],
 ): RowProblem | null {
   if (cells.length === header.length) return null;
-  return problem(
-    null,
-    `Expected ${header.length} columns but found ${cells.length}`,
-    'Check the row for a missing or extra comma. Put quotes around a value that has a comma.',
-  );
+  const texts = importTexts();
+  return problem(null, texts.columnCount(header.length, cells.length), texts.checkCommas);
 }
 
 /** A name matches however it is cased and spaced: "9TH" and " 9th " are the class "9th". */
@@ -111,14 +110,15 @@ export function personName(
   value: string,
   missing: string,
 ): Checked<ReturnType<typeof splitName>> {
-  if (value === '') return { problem: problem(column, `${column} is required`, missing) };
+  if (value === '') return { problem: problem(column, importTexts().required(column), missing) };
   const name = splitName(value);
   if (name.firstName.length > NAME_LENGTH || (name.lastName?.length ?? 0) > NAME_LENGTH) {
+    const texts = importTexts();
     return {
       problem: problem(
         column,
-        `${column} is longer than ${NAME_LENGTH} characters`,
-        `Use at most ${NAME_LENGTH} characters for each part of the name.`,
+        texts.longerThan(column, NAME_LENGTH),
+        texts.useAtMostEachPart(NAME_LENGTH),
       ),
     };
   }
@@ -136,10 +136,11 @@ export function phoneDigits(text: string): string | null {
 
 /** The mobile number of a required column, or what is wrong with it. */
 export function phoneNumber(column: string, value: string): Checked<string> {
-  const fix = 'Write the 10-digit mobile number, such as 9876543210.';
-  if (value === '') return { problem: problem(column, `${column} is required`, fix) };
+  const texts = importTexts();
+  const fix = texts.writePhone;
+  if (value === '') return { problem: problem(column, texts.required(column), fix) };
   const phone = phoneDigits(value);
   return phone === null
-    ? { problem: problem(column, `${column} is not a valid phone number`, fix) }
+    ? { problem: problem(column, texts.invalidPhone(column), fix) }
     : { value: phone };
 }

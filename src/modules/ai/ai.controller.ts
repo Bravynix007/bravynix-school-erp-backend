@@ -9,8 +9,7 @@ import type { ApiResult } from '../../common/http/api-result.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 import { RawResponse } from '../../common/http/raw-response.decorator.js';
-import { message } from '../../common/i18n/messages.js';
-import { RequestContext } from '../../common/request-context/request-context.js';
+import { translated } from '../../common/i18n/translated.js';
 import { AiAskService, AiCancelled } from './ai-ask.service.js';
 import { ReportAnswerDto } from './ai-report.dto.js';
 import { AiReportService } from './ai-report.service.js';
@@ -95,7 +94,7 @@ export class AiController {
     } catch (error) {
       if (!(error instanceof AiCancelled)) {
         const code = error instanceof AppException ? error.code : ErrorCode.AI_UNAVAILABLE;
-        send('error', { code, message: message(code, RequestContext.current()?.language) });
+        send('error', { code, message: translated(code) });
       }
     }
     res.end();

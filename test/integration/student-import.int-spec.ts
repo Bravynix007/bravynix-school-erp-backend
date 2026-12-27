@@ -336,7 +336,7 @@ describe('student and staff CSV import', () => {
         job_status: 1,
         institution_id: first,
         created_by: owner.person,
-        payload: { importRunId: res.body.data.importId, roleCode: 2 },
+        payload: { importRunId: res.body.data.importId, roleCode: 2, language: 'en' },
       });
       expect(await audit(res.body.data.importId as string)).toContainEqual({
         action: 'import.started',
@@ -737,6 +737,23 @@ describe('student and staff CSV import', () => {
         csv(row('Asha Rao', '1', '', '9th', 'B'), row('Kabir Rao', '2', '', '9th', 'B')),
       );
       expect(run.result).toMatchObject({ importedRows: 2, overCapacity: true });
+    });
+
+    it('writes why a row was skipped in the language of the person who started the run', async () => {
+      const fileId = await readyFile(csv(row('Asha Rao', '')));
+      const res = await start(fileId).set('Accept-Language', 'kn-IN');
+      expect(res.status).toBe(202);
+      while (await runner.runNext()) {
+        // the worker drains the queue
+      }
+      const run = await status(res.body.data.importId as string);
+      expect(run.result.rowErrors).toMatchObject([
+        {
+          column: 'RollNumber',
+          message: 'RollNumber ಅಗತ್ಯ',
+          fix: 'ವಿದ್ಯಾರ್ಥಿಯ ರೋಲ್ ನಂಬರ್ ಬರೆಯಿರಿ.',
+        },
+      ]);
     });
 
     it('skips rows with the wrong number of columns and rows of only commas and spaces', async () => {

@@ -1,13 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
-import { message } from '../../common/i18n/messages.js';
+import { translated } from '../../common/i18n/translated.js';
 import type { TenantContext, Tx } from '../../platform/database/index.js';
 import { MasterReferences } from '../../platform/masters/index.js';
 import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import { csvFile } from './import.csv.js';
 import type { ImportBatch, ImportKind, ImportScope, SavedRow } from './import.kind.js';
 import { IMPORT_COUNTRY_CODE, problem, type RowProblem } from './import.rules.js';
+import { importTexts } from './import.texts.js';
 import {
   checkStaffRow,
   NameIndex,
@@ -76,33 +77,27 @@ function newStaff(person: ImportedStaff, institutionId: string): CreateStaffDto 
   };
 }
 
-const emailProblem = (text: string, fix = 'Use another email, or remove the row.'): RowProblem =>
+const emailProblem = (text: string, fix = importTexts().anotherEmail): RowProblem =>
   problem('Email', text, fix);
 
 /** `ImportKind.refusal` for a staff row. */
 export function staffRowProblem(error: unknown): RowProblem | null {
   const refused = translateStaffError(error);
   if (!(refused instanceof AppException)) return null;
+  const texts = importTexts();
   switch (refused.code) {
     case ErrorCode.EMPLOYEE_ID_TAKEN:
-      return problem(
-        'EmployeeID',
-        'EmployeeID is already used by another staff member',
-        'Give this person their own EmployeeID, or leave it empty.',
-      );
+      return problem('EmployeeID', texts.employeeIdUsed, texts.ownEmployeeId);
     case ErrorCode.DUPLICATE:
-      return emailProblem(
-        'This person is already on your staff',
-        'Remove the row. Change their details on their profile.',
-      );
+      return emailProblem(texts.alreadyStaff, texts.alreadyStaffFix);
     case ErrorCode.ROLE_CONFLICT:
-      return emailProblem('Email belongs to an account that cannot also be staff');
+      return emailProblem(texts.emailNotStaff);
     case 'ACCOUNT_BLOCKED':
     case ErrorCode.INVALID_STATE:
     case ErrorCode.EMAIL_IN_USE:
-      return emailProblem('Email belongs to an account that cannot be linked');
+      return emailProblem(texts.emailNotLinked);
     case ErrorCode.REFERENCE_INACTIVE:
-      return problem(null, message(refused.code), 'Upload the file again.');
+      return problem(null, translated(refused.code), texts.uploadAgain);
     default:
       return null;
   }

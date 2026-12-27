@@ -244,3 +244,26 @@ describe('ImportProcessor.run', () => {
     expect(runs.settle).not.toHaveBeenCalled();
   });
 });
+
+/** The row errors the worker saves for the one student of the file, whose class the school lacks. */
+async function errorsOf(payload: object) {
+  const { processor, runs } = build(row({}));
+  await processor.run({ ...job, payload: { importRunId: RUN, roleCode: 2, ...payload } }, lease);
+  return runs.settle.mock.calls[0]![2].rowErrors;
+}
+
+describe('the language of row errors', () => {
+  it('writes them in the language of the person who started the run', async () => {
+    expect((await errorsOf({ language: 'kn' }))[0]).toMatchObject({
+      column: 'Class',
+      message: "'9th' ಎಂಬ ತರಗತಿ ಇಲ್ಲ",
+    });
+  });
+
+  it('writes them in English for a job that names no language', async () => {
+    expect((await errorsOf({}))[0]).toMatchObject({
+      column: 'Class',
+      message: "'9th' is not a recognized class",
+    });
+  });
+});
