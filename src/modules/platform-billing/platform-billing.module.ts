@@ -19,6 +19,9 @@ import { PlatformDueController } from './platform-due.controller.js';
 import { PlatformPriceRateController } from './platform-price-rate.controller.js';
 import { PriceRateRepository } from './price-rate.repository.js';
 import { PriceRateService } from './price-rate.service.js';
+import { ReceiptContactsController } from './receipt-contacts.controller.js';
+import { ReceiptContactsService } from './receipt-contacts.service.js';
+import { ReceiptContacts } from './receipt-contacts.js';
 import { PlatformBillingExportTables } from './platform-billing.export-tables.js';
 
 /**
@@ -34,6 +37,7 @@ import { PlatformBillingExportTables } from './platform-billing.export-tables.js
     PlatformDueProofController,
     OwnerDueController,
     OwnerPriceRateController,
+    ReceiptContactsController,
   ],
   providers: [
     PlatformBillingExportTables,
@@ -45,6 +49,8 @@ import { PlatformBillingExportTables } from './platform-billing.export-tables.js
     DueProofs,
     DueProofService,
     DueReceipts,
+    ReceiptContacts,
+    ReceiptContactsService,
     OwnerDueService,
     OwnerPriceRateService,
     DueFigures,

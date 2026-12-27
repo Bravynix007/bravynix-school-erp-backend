@@ -558,7 +558,14 @@ describe('QA: PLT-28 to PLT-30 due lifecycle, adversarial (API design 10.22, DDD
         actor_user_id: personaByKey('SA2').id,
       });
       expect(changed(e!)).toEqual(['due_date']);
-      expect(changed(p!)).toEqual(['due_status', 'paid_date', 'payment_mode', 'payment_reference']);
+      // Marking paid also keeps the contact details the receipt is issued with.
+      expect(changed(p!)).toEqual([
+        'due_status',
+        'paid_date',
+        'payment_mode',
+        'payment_reference',
+        'receipt_email',
+      ]);
     });
   });
 

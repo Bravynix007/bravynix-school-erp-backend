@@ -1,4 +1,4 @@
-export { FEATURES_OFF } from './pdf-fonts.js';
+export { FEATURES_OFF, printsWhole } from './pdf-fonts.js';
 export {
   plain,
   printedDate,

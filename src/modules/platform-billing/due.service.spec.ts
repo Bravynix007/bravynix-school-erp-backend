@@ -27,6 +27,7 @@ import type {
 import type { DueRepository, DueRow, NewDue } from './due.repository.js';
 import type { DueProofs } from './due-proofs.js';
 import type { DueReceipts } from './due-receipts.js';
+import type { ReceiptContacts } from './receipt-contacts.js';
 import { DueService } from './due.service.js';
 import type { Notifications } from '../../platform/notifications/index.js';
 import type { PriceRateRepository, PriceRateRow } from './price-rate.repository.js';
@@ -75,6 +76,12 @@ const row = (values: NewDue): DueRow =>
     cancel_reason: null,
     ...values,
   }) as DueRow;
+
+const kept = {
+  receipt_email: 'accounts@bravynix.test',
+  receipt_phone: null,
+  receipt_address: '12 MG Road',
+};
 
 const raise = (overrides: Partial<RaiseDueDto> = {}) =>
   ({
@@ -181,6 +188,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
   const viewProof = vi.fn<DueProofs['view']>().mockResolvedValue(null);
   const clearProof = vi.fn<DueProofs['clearAny']>().mockResolvedValue(undefined);
   const receiptLinks = vi.fn<DueReceipts['links']>().mockResolvedValue(links);
+  const toKeep = vi.fn<ReceiptContacts['toKeep']>().mockResolvedValue(kept);
   const service = new DueService(
     { transaction } as unknown as DatabaseService,
     { insert, find, update, page } as unknown as DueRepository,
@@ -195,6 +203,7 @@ function build(options: { institution?: Partial<InstitutionRef> | null; replay?:
     { notify } as unknown as Notifications,
     { set: setProof, view: viewProof, clearAny: clearProof } as unknown as DueProofs,
     { links: receiptLinks } as unknown as DueReceipts,
+    { toKeep } as unknown as ReceiptContacts,
     new FixedClock(now),
   );
   return {
@@ -907,6 +916,7 @@ describe('DueService', () => {
           payment_mode: 2,
           payment_reference: 'UTR 4821',
           paid_marked_at: new Date(now),
+          ...kept,
           updated_by: 'admin-1',
         });
         expect(t.record).toHaveBeenCalledWith(
@@ -1077,6 +1087,9 @@ describe('DueService', () => {
         payment_reference: null,
         paid_marked_at: null,
         receipt_withdrawn_at: null,
+        receipt_email: null,
+        receipt_phone: null,
+        receipt_address: null,
         updated_by: 'admin-1',
       });
       expect(t.clearProof).toHaveBeenCalledOnce();
@@ -1101,9 +1114,11 @@ describe('DueService', () => {
         receipt_withdrawn_at: null,
       });
       const issued = await back.service.issueReceipt(admin, 'due-1');
+      // With the contact details in force now, not the ones it was first issued with.
       expect(back.update).toHaveBeenCalledWith(tx, 'due-1', {
         receipt_withdrawn_at: null,
         paid_marked_at: markedAt,
+        ...kept,
         updated_by: 'admin-1',
       });
       expect(issued.receipt).toEqual({ issuedAt: markedAt.toISOString(), withdrawnAt: null });

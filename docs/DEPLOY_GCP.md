@@ -179,11 +179,15 @@ yourself as a required reviewer, so every deploy waits for your approval. Give i
 | `R2_BUCKET`                | `bravynix-school-erp-prod-private`, for every file that needs a signed link   |
 | `R2_PUBLIC_BUCKET`         | `bravynix-school-erp-prod-public`, for pictures anyone may see, such as logos |
 | `R2_PUBLIC_BASE_URL`       | `https://school-files.bravynix.com`, the custom domain of the public bucket   |
-| `RECEIPT_ISSUER_PHONE`     | the phone printed on BravyNix's receipts; unset prints none                   |
-| `RECEIPT_ISSUER_ADDRESS`   | the address printed on BravyNix's receipts; unset prints none                 |
+| `RECEIPT_ISSUER_PHONE`     | the phone on BravyNix's receipts until saved in the console (see below)       |
+| `RECEIPT_ISSUER_ADDRESS`   | the address on BravyNix's receipts until saved in the console (see below)     |
 | `API_BEHIND_LOAD_BALANCER` | leave unset until step 7; `true` once `api.<domain>` serves the API           |
 
 These are variables, not secrets: none of them is a key or password.
+
+`RECEIPT_ISSUER_EMAIL`, `RECEIPT_ISSUER_PHONE` and `RECEIPT_ISSUER_ADDRESS` print only until a Super Admin saves the
+receipt details in the console (Dues, Receipt details). From then the saved details print, and changing these variables
+does nothing. Unset, a phone or address prints none.
 
 Connect the custom domain to the public bucket only; the private one has no public address.
 
