@@ -18,6 +18,7 @@ import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import { CsvFailure, CsvRejected, readImportCsv, type CsvRow } from './import.csv.js';
 import type { ImportBatch, ImportKind, ImportScope, SavedRow, UniqueValue } from './import.kind.js';
 import { ImportRepository, type ImportProgress, type ImportRunRow } from './import.repository.js';
+import { importTexts } from './import.texts.js';
 import {
   ImportType,
   MAX_ROW_ERRORS,
@@ -91,7 +92,7 @@ export function repeatedRows(
       const kept = holder.get(holdKey(unique));
       return kept === undefined || kept === row
         ? []
-        : [problem(unique.column, `Same ${unique.column} as row ${kept}`, unique.fix)];
+        : [problem(unique.column, importTexts().sameAsRow(unique.column, kept), unique.fix)];
     });
     if (found.length > 0) repeats.set(row, found);
   }

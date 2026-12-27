@@ -740,7 +740,9 @@ describe('student and staff CSV import', () => {
     });
 
     it('writes why a row was skipped in the language of the person who started the run', async () => {
-      const fileId = await readyFile(csv(row('Asha Rao', '')));
+      const fileId = await readyFile(
+        csv(row('Asha Rao', ''), row('Kabir Rao', '7'), row('Dev Rao', '7')),
+      );
       const res = await start(fileId).set('Accept-Language', 'kn-IN');
       expect(res.status).toBe(202);
       while (await runner.runNext()) {
@@ -753,6 +755,7 @@ describe('student and staff CSV import', () => {
           message: 'RollNumber ಅಗತ್ಯ',
           fix: 'ವಿದ್ಯಾರ್ಥಿಯ ರೋಲ್ ಸಂಖ್ಯೆ ಬರೆಯಿರಿ.',
         },
+        { row: 4, column: 'RollNumber', message: '3 ನೇ ಸಾಲಿನಲ್ಲೂ ಇದೇ RollNumber ಇದೆ' },
       ]);
     });
 
