@@ -83,7 +83,7 @@ export const HINDI_NOTICES: NoticeCatalogue = {
   },
   'exams.datesheet_published': ({ examName, startDate, endDate }) => ({
     title: 'डेटशीट प्रकाशित हो गई है',
-    body: `${examName}: ${days(startDate, endDate)}।`,
+    body: `${examName}: ${days(startDate, endDate)} की डेटशीट।`,
   }),
   'exams.datesheet_paper': ({ examName, subjectName, change }) => ({
     title: 'डेटशीट बदल गई है',
@@ -115,7 +115,7 @@ export const HINDI_NOTICES: NoticeCatalogue = {
         },
   'ai.report': ({ institutionName, reason }) => ({
     title: 'सहायक के जवाब की रिपोर्ट',
-    body: `${institutionName} में एक अभिभावक ने सहायक के जवाब की रिपोर्ट की है (${reportReason(reason)})। देखने के लिए "AI रिपोर्ट" खोलें।`,
+    body: `${institutionName} में माता-पिता में से किसी ने सहायक के जवाब की रिपोर्ट की है (${reportReason(reason)})। देखने के लिए "AI रिपोर्ट" खोलें।`,
   }),
   'admissions.follow_up': ({ studentName }) => ({
     title: 'आज दाख़िले का फ़ॉलो-अप',

@@ -30,6 +30,8 @@ describe('the words of an import', () => {
         const translated = written(IMPORT_TEXTS[language]![key] as Text);
         expect(translated).toMatch(letters);
         expect(marks(translated)).toEqual(marks(english));
+        // A Hindi full stop right after a figure reads as one more digit of it.
+        expect(translated).not.toMatch(/[0-9>]।/);
       },
     );
   });

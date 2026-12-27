@@ -53,6 +53,11 @@ describe('every written language', () => {
     expect(untranslated).toEqual([]);
   });
 
+  it('ends no Hindi sentence on a figure, where the full stop reads as one more digit', () => {
+    const onAFigure = Object.values(MESSAGE_CATALOGUES.hi!).filter((text) => /[0-9}]।/.test(text));
+    expect(onAFigure).toEqual([]);
+  });
+
   it('fills the places a message names, and leaves one it was not given', () => {
     expect(message('AT_MOST', 'en', { max: '250.00' })).toBe('At most 250.00');
     expect(message('AT_MOST', 'kn', { max: '250.00' })).toBe('ಗರಿಷ್ಠ 250.00');

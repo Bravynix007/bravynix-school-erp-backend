@@ -61,7 +61,7 @@ export const TELUGU_NOTICES: NoticeCatalogue = {
   }),
   'fees.payment_recorded': ({ studentName }) => ({
     title: 'చెల్లింపు అందింది',
-    body: `${studentName} ఫీజు చెల్లింపు నమోదైంది. రసీదు "ఫీజు"లో సిద్ధంగా ఉంది.`,
+    body: `${studentName} ఫీజు చెల్లింపు నమోదైంది. రసీదు "ఫీజులు"లో సిద్ధంగా ఉంది.`,
   }),
   'fees.overdue_list': ({ students }) => ({
     title: 'గడువు దాటిన ఫీజులు',
@@ -114,8 +114,8 @@ export const TELUGU_NOTICES: NoticeCatalogue = {
           body: `${institutionName}లో సహాయకుడిని అడిగిన ప్రశ్నలు ఈ నెల పరిమితిలో 80%కు చేరాయి.`,
         },
   'ai.report': ({ institutionName, reason }) => ({
-    title: 'సహాయకుడి సమాధానంపై రిపోర్ట్',
-    body: `${institutionName}లో ఒక సంరక్షకులు సహాయకుడి సమాధానాన్ని రిపోర్ట్ చేశారు (${reportReason(reason)}). చూడటానికి "AI రిపోర్టులు" తెరవండి.`,
+    title: 'సహాయకుడి సమాధానంపై ఫిర్యాదు',
+    body: `${institutionName}లో తల్లిదండ్రులలో ఒకరు సహాయకుడి సమాధానంపై ఫిర్యాదు చేశారు (${reportReason(reason)}). చూడటానికి "AI ఫిర్యాదులు" తెరవండి.`,
   }),
   'admissions.follow_up': ({ studentName }) => ({
     title: 'ఈ రోజు ప్రవేశ ఫాలో-అప్',

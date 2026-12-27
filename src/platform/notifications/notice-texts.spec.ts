@@ -108,10 +108,10 @@ it('writes alerts in every language it writes messages in', () => {
 const reportedKannada = (reason: string) =>
   `Sunrise School ನಲ್ಲಿ ಒಬ್ಬ ಪೋಷಕರು ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ ಮಾಡಿದ್ದಾರೆ (${reason}). ನೋಡಲು "AI ವರದಿಗಳು" ತೆರೆಯಿರಿ.`;
 const reportedHindi = (reason: string) =>
-  `Sunrise School में एक अभिभावक ने सहायक के जवाब की रिपोर्ट की है (${reason})। देखने के लिए "AI रिपोर्ट" खोलें।`;
+  `Sunrise School में माता-पिता में से किसी ने सहायक के जवाब की रिपोर्ट की है (${reason})। देखने के लिए "AI रिपोर्ट" खोलें।`;
 
 const reportedTelugu = (reason: string) =>
-  `Sunrise Schoolలో ఒక సంరక్షకులు సహాయకుడి సమాధానాన్ని రిపోర్ట్ చేశారు (${reason}). చూడటానికి "AI రిపోర్టులు" తెరవండి.`;
+  `Sunrise Schoolలో తల్లిదండ్రులలో ఒకరు సహాయకుడి సమాధానంపై ఫిర్యాదు చేశారు (${reason}). చూడటానికి "AI ఫిర్యాదులు" తెరవండి.`;
 
 // Each alert whole, so one that says the opposite (added for removed, given for taken away) cannot pass.
 describe('the translated alerts', () => {
@@ -183,7 +183,7 @@ describe('the translated alerts', () => {
           'Meera ಅವರ ಪಾವತಿ ದಾಖಲಾಗಿದೆ. ರಸೀದಿ "ಶುಲ್ಕ" ವಿಭಾಗದಲ್ಲಿ ಸಿದ್ಧವಿದೆ.',
         ],
         hi: ['भुगतान मिल गया', 'Meera की फ़ीस का भुगतान दर्ज हो गया है। रसीद "फ़ीस" में तैयार है।'],
-        te: ['చెల్లింపు అందింది', 'Meera ఫీజు చెల్లింపు నమోదైంది. రసీదు "ఫీజు"లో సిద్ధంగా ఉంది.'],
+        te: ['చెల్లింపు అందింది', 'Meera ఫీజు చెల్లింపు నమోదైంది. రసీదు "ఫీజులు"లో సిద్ధంగా ఉంది.'],
       },
     ],
     [
@@ -264,7 +264,7 @@ describe('the translated alerts', () => {
           'ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಪ್ರಕಟವಾಗಿದೆ',
           'Term 1: 16 ನವೆಂಬರ್ 2026 ರಿಂದ 20 ನವೆಂಬರ್ 2026 ವರೆಗೆ.',
         ],
-        hi: ['डेटशीट प्रकाशित हो गई है', 'Term 1: 16 नवंबर 2026 से 20 नवंबर 2026 तक।'],
+        hi: ['डेटशीट प्रकाशित हो गई है', 'Term 1: 16 नवंबर 2026 से 20 नवंबर 2026 तक की डेटशीट।'],
         te: ['డేట్‌షీట్ ప్రచురించబడింది', 'Term 1: 16 నవంబర్ 2026 నుండి 20 నవంబర్ 2026 వరకు.'],
       },
     ],
@@ -378,7 +378,7 @@ describe('the translated alerts', () => {
       {
         kn: ['ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ', reportedKannada('ತಪ್ಪು ಉತ್ತರ')],
         hi: ['सहायक के जवाब की रिपोर्ट', reportedHindi('गलत जवाब')],
-        te: ['సహాయకుడి సమాధానంపై రిపోర్ట్', reportedTelugu('తప్పు సమాధానం')],
+        te: ['సహాయకుడి సమాధానంపై ఫిర్యాదు', reportedTelugu('తప్పు సమాధానం')],
       },
     ],
     [
@@ -386,7 +386,7 @@ describe('the translated alerts', () => {
       {
         kn: ['ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ', reportedKannada('ಅನುಮಾನಾಸ್ಪದ ಅಥವಾ ಅಸುರಕ್ಷಿತ')],
         hi: ['सहायक के जवाब की रिपोर्ट', reportedHindi('संदिग्ध या असुरक्षित')],
-        te: ['సహాయకుడి సమాధానంపై రిపోర్ట్', reportedTelugu('అనుమానాస్పదం లేదా సురక్షితం కాదు')],
+        te: ['సహాయకుడి సమాధానంపై ఫిర్యాదు', reportedTelugu('అనుమానాస్పదం లేదా సురక్షితం కాదు')],
       },
     ],
     [
@@ -394,7 +394,7 @@ describe('the translated alerts', () => {
       {
         kn: ['ಸಹಾಯಕದ ಉತ್ತರದ ಬಗ್ಗೆ ವರದಿ', reportedKannada('ಇತರೆ')],
         hi: ['सहायक के जवाब की रिपोर्ट', reportedHindi('अन्य')],
-        te: ['సహాయకుడి సమాధానంపై రిపోర్ట్', reportedTelugu('ఇతరం')],
+        te: ['సహాయకుడి సమాధానంపై ఫిర్యాదు', reportedTelugu('ఇతరం')],
       },
     ],
     [
@@ -453,6 +453,8 @@ describe('the translated alerts', () => {
   it.each(alerts)('write %o', (template, written) => {
     for (const [language, [title, body]] of Object.entries(written)) {
       expect(textIn({ title: '', body: '', template }, language)).toEqual({ title, body });
+      // A Hindi full stop right after a figure reads as one more digit of it.
+      expect(body).not.toMatch(/\d।/);
     }
   });
 });
