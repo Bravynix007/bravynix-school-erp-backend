@@ -62,15 +62,3 @@ export function chatCopyUpTo(
     createdAt: message.created_at.toISOString(),
   }));
 }
-
-/** What a reason is called in a notice and an email. */
-export function reasonLabel(reason: number): string {
-  switch (reason) {
-    case AiReportReason.wrongAnswer:
-      return 'Wrong answer';
-    case AiReportReason.unsafe:
-      return 'Suspicious or unsafe';
-    default:
-      return 'Other';
-  }
-}

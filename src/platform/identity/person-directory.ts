@@ -86,6 +86,20 @@ export class PersonDirectory {
     return name ? name : null;
   }
 
+  /** The language each of these people chose, by ID: what their alerts are written in. */
+  async preferredLanguages(
+    ids: readonly string[],
+    db: Db = this.database.db,
+  ): Promise<Map<string, string>> {
+    if (ids.length === 0) return new Map();
+    const users = await db
+      .selectFrom('users')
+      .select(['id', 'preferred_language'])
+      .where('id', 'in', ids)
+      .execute();
+    return new Map(users.map((user) => [user.id, user.preferred_language]));
+  }
+
   /** The sign-in emails of these people, by ID, for the one screen that shows a staff member's login to an admin. */
   async emails(ids: readonly string[], db: Db = this.database.db): Promise<Map<string, string>> {
     const wanted = [...new Set(ids)];

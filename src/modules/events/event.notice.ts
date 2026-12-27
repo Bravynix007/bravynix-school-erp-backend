@@ -1,6 +1,5 @@
-import { fitTitle, type Notice } from '../../platform/notifications/index.js';
+import { noticeText, type Notice } from '../../platform/notifications/index.js';
 import type { EventRow } from './event.repository.js';
-import { formatDay } from '../../common/time/format-day.js';
 import { inboxTabOf } from './event.rules.js';
 
 /** The screen a notice about an event opens (DDD 9.8). */
@@ -22,13 +21,6 @@ export function eventNotice(
   kind: EventNoticeKind,
   receivers: readonly string[],
 ): Notice {
-  const created = event.is_holiday ? 'Holiday' : 'New event';
-  const lead = { created, updated: 'Updated', cancelled: 'Holiday cancelled' }[kind];
-  const days =
-    event.start_date === event.end_date
-      ? formatDay(event.start_date)
-      : `${formatDay(event.start_date)} to ${formatDay(event.end_date)}`;
-  const place = event.venue === null ? days : `${days} at ${event.venue}`;
   return {
     societyId: event.society_id,
     institutionId: event.institution_id,
@@ -37,8 +29,14 @@ export function eventNotice(
     occurredAt: kind === 'created' ? event.created_at : event.updated_at,
     category: EVENT_CATEGORY,
     tab: inboxTabOf(event.audience),
-    title: fitTitle(`${lead}: ${event.title}`),
-    body: kind === 'cancelled' ? `The holiday on ${days} is cancelled for your child.` : place,
+    ...noticeText('events.notice', {
+      change: kind,
+      isHoliday: event.is_holiday,
+      title: event.title,
+      startDate: event.start_date,
+      endDate: event.end_date,
+      venue: event.venue,
+    }),
     target: kind === 'cancelled' ? null : { type: EVENT_TARGET, id: event.id },
     receivers: receivers.map((userId) => ({ userId })),
   };

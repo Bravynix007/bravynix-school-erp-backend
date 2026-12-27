@@ -9,7 +9,6 @@ import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
-import { formatDay } from '../../common/time/format-day.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { parentReadErrors, staffReadErrors } from '../../common/validation/parent-read.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
@@ -20,7 +19,7 @@ import {
   type Tx,
 } from '../../platform/database/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
-import { Notifications } from '../../platform/notifications/index.js';
+import { Notifications, noticeText } from '../../platform/notifications/index.js';
 import {
   ChildContexts,
   ScopeService,
@@ -407,8 +406,7 @@ export class DiaryService {
         occurredAt: entry.created_at,
         category: DIARY_CATEGORY,
         tab: ONLY_FOR_YOU,
-        title: 'New diary entry',
-        body: `${subjectName}: a diary entry for ${formatDay(entry.diary_date)}.`,
+        ...noticeText('diary.entry', { subjectName, date: entry.diary_date }),
         target: { type: DIARY_TARGET, id: entry.id, date: entry.diary_date },
         receivers,
       },

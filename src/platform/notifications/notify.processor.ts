@@ -1,6 +1,9 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
-import { DatabaseService, type TenantContext } from '../database/index.js';
+import { groupBy } from '../../common/collections/group-by.js';
+import { DatabaseService, type TenantContext, type Tx } from '../database/index.js';
+import { PersonDirectory } from '../identity/index.js';
 import { JobRegistry, type ClaimedJob, type JobHandler, type JobLease } from '../jobs/index.js';
+import { textIn, writtenIn } from './notice-texts.js';
 import { NotificationsRepository } from './notifications.repository.js';
 import {
   FANOUT_BATCH,
@@ -17,6 +20,8 @@ import { PushSender, type PushMessage } from './push-sender.js';
  * fault) writes no row twice and sends no push twice for a row it already wrote; a push that was never sent because
  * the worker died between the row and the push is not sent later, which a missed push costs less than a repeated one.
  * A push that cannot be sent never fails the job: the inbox is the notice, and the push only points to it.
+ * An alert with a template is written to each inbox in that person's language and pushed to each phone in the
+ * language its app registered with.
  */
 @Injectable()
 export class NotifyProcessor implements JobHandler, OnModuleInit {
@@ -28,6 +33,7 @@ export class NotifyProcessor implements JobHandler, OnModuleInit {
     private readonly repository: NotificationsRepository,
     private readonly sender: PushSender,
     private readonly registry: JobRegistry,
+    private readonly people: PersonDirectory,
   ) {}
 
   onModuleInit(): void {
@@ -43,14 +49,21 @@ export class NotifyProcessor implements JobHandler, OnModuleInit {
     for (let from = 0; from < notice.receivers.length; from += FANOUT_BATCH) {
       await lease.keep();
       const receivers = notice.receivers.slice(from, from + FANOUT_BATCH);
-      const delivered = await this.database.transaction(tenant, (tx) =>
-        this.repository.deliver(tx, {
-          ...notice,
-          societyId: job.societyId,
-          institutionId: job.institutionId,
-          receivers,
-        }),
-      );
+      const delivered = await this.database.transaction(tenant, async (tx) => {
+        const added: string[] = [];
+        for (const group of await this.byLanguage(tx, notice, receivers)) {
+          added.push(
+            ...(await this.repository.deliver(tx, {
+              ...notice,
+              ...textIn(notice, group.language),
+              societyId: job.societyId,
+              institutionId: job.institutionId,
+              receivers: group.receivers,
+            })),
+          );
+        }
+        return added;
+      });
       await this.push(tenant, notice, delivered);
     }
   }
@@ -59,6 +72,21 @@ export class NotifyProcessor implements JobHandler, OnModuleInit {
   fail(job: ClaimedJob, reason: string): Promise<void> {
     this.logger.error({ jobId: job.id, reason }, 'A notice could not be delivered');
     return Promise.resolve();
+  }
+
+  /** The receivers by the language their row is written in: one group for a notice a person typed. */
+  private async byLanguage(
+    tx: Tx,
+    notice: NoticePayload,
+    receivers: NoticePayload['receivers'],
+  ): Promise<{ language: string; receivers: NoticePayload['receivers'] }[]> {
+    if (!notice.template) return [{ language: 'en', receivers }];
+    const chosen = await this.people.preferredLanguages(
+      receivers.map((receiver) => receiver.userId),
+      tx,
+    );
+    const groups = groupBy(receivers, (receiver) => writtenIn(chosen.get(receiver.userId) ?? 'en'));
+    return [...groups].map(([language, members]) => ({ language, receivers: members }));
   }
 
   private async push(
@@ -82,8 +110,7 @@ export class NotifyProcessor implements JobHandler, OnModuleInit {
         token: device.fcm_token,
         platform: device.platform,
         language: device.app_language,
-        title: notice.title,
-        body: notice.body,
+        ...textIn(notice, device.app_language),
       }));
       const outcomes = await this.sender.send(messages);
       const invalid = messages

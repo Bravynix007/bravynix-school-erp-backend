@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { Clock } from '../../common/time/clock.js';
 import { AppConfig } from '../../config/app-config.js';
+import { IdentityModule } from '../identity/index.js';
 import { JobsModule } from '../jobs/index.js';
 import { NotificationsController, PushDeviceController } from './notifications.controller.js';
 import { Notifications } from './notifications.port.js';
@@ -15,7 +16,7 @@ import { createPushSender } from './push-sender.factory.js';
  * writes a notice to its receivers and sends the push (the log driver, or Firebase when `PUSH_DRIVER` says so). Other modules ask through `Notifications`.
  */
 @Module({
-  imports: [JobsModule],
+  imports: [IdentityModule, JobsModule],
   providers: [
     NotificationsRepository,
     NotificationsService,

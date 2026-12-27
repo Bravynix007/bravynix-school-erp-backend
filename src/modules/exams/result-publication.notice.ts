@@ -1,4 +1,4 @@
-import type { Notice, Receiver } from '../../platform/notifications/index.js';
+import { noticeText, type Notice, type Receiver } from '../../platform/notifications/index.js';
 import type { ExamRow } from './exam.repository.js';
 import type { ResultPublicationRow } from './result-publication.repository.js';
 
@@ -27,8 +27,7 @@ export function resultPublishedNotice(
     occurredAt: publication.published_at,
     category: EXAM_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Exam result published',
-    body: `${exam.name}: the result is out.`,
+    ...noticeText('exams.result_published', { examName: exam.name }),
     target: { type: RESULT_TARGET, id: publication.id },
     receivers: [...receivers],
   };

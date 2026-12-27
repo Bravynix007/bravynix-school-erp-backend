@@ -1,5 +1,6 @@
 import { isUuid } from '../../common/ids/ids.js';
 import { isCalendarDate } from '../../common/validation/calendar-date.js';
+import type { NoticeTemplate } from './notice-templates.js';
 import { INBOX_TABS, type InboxTab } from './notifications.dto.js';
 
 /** The kind of job that writes a notice to its receivers' inboxes and sends the push. */
@@ -57,6 +58,11 @@ export interface Notice {
   tab: InboxTab;
   title: string;
   body: string;
+  /**
+   * What `title` and `body` say without their words, so each person gets them in their language (`noticeText` makes all
+   * three). Absent on a notice a person typed, which reaches everyone as typed.
+   */
+  template?: NoticeTemplate | null;
   senderDisplayName?: string | null;
   target?: NoticeTarget | null;
   receivers: Receiver[];
@@ -70,6 +76,8 @@ export interface NoticePayload {
   tab: InboxTab;
   title: string;
   body: string;
+  /** Missing on a job queued before there were templates. */
+  template?: NoticeTemplate | null;
   senderDisplayName: string | null;
   target: NoticeTarget | null;
   receivers: { userId: string; studentId: string | null }[];
@@ -153,6 +161,7 @@ export function payloadOfNotice(notice: Notice): NoticePayload {
     tab: notice.tab,
     title: notice.title,
     body: notice.body,
+    template: notice.template ?? null,
     senderDisplayName: notice.senderDisplayName ?? null,
     target: notice.target ?? null,
     receivers: [...receivers].map(([userId, studentId]) => ({ userId, studentId })),

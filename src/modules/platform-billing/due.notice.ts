@@ -1,4 +1,4 @@
-import type { Notice } from '../../platform/notifications/index.js';
+import { noticeText, type Notice } from '../../platform/notifications/index.js';
 
 /** The category of platform dues (DDD 9.8) and the screen a notice about one opens: the due (DDD 9.8). */
 const PLATFORM_DUES_CATEGORY = 10;
@@ -28,8 +28,7 @@ export function dueRaisedNotice(due: RaisedDue, ownerIds: readonly string[]): No
     occurredAt: due.createdAt,
     category: PLATFORM_DUES_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'New platform due',
-    body: `A platform due was raised for ${due.institutionName}. Open Platform dues to see it.`,
+    ...noticeText('billing.due_raised', { institutionName: due.institutionName }),
     senderDisplayName: 'BravyNix',
     target: { type: PLATFORM_DUE_TARGET, id: due.id },
     receivers: ownerIds.map((userId) => ({ userId })),

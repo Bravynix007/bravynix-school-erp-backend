@@ -17,6 +17,7 @@ import {
 import { IdentityRepository } from './identity.repository.js';
 import { SessionRepository } from './session.repository.js';
 import type { SwitchContextDto } from './switch-context.dto.js';
+import type { UpdateMeDto } from './update-me.dto.js';
 import { TokenService } from './token.service.js';
 
 export interface MeResult {
@@ -43,7 +44,7 @@ export interface SwitchResult {
   userTypeName: string | null;
 }
 
-/** ME-01 and AUTH-06 (API design 6.3, 10.4): who the caller is and which role the session acts as. */
+/** ME-01, ME-02 and AUTH-06 (API design 6.3, 10.4): who the caller is and which role the session acts as. */
 @Injectable()
 export class ContextService {
   constructor(
@@ -81,6 +82,16 @@ export class ContextService {
       contexts,
       requiredNotices: [],
     };
+  }
+
+  /** ME-02: the person's language, which the app shows and their alerts are written in. */
+  async changeLanguage(principal: Principal, request: UpdateMeDto): Promise<MeResult> {
+    await this.identity.setLanguage(
+      this.database.db,
+      principal.personId,
+      request.preferredLanguage,
+    );
+    return this.me(principal);
   }
 
   async switchContext(principal: Principal, request: SwitchContextDto): Promise<SwitchResult> {

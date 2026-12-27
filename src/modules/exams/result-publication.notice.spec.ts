@@ -22,6 +22,7 @@ describe('resultPublishedNotice', () => {
       tab: 1,
       title: 'Exam result published',
       body: 'Term 1: the result is out.',
+      template: { key: 'exams.result_published', params: { examName: 'Term 1' } },
       target: { type: 5, id: 'publication-1' },
       receivers,
     });

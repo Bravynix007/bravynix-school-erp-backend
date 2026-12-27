@@ -1,7 +1,6 @@
 import { addDays } from '../../common/time/calendar-days.js';
 import { startOfIstDay } from '../../common/time/clock.js';
-import { formatDay } from '../../common/time/format-day.js';
-import type { Notice, Receiver } from '../../platform/notifications/index.js';
+import { noticeText, type Notice, type Receiver } from '../../platform/notifications/index.js';
 import { ReminderKind } from './fee-reminder.rules.js';
 
 /** The screens a fee notice opens (DDD 9.8): the student's Fees tab, and one receipt. */
@@ -37,14 +36,11 @@ export function instalmentReminder(
   instalment: RemindedInstalment,
   receivers: readonly Receiver[],
 ): Notice {
-  const due = formatDay(instalment.dueDate);
+  const { studentName, dueDate } = instalment;
   const text = {
-    [ReminderKind.Before]: ['Fee due soon', `${instalment.studentName}'s fee is due on ${due}.`],
-    [ReminderKind.Due]: ['Fee due today', `${instalment.studentName}'s fee is due today.`],
-    [ReminderKind.Overdue]: [
-      'Fee overdue',
-      `${instalment.studentName}'s fee was due on ${due} and is not paid yet.`,
-    ],
+    [ReminderKind.Before]: () => noticeText('fees.due_soon', { studentName, dueDate }),
+    [ReminderKind.Due]: () => noticeText('fees.due_today', { studentName }),
+    [ReminderKind.Overdue]: () => noticeText('fees.overdue', { studentName, dueDate }),
   }[kind];
   return {
     societyId: instalment.societyId,
@@ -55,8 +51,7 @@ export function instalmentReminder(
     ),
     category: FEES_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: text[0]!,
-    body: text[1]!,
+    ...text(),
     target: { type: FEE_ACCOUNT_TARGET, id: instalment.feeAccountId },
     receivers: [...receivers],
   };
@@ -75,8 +70,7 @@ export function paymentRecordedNotice(
     occurredAt: receipt.createdAt,
     category: FEES_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Payment received',
-    body: `A payment for ${studentName} was recorded. The receipt is ready in Fees.`,
+    ...noticeText('fees.payment_recorded', { studentName }),
     target: { type: FEE_RECEIPT_TARGET, id: receipt.id },
     receivers: [...receivers],
   };
@@ -97,8 +91,7 @@ export function overdueListNotice(
     occurredAt: startOfIstDay(today),
     category: FEES_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Fees overdue',
-    body: `${students.toString()} ${students === 1 ? 'student has' : 'students have'} a fee overdue.`,
+    ...noticeText('fees.overdue_list', { students }),
     target: { type: INSTITUTION_FEES_TARGET, id: institutionId },
     receivers: [...receivers],
   };

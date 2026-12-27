@@ -23,7 +23,7 @@ const societyA = societies.find((s) => s.key === 'A')!;
 const societyB = societies.find((s) => s.key === 'B')!;
 const institutionB = institutions.find((i) => i.key === 'B1')!;
 
-describe('AUTH-06 switch context and ME-01', () => {
+describe('AUTH-06 switch context, ME-01 and ME-02', () => {
   let ownerDb: Kysely<unknown>;
   let t: TestApp;
   const signIn = (email: string) => signInMobile(t, email);
@@ -41,11 +41,19 @@ describe('AUTH-06 switch context and ME-01', () => {
 
   const rows = async <T = Record<string, unknown>>(query: RawBuilder<unknown>): Promise<T[]> =>
     (await query.execute(ownerDb)).rows as T[];
-  const call = (method: 'get' | 'post', path: string, token: string, body: object = {}) =>
+  const call = (method: 'get' | 'post' | 'patch', path: string, token: string, body: object = {}) =>
     request(t.app.getHttpServer())[method](path).set('Authorization', `Bearer ${token}`).send(body);
   const me = (token: string) => call('get', '/v1/me', token);
   const switchTo = (token: string, body: Record<string, unknown>) =>
     call('post', '/v1/auth/context', token, body);
+
+  const changeMe = (token: string, body: object) => call('patch', '/v1/me', token, body);
+  const storedPerson = async (email: string) =>
+    (
+      await rows<{ preferred_language: string; updated_by: string | null; id: string }>(
+        sql`select id, preferred_language, updated_by from users where email = ${email}`,
+      )
+    )[0]!;
 
   /** Gives the owner a second context: Institution Admin in Society B. */
   const grantSecondContext = () =>
@@ -353,6 +361,44 @@ describe('AUTH-06 switch context and ME-01', () => {
       expect(await errors({ roleCode: 2, societyId: societyA.id, extra: 1 })).toMatchObject({
         code: 'FIELD_NOT_ALLOWED',
       });
+    });
+  });
+
+  describe("changing the app's language (ME-02)", () => {
+    it("saves the caller's own language, which /me and the next sign-in answer with", async () => {
+      await withContextlessPerson(async (email) => {
+        const login = await signIn(email);
+        const res = await changeMe(login.accessToken, { preferredLanguage: 'kn' }).expect(200);
+        expect(res.body.data.person.preferredLanguage).toBe('kn');
+        const saved = await storedPerson(email);
+        expect(saved).toMatchObject({ preferred_language: 'kn', updated_by: saved.id });
+        expect((await me(login.accessToken).expect(200)).body.data.person.preferredLanguage).toBe(
+          'kn',
+        );
+        expect((await storedPerson(owner.email)).preferred_language).toBe('en');
+      });
+    });
+
+    it('takes only a language the app knows, and only the language', async () => {
+      await withContextlessPerson(async (email) => {
+        const login = await signIn(email);
+        const error = async (body: object) =>
+          (await changeMe(login.accessToken, body).expect(400)).body.errors[0];
+        for (const [body, code] of [
+          [{ preferredLanguage: 'fr' }, 'INVALID_CODE'],
+          [{ preferredLanguage: 'KN' }, 'INVALID_CODE'],
+          [{ preferredLanguage: 1 }, 'INVALID_TYPE'],
+          [{}, 'REQUIRED'],
+          [{ preferredLanguage: 'kn', firstName: 'New' }, 'FIELD_NOT_ALLOWED'],
+        ] as const) {
+          expect(await error(body)).toMatchObject({ code });
+        }
+        expect((await storedPerson(email)).preferred_language).toBe('en');
+      });
+      await request(t.app.getHttpServer())
+        .patch('/v1/me')
+        .send({ preferredLanguage: 'kn' })
+        .expect(401);
     });
   });
 });

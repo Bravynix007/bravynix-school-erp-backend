@@ -1,4 +1,4 @@
-import type { Notice } from '../../platform/notifications/index.js';
+import { noticeText, type Notice } from '../../platform/notifications/index.js';
 
 /** The category of notices about the assistant (DDD 9.8): the same as the reports, which say what they are about. */
 const AI_CATEGORY = 9;
@@ -22,7 +22,6 @@ export interface CapNews {
  * use, which the Super Admin keeps.
  */
 export function capNotice(news: CapNews, adminIds: readonly string[]): Notice {
-  const reached = news.level >= 100;
   return {
     societyId: news.societyId,
     institutionId: news.institutionId,
@@ -30,10 +29,10 @@ export function capNotice(news: CapNews, adminIds: readonly string[]): Notice {
     occurredAt: news.at,
     category: AI_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: reached ? 'Assistant limit reached' : 'Assistant use at 80% of the limit',
-    body: reached
-      ? `Parents at ${news.institutionName} cannot ask the assistant more questions until next month. Ask BravyNix if the limit should be raised.`
-      : `Questions to the assistant at ${news.institutionName} have reached 80% of this month's limit.`,
+    ...noticeText('ai.cap', {
+      institutionName: news.institutionName,
+      reached: news.level >= 100,
+    }),
     senderDisplayName: 'BravyNix',
     target: null,
     receivers: adminIds.map((userId) => ({ userId })),

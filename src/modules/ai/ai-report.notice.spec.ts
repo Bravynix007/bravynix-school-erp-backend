@@ -1,5 +1,6 @@
-import { checkNotice } from '../../platform/notifications/index.js';
+import { checkNotice, englishReportReason } from '../../platform/notifications/index.js';
 import { aiReportEmail, aiReportNotice, AI_REPORT_TARGET } from './ai-report.notice.js';
+import { AiReportReason } from './ai.rules.js';
 
 const news = {
   id: '5f1c0f0e-3c1b-4a7e-9f0e-0a6f3d0f8b11',
@@ -31,6 +32,14 @@ describe('the notice and the email of a new AI report', () => {
     expect(notice.body).toContain('Green Valley School');
     expect(notice.body).toContain('Suspicious or unsafe');
     expect(JSON.stringify(notice)).not.toContain(news.societyName);
+  });
+
+  it('has words for every reason a parent can give', () => {
+    expect(Object.values(AiReportReason).map(englishReportReason)).toEqual([
+      'Wrong answer',
+      'Suspicious or unsafe',
+      'Other',
+    ]);
   });
 
   it('emails a Super Admin the reason and the school, with no chat', () => {

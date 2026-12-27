@@ -1,5 +1,4 @@
-import { formatDay } from '../../common/time/format-day.js';
-import type { Notice, Receiver } from '../../platform/notifications/index.js';
+import { noticeText, type Notice, type Receiver } from '../../platform/notifications/index.js';
 import type { ExamPaperRow } from './exam-paper.repository.js';
 import type { ExamRow } from './exam.repository.js';
 
@@ -19,10 +18,6 @@ export type PaperChange = 'added' | 'changed' | 'removed';
  * without telling anyone twice.
  */
 export function publishedNotice(exam: ExamRow, receivers: readonly Receiver[]): Notice {
-  const days =
-    exam.start_date === exam.end_date
-      ? formatDay(exam.start_date)
-      : `${formatDay(exam.start_date)} to ${formatDay(exam.end_date)}`;
   return {
     societyId: exam.society_id,
     institutionId: exam.institution_id,
@@ -30,8 +25,11 @@ export function publishedNotice(exam: ExamRow, receivers: readonly Receiver[]): 
     occurredAt: exam.updated_at,
     category: EXAM_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Exam datesheet published',
-    body: `${exam.name}: ${days}.`,
+    ...noticeText('exams.datesheet_published', {
+      examName: exam.name,
+      startDate: exam.start_date,
+      endDate: exam.end_date,
+    }),
     target: { type: EXAM_TARGET, id: exam.id },
     receivers: [...receivers],
   };
@@ -55,8 +53,7 @@ export function paperNotice(
     occurredAt: change === 'added' ? paper.created_at : paper.updated_at,
     category: EXAM_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Exam datesheet updated',
-    body: `${exam.name}: the ${subjectName} paper was ${change}.`,
+    ...noticeText('exams.datesheet_paper', { examName: exam.name, subjectName, change }),
     target: { type: EXAM_TARGET, id: exam.id },
     receivers: [...receivers],
   };

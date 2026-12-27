@@ -1,6 +1,9 @@
 import type { EmailMessage } from '../../platform/email/index.js';
-import type { Notice } from '../../platform/notifications/index.js';
-import { reasonLabel } from './ai-report.rules.js';
+import {
+  englishReportReason,
+  noticeText,
+  type Notice,
+} from '../../platform/notifications/index.js';
 
 /** The category of AI report notices and the screen one opens: the report (DDD 9.8). */
 const AI_REPORTS_CATEGORY = 9;
@@ -32,8 +35,10 @@ export function aiReportNotice(report: NewReportNews, adminIds: readonly string[
     occurredAt: report.createdAt,
     category: AI_REPORTS_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Assistant answer reported',
-    body: `A parent reported an answer of the assistant at ${report.institutionName} (${reasonLabel(report.reason)}). Open AI reports to see it.`,
+    ...noticeText('ai.report', {
+      institutionName: report.institutionName,
+      reason: report.reason,
+    }),
     senderDisplayName: 'BravyNix',
     target: { type: AI_REPORT_TARGET, id: report.id },
     receivers: adminIds.map((userId) => ({ userId })),
@@ -52,10 +57,10 @@ export function aiReportEmail(to: string, report: NewReportNews): EmailMessage {
     text: [
       `A parent reported an answer of the assistant at ${report.institutionName} (${report.societyName}).`,
       '',
-      `Reason: ${reasonLabel(report.reason)}`,
+      `Reason: ${englishReportReason(report.reason)}`,
       '',
       'Open AI reports in the console to read the chat and decide what to do.',
     ].join('\n'),
-    variables: { reason: reasonLabel(report.reason), institution: report.institutionName },
+    variables: { reason: englishReportReason(report.reason), institution: report.institutionName },
   };
 }
