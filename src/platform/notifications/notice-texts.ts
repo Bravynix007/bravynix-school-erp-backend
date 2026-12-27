@@ -3,6 +3,7 @@ import type { NoticeCatalogue, NoticeKey, NoticeTemplate, NoticeText } from './n
 import { ENGLISH_NOTICES } from './notice-texts.en.js';
 import { HINDI_NOTICES } from './notice-texts.hi.js';
 import { KANNADA_NOTICES } from './notice-texts.kn.js';
+import { TELUGU_NOTICES } from './notice-texts.te.js';
 import { fitTitle } from './notifications.rules.js';
 
 /** The languages alerts are written in. A language without its texts gets the English ones. */
@@ -10,6 +11,7 @@ export const NOTICE_CATALOGUES: Partial<Record<Language, NoticeCatalogue>> = {
   en: ENGLISH_NOTICES,
   hi: HINDI_NOTICES,
   kn: KANNADA_NOTICES,
+  te: TELUGU_NOTICES,
 };
 
 /** Whether alerts have their own words in this language. */

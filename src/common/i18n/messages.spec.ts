@@ -45,6 +45,7 @@ describe('every written language', () => {
   it.each([
     ['hi', /[\u0900-\u097F]/],
     ['kn', /[\u0C80-\u0CFF]/],
+    ['te', /[\u0C00-\u0C7F]/],
   ] as const)('writes %s in its own letters, not English left in place', (language, letters) => {
     const untranslated = Object.values(MESSAGE_CATALOGUES[language]!).filter(
       (text) => !letters.test(text),

@@ -21,6 +21,7 @@ describe('the words of an import', () => {
   describe.each([
     ['hi', /[\u0900-\u097F]/],
     ['kn', /[\u0C80-\u0CFF]/],
+    ['te', /[\u0C00-\u0C7F]/],
   ] as const)('in %s', (language, letters) => {
     it.each(Object.keys(ENGLISH_IMPORT_TEXTS) as (keyof typeof ENGLISH_IMPORT_TEXTS)[])(
       'says %s with the facts the English one has',
