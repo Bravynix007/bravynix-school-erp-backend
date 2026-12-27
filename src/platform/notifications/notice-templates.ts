@@ -3,6 +3,9 @@
  * every key (`notice-texts.en.ts`), so an alert can be written in the language of the person who gets it (PRD 11.3).
  * Dates are `YYYY-MM-DD` and numbers are numbers: each language writes them its own way. Words a person typed (a
  * title, a name, a venue) are kept as typed.
+ *
+ * A job queued by the version before is written by this one, so a fact added to a key that exists is optional and
+ * every language writes the alert without it.
  */
 export interface NoticeParams {
   'attendance.absent': { firstName: string; date: string };

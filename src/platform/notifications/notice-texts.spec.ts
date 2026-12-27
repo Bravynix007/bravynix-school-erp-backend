@@ -68,3 +68,33 @@ describe('textIn', () => {
     expect(textIn({ ...typed, template: unknown }, 'hi')).toEqual(typed);
   });
 });
+
+type Case = [ReturnType<typeof noticeText>, string];
+
+describe('the alerts no job test reads', () => {
+  const institutionName = 'Sunrise School';
+  it.each<Case>([
+    [
+      noticeText('ai.cap', { institutionName, reached: true }),
+      'Parents at Sunrise School cannot ask the assistant more questions until next month. Ask BravyNix if the limit should be raised.',
+    ],
+    [
+      noticeText('ai.cap', { institutionName, reached: false }),
+      "Questions to the assistant at Sunrise School have reached 80% of this month's limit.",
+    ],
+    ...['Wrong answer', 'Suspicious or unsafe', 'Other'].map((reason, at): Case => [
+      noticeText('ai.report', { institutionName, reason: at + 1 }),
+      `A parent reported an answer of the assistant at Sunrise School (${reason}). Open AI reports to see it.`,
+    ]),
+    [
+      noticeText('people.admin_access', { granted: true, institutionName: '' }),
+      'You are now an Admin of the school.',
+    ],
+    [
+      noticeText('people.admin_access', { granted: false, institutionName: '' }),
+      'You are no longer an Admin of the school.',
+    ],
+  ])('writes %o', (alert, body) => {
+    expect(alert.body).toBe(body);
+  });
+});
