@@ -35,7 +35,7 @@ export interface ReceiptHead {
  * into each other. `null` when nothing is left.
  */
 function asOneLine(address: string): string | null {
-  const parts = address.split(/[\r\n]+/).map((part) => part.replace(/[\s,]+$/, '').trim());
+  const parts = address.split(/[\r\n]+/).map((part) => part.replace(/^[\s,]+|[\s,]+$/g, ''));
   return parts.filter((part) => part !== '').join(', ') || null;
 }
 

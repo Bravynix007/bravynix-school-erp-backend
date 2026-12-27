@@ -43,6 +43,8 @@ describe('headOf', () => {
   it.each([
     ['3rd Cross\nJayanagar\r\nBengaluru', '3rd Cross, Jayanagar, Bengaluru'],
     ['3rd Cross,\n\n  Jayanagar , \n', '3rd Cross, Jayanagar'],
+    ['Jayanagar\n, Bengaluru\n ,, 560041', 'Jayanagar, Bengaluru, 560041'],
+    [', Temple Road', 'Temple Road'],
     ['12, Temple Road', '12, Temple Road'],
   ])('prints %j on one line with its commas', (address, printed) => {
     expect(headOf({ ...everything, address }, profile).lines.address).toBe(printed);
