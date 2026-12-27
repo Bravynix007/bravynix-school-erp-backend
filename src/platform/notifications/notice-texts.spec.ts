@@ -70,6 +70,36 @@ describe('textIn', () => {
   });
 });
 
+type Case = [ReturnType<typeof noticeText>, string];
+
+describe('the alerts no job test reads', () => {
+  const institutionName = 'Sunrise School';
+  it.each<Case>([
+    [
+      noticeText('ai.cap', { institutionName, reached: true }),
+      'Parents at Sunrise School cannot ask the assistant more questions until next month. Ask BravyNix if the limit should be raised.',
+    ],
+    [
+      noticeText('ai.cap', { institutionName, reached: false }),
+      "Questions to the assistant at Sunrise School have reached 80% of this month's limit.",
+    ],
+    ...['Wrong answer', 'Suspicious or unsafe', 'Other'].map((reason, at): Case => [
+      noticeText('ai.report', { institutionName, reason: at + 1 }),
+      `A parent reported an answer of the assistant at Sunrise School (${reason}). Open AI reports to see it.`,
+    ]),
+    [
+      noticeText('people.admin_access', { granted: true, institutionName: '' }),
+      'You are now an Admin of the school.',
+    ],
+    [
+      noticeText('people.admin_access', { granted: false, institutionName: '' }),
+      'You are no longer an Admin of the school.',
+    ],
+  ])('writes %o', (alert, body) => {
+    expect(alert.body).toBe(body);
+  });
+});
+
 // A language is offered whole: the app shows its screens in it, so the server answers and alerts in it too.
 it('writes alerts in every language it writes messages in', () => {
   expect(Object.keys(NOTICE_CATALOGUES)).toEqual(Object.keys(MESSAGE_CATALOGUES));
@@ -138,8 +168,7 @@ describe('the Kannada alerts', () => {
   });
 
   it.each(cases)('writes $key with its facts', (template) => {
-    const english = textIn({ title: '', body: '', template }, 'en');
-    const text = textIn({ ...english, template }, 'kn');
+    const text = textIn({ title: '', body: '', template }, 'kn');
     expect(text.title).toMatch(kannada);
     expect(`${text.title} ${text.body}`).not.toMatch(/undefined|\$\{|null/);
     const facts = Object.entries(template.params)
