@@ -1,4 +1,5 @@
-import { message, resolveLanguage } from './messages.js';
+import { ENGLISH_MESSAGES } from './messages.en.js';
+import { MESSAGE_CATALOGUES, message, resolveLanguage } from './messages.js';
 
 describe('resolveLanguage', () => {
   it('defaults to English', () => {
@@ -22,5 +23,35 @@ describe('message', () => {
   it('falls back to English, then to the code itself', () => {
     expect(message('NOT_FOUND', 'hi')).toBe('Not found');
     expect(message('SOME_NEW_CODE')).toBe('SOME_NEW_CODE');
+  });
+});
+
+const places = (text: string) => (text.match(/\{\w+\}/g) ?? []).toSorted();
+
+describe('every written language', () => {
+  it.each(Object.entries(MESSAGE_CATALOGUES))(
+    'has every English message in %s, with the same places to fill',
+    (_language, catalogue) => {
+      expect(Object.keys(catalogue)).toEqual(Object.keys(ENGLISH_MESSAGES));
+      for (const [code, text] of Object.entries(catalogue)) {
+        expect(text.trim()).not.toBe('');
+        expect(places(text)).toEqual(
+          places(ENGLISH_MESSAGES[code as keyof typeof ENGLISH_MESSAGES]),
+        );
+      }
+    },
+  );
+
+  it('writes Kannada, not English left in place', () => {
+    const untranslated = Object.values(MESSAGE_CATALOGUES.kn!).filter(
+      (text) => !/[\u0C80-\u0CFF]/.test(text),
+    );
+    expect(untranslated).toEqual([]);
+  });
+
+  it('fills the places a message names, and leaves one it was not given', () => {
+    expect(message('AT_MOST', 'en', { max: '250.00' })).toBe('At most 250.00');
+    expect(message('AT_MOST', 'kn', { max: '250.00' })).toBe('ಗರಿಷ್ಠ 250.00');
+    expect(message('AT_MOST')).toBe('At most {max}');
   });
 });

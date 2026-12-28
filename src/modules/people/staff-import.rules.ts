@@ -11,6 +11,7 @@ import {
   RowCheck,
   type Checked,
 } from './import.rules.js';
+import { importTexts } from './import.texts.js';
 import { oneOf } from './student-import.rules.js';
 
 export const STAFF_HEADER = [
@@ -94,46 +95,44 @@ const refused = (column: string, message: string, fix: string) => ({
 
 /** The login email of a row, lower-cased. */
 function emailOf(email: string): Checked<string> {
-  if (email === '') {
-    return refused('Email', 'Email is required', 'Write the email this person will sign in with.');
-  }
+  const texts = importTexts();
+  if (email === '') return refused('Email', texts.required('Email'), texts.writeLoginEmail);
   if (email.length > EMAIL_LENGTH || !isEmail(email)) {
-    return refused(
-      'Email',
-      'Email is not a valid email address',
-      'Write it like name@example.com.',
-    );
+    return refused('Email', texts.invalidEmail('Email'), texts.writeEmail);
   }
   return { value: email.toLowerCase() };
 }
 
 function categoryOf(categories: NameIndex, name: string): Checked<string> {
-  const fix = () => oneOf(categories.names, 'There are no categories to choose yet.');
-  if (name === '') return refused('Category', 'Category is required', fix());
+  const texts = importTexts();
+  const fix = () => oneOf(categories.names, texts.noCategories);
+  if (name === '') return refused('Category', texts.required('Category'), fix());
   const id = categories.find(name);
   return id === undefined
-    ? refused('Category', `${quoted(name)} is not a recognized category`, fix())
+    ? refused('Category', texts.notACategory(quoted(name)), fix())
     : { value: id };
 }
 
 function designationOf(designations: NameIndex, name: string): Checked<string | null> {
   if (name === '') return { value: null };
   const id = designations.find(name);
+  const texts = importTexts();
   return id === undefined
     ? refused(
         'Designation',
-        `${quoted(name)} is not a recognized designation`,
-        `${oneOf(designations.names, 'There are no designations to choose yet.')} Or leave it empty.`,
+        texts.notADesignation(quoted(name)),
+        texts.orLeaveEmpty(oneOf(designations.names, texts.noDesignations)),
       )
     : { value: id };
 }
 
 function employeeCodeOf(employeeId: string): Checked<string | null> {
   if (employeeId.length > EMPLOYEE_ID_LENGTH) {
+    const texts = importTexts();
     return refused(
       'EmployeeID',
-      `EmployeeID is longer than ${EMPLOYEE_ID_LENGTH} characters`,
-      `Use at most ${EMPLOYEE_ID_LENGTH} characters, or leave it empty.`,
+      texts.longerThan('EmployeeID', EMPLOYEE_ID_LENGTH),
+      texts.useAtMostOrEmpty(EMPLOYEE_ID_LENGTH),
     );
   }
   return { value: employeeId === '' ? null : employeeId };
@@ -142,18 +141,14 @@ function employeeCodeOf(employeeId: string): Checked<string | null> {
 /** The code of a cell that names one of a fixed list; null for an empty cell. */
 function choiceOf(
   column: string,
-  what: string,
+  unknown: (value: string) => string,
   names: readonly string[],
   value: string,
 ): Checked<number | null> {
   if (value === '') return { value: null };
   const code = codeOf(names, value);
   return code === null
-    ? refused(
-        column,
-        `${quoted(value)} is not a recognized ${what}`,
-        `${oneOf(names, '')} Or leave it empty.`,
-      )
+    ? refused(column, unknown(quoted(value)), importTexts().orLeaveEmpty(oneOf(names, '')))
     : { value: code };
 }
 
@@ -161,11 +156,7 @@ function joiningDateOf(value: string): Checked<string | null> {
   if (value === '') return { value: null };
   const day = dayOf(value);
   return day === null
-    ? refused(
-        'JoiningDate',
-        'JoiningDate is not a date',
-        'Write it as DD-MM-YYYY, such as 01-06-2026, or leave it empty.',
-      )
+    ? refused('JoiningDate', importTexts().notADate('JoiningDate'), importTexts().writeDate)
     : { value: day };
 }
 
@@ -202,29 +193,30 @@ export function checkStaffRow(
     string,
   ];
 
+  const texts = importTexts();
   const check = new RowCheck();
-  const person = check.take(personName('Name', name, 'Write the person’s name.'));
+  const person = check.take(personName('Name', name, texts.writePersonName));
   const email = check.take(emailOf(emailText));
   const phone = check.take(phoneNumber('Phone', phoneText));
   const classCategoryId = check.take(categoryOf(lists.categories, category));
   const designationId = check.take(designationOf(lists.designations, designation));
   const employeeCode = check.take(employeeCodeOf(employeeId));
-  const genderCode = check.take(choiceOf('Gender', 'gender', GENDER_NAMES, gender));
+  const genderCode = check.take(choiceOf('Gender', texts.notAGender, GENDER_NAMES, gender));
   const joiningDate = check.take(joiningDateOf(joined));
   const employmentType = check.take(
-    choiceOf('EmploymentType', 'employment type', EMPLOYMENT_NAMES, employment),
+    choiceOf('EmploymentType', texts.notAnEmploymentType, EMPLOYMENT_NAMES, employment),
   );
 
   const uniques = [];
   if (email !== undefined) {
-    uniques.push({ column: 'Email', key: email, fix: 'Each person needs their own email.' });
+    uniques.push({ column: 'Email', key: email, fix: texts.ownEmail });
   }
   if (employeeCode !== undefined && employeeCode !== null) {
     uniques.push({
       column: 'EmployeeID',
       // As the database compares them: "EMP1" and "emp1" are one Employee ID.
       key: employeeCode.toLowerCase(),
-      fix: 'Give each person their own EmployeeID, or leave it empty.',
+      fix: texts.ownEmployeeId,
     });
   }
   if (

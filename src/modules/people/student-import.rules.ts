@@ -11,6 +11,7 @@ import {
   RowCheck,
   type Checked,
 } from './import.rules.js';
+import { importTexts } from './import.texts.js';
 
 export const STUDENT_HEADER = [
   'Name',
@@ -64,8 +65,10 @@ export class SectionIndex {
 /** "Write one of: A, B.", or what to do when the school has none to name. */
 export function oneOf(names: readonly string[], none: string): string {
   if (names.length === 0) return none;
-  const more = names.length > NAMES_OFFERED ? ', and others' : '';
-  return `Write one of: ${names.slice(0, NAMES_OFFERED).join(', ')}${more}.`;
+  return importTexts().writeOneOf(
+    names.slice(0, NAMES_OFFERED).join(', '),
+    names.length > NAMES_OFFERED,
+  );
 }
 
 /** What a row says about a student, once it passed every rule that needs no lookup of the student's own. */
@@ -88,14 +91,15 @@ const refused = (column: string, message: string, fix: string) => ({
 });
 
 function rollNumberOf(rollNumber: string): Checked<string> {
+  const texts = importTexts();
   if (rollNumber === '') {
-    return refused('RollNumber', 'RollNumber is required', 'Write the student’s roll number.');
+    return refused('RollNumber', texts.required('RollNumber'), texts.writeRollNumber);
   }
   if (rollNumber.length > ROLL_NUMBER_LENGTH) {
     return refused(
       'RollNumber',
-      `RollNumber is longer than ${ROLL_NUMBER_LENGTH} characters`,
-      `Use at most ${ROLL_NUMBER_LENGTH} characters.`,
+      texts.longerThan('RollNumber', ROLL_NUMBER_LENGTH),
+      texts.useAtMost(ROLL_NUMBER_LENGTH),
     );
   }
   return { value: rollNumber };
@@ -108,27 +112,24 @@ function sectionOf(
   sectionName: string,
   check: RowCheck,
 ): OpenSection | undefined {
-  const classes = () => oneOf(sections.classNames(), 'Add the class in School setup first.');
+  const texts = importTexts();
+  const classes = () => oneOf(sections.classNames(), texts.addClassFirst);
   const known = sections.hasClass(className);
-  if (className === '') check.take(refused('Class', 'Class is required', classes()));
+  if (className === '') check.take(refused('Class', texts.required('Class'), classes()));
   else if (!known) {
-    check.take(refused('Class', `${quoted(className)} is not a recognized class`, classes()));
+    check.take(refused('Class', texts.notAClass(quoted(className)), classes()));
   }
   const inClass = () =>
-    known
-      ? oneOf(sections.sectionNames(className), 'Add a section to the class first.')
-      : 'Write the section, such as A.';
-  if (sectionName === '') return check.take(refused('Section', 'Section is required', inClass()));
+    known ? oneOf(sections.sectionNames(className), texts.addSectionFirst) : texts.writeSection;
+  if (sectionName === '') {
+    return check.take(refused('Section', texts.required('Section'), inClass()));
+  }
   if (!known) return undefined;
   const section = sections.find(className, sectionName);
   return check.take(
     section
       ? { value: section }
-      : refused(
-          'Section',
-          `${quoted(sectionName)} is not a recognized section of class ${quoted(className)}`,
-          inClass(),
-        ),
+      : refused('Section', texts.notASection(quoted(sectionName), quoted(className)), inClass()),
   );
 }
 
@@ -136,11 +137,8 @@ function sectionOf(
 function guardianEmailOf(email: string): Checked<string | null> {
   if (email === '') return { value: null };
   if (email.length > EMAIL_LENGTH || !isEmail(email)) {
-    return refused(
-      'GuardianEmail',
-      'GuardianEmail is not a valid email address',
-      'Write it like name@example.com, or leave it empty.',
-    );
+    const texts = importTexts();
+    return refused('GuardianEmail', texts.invalidEmail('GuardianEmail'), texts.writeEmailOrEmpty);
   }
   return { value: email.toLowerCase() };
 }
@@ -160,13 +158,12 @@ export function checkStudentRow(
   const [name, rollText, className, sectionName, guardianName, guardianPhone, guardianEmail] =
     cells.map((cell) => cell.trim()) as [string, string, string, string, string, string, string];
 
+  const texts = importTexts();
   const check = new RowCheck();
-  const student = check.take(personName('Name', name, 'Write the student’s name.'));
+  const student = check.take(personName('Name', name, texts.writeStudentName));
   const rollNumber = check.take(rollNumberOf(rollText));
   const section = sectionOf(sections, className, sectionName, check);
-  const guardian = check.take(
-    personName('GuardianName', guardianName, 'Write the parent or guardian’s name.'),
-  );
+  const guardian = check.take(personName('GuardianName', guardianName, texts.writeGuardianName));
   const phone = check.take(phoneNumber('GuardianPhone', guardianPhone));
   const email = check.take(guardianEmailOf(guardianEmail));
 
@@ -178,7 +175,7 @@ export function checkStudentRow(
             column: 'RollNumber',
             // As the database compares them: "1a" and "1A" are one roll number.
             key: `${section.sectionId}|${rollNumber.toLowerCase()}`,
-            fix: 'Give each student in a section their own roll number.',
+            fix: texts.ownRollNumber,
           },
         ];
   if (

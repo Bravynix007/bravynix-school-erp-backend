@@ -1,5 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { sql } from 'kysely';
+import type { Language } from '../../common/i18n/messages.js';
 import { isUuid } from '../../common/ids/ids.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
 import { Clock } from '../../common/time/clock.js';
@@ -17,6 +18,7 @@ import type { InstitutionContext } from '../../platform/tenancy/index.js';
 import { CsvFailure, CsvRejected, readImportCsv, type CsvRow } from './import.csv.js';
 import type { ImportBatch, ImportKind, ImportScope, SavedRow, UniqueValue } from './import.kind.js';
 import { ImportRepository, type ImportProgress, type ImportRunRow } from './import.repository.js';
+import { importTexts } from './import.texts.js';
 import {
   ImportType,
   MAX_ROW_ERRORS,
@@ -45,14 +47,17 @@ const CHECK_SAVEPOINT = 'import_check';
 interface ImportPayload {
   importRunId: string;
   roleCode: number;
+  /** The language of the person who started the run, which its row errors are written in. */
+  language: Language;
 }
 
 function payloadOf(job: ClaimedJob): ImportPayload {
-  const { importRunId, roleCode } = (job.payload ?? {}) as Partial<ImportPayload>;
+  const { importRunId, roleCode, language = 'en' } = (job.payload ?? {}) as Partial<ImportPayload>;
   if (!isUuid(importRunId) || typeof roleCode !== 'number') {
     throw new Error('An import job needs an import run and a role');
   }
-  return { importRunId, roleCode };
+  // A job queued before it carried a language is written in English.
+  return { importRunId, roleCode, language };
 }
 
 const holdKey = ({ column, key }: UniqueValue) => `${column}:${key}`;
@@ -87,7 +92,7 @@ export function repeatedRows(
       const kept = holder.get(holdKey(unique));
       return kept === undefined || kept === row
         ? []
-        : [problem(unique.column, `Same ${unique.column} as row ${kept}`, unique.fix)];
+        : [problem(unique.column, importTexts().sameAsRow(unique.column, kept), unique.fix)];
     });
     if (found.length > 0) repeats.set(row, found);
   }
@@ -133,14 +138,14 @@ export class ImportProcessor implements JobHandler, OnModuleInit {
   }
 
   async run(job: ClaimedJob, lease: JobLease): Promise<void> {
-    const { importRunId, roleCode } = payloadOf(job);
+    const { importRunId, roleCode, language } = payloadOf(job);
     if (job.startedBy === null || job.institutionId === null) {
       throw new Error('An import job needs the person who started it and an Institution');
     }
     const by = job.startedBy;
     const context = this.contextOf(job, by, roleCode);
     await RequestContext.run(
-      { requestId: job.id, language: 'en', personId: by, societyId: job.societyId, roleCode },
+      { requestId: job.id, language, personId: by, societyId: job.societyId, roleCode },
       async () => {
         const run = await this.database.transaction(context.tenant, (tx) =>
           this.runs.find(tx, importRunId),

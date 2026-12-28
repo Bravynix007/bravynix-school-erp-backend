@@ -5,7 +5,7 @@ import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { requireVersion } from '../../common/http/require-version.js';
 import { fromCents, toCents } from '../../common/money/money.js';
 import { Clock } from '../../common/time/clock.js';
-import { fieldError } from '../../common/validation/field-error.js';
+import { fieldError, overLimit } from '../../common/validation/field-error.js';
 import { AuditService, type AuditValues } from '../../platform/audit/index.js';
 import { DatabaseService, updateStamp, type Tx } from '../../platform/database/index.js';
 import { AcademicYearDirectory } from '../academic-setup/index.js';
@@ -342,14 +342,7 @@ function linesOf(lines: readonly BreakdownLine[]): LineFigures[] {
 /** 422 `DISCOUNT_EXCEEDS_TOTAL` on a field, with the most it can be. */
 function exceeds(field: string, max: bigint): AppException {
   return new AppException(HttpStatus.UNPROCESSABLE_ENTITY, ErrorCode.DISCOUNT_EXCEEDS_TOTAL, {
-    errors: [
-      {
-        field,
-        code: ErrorCode.DISCOUNT_EXCEEDS_TOTAL,
-        message: `At most ${fromCents(max)}`,
-        params: { max: fromCents(max) },
-      },
-    ],
+    errors: [overLimit(field, ErrorCode.DISCOUNT_EXCEEDS_TOTAL, fromCents(max))],
   });
 }
 

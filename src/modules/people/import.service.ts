@@ -122,7 +122,11 @@ export class ImportService {
           societyId: context.societyId,
           institutionId: context.institutionId,
           startedBy: principal.personId,
-          payload: { importRunId: id, roleCode: principal.roleCode },
+          payload: {
+            importRunId: id,
+            roleCode: principal.roleCode,
+            language: RequestContext.current()?.language,
+          },
         });
         await this.audit.record(tx, {
           action: 'import.started',

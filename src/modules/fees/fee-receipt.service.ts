@@ -3,6 +3,7 @@ import type { Principal } from '../../common/auth/access-token-verifier.js';
 import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
+import { translated } from '../../common/i18n/translated.js';
 import { toCents } from '../../common/money/money.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditService } from '../../platform/audit/index.js';
@@ -71,7 +72,7 @@ export class FeeReceiptService {
     });
     if (!ticket) {
       throw new AppException(HttpStatus.CONFLICT, ErrorCode.FILE_NOT_READY, {
-        message: 'The receipt is being prepared; try again in a few seconds',
+        message: translated('RECEIPT_PREPARING'),
         retryAfterSeconds: 5,
       });
     }

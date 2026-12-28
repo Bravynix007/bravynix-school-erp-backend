@@ -4,8 +4,6 @@ import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { newId } from '../../src/common/ids/ids.js';
 import { JobRunner } from '../../src/platform/jobs/index.js';
-import { ENGLISH_NOTICES } from '../../src/platform/notifications/notice-texts.en.js';
-import { NOTICE_CATALOGUES } from '../../src/platform/notifications/notice-texts.js';
 import {
   Notifications,
   noticeText,
@@ -253,13 +251,8 @@ describe('a notice reaches its receivers', () => {
   });
 
   it('writes an alert in the language each person chose, and pushes in the language of their phone', async () => {
-    // Stands in for a second language until the app has one: the English facts under words of its own.
-    NOTICE_CATALOGUES.kn = {
-      ...ENGLISH_NOTICES,
-      'attendance.absent': ({ firstName }) => ({ title: 'kn absent', body: `kn ${firstName}` }),
-    };
+    await choose(second, 'kn');
     try {
-      await choose(second, 'kn');
       await register(first, 'fanout-1');
       await register(second, 'fanout-2', 'kn');
       await send(
@@ -269,14 +262,17 @@ describe('a notice reaches its receivers', () => {
         title: 'Marked absent',
         body: 'Diya was marked absent on 16 Nov 2026.',
       };
+      const kannada = {
+        title: 'ಗೈರು ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ',
+        body: '16 ನವೆಂಬರ್ 2026 ರಂದು Diya ಅವರನ್ನು ಗೈರು ಎಂದು ಗುರುತಿಸಲಾಗಿದೆ.',
+      };
       expect(await inbox(first)).toMatchObject([english]);
-      expect(await inbox(second)).toMatchObject([{ title: 'kn absent', body: 'kn Diya' }]);
+      expect(await inbox(second)).toMatchObject([kannada]);
       expect(sent.flat().toSorted((a, b) => a.token.localeCompare(b.token))).toEqual([
         { token: 'fanout-1', platform: 1, language: 'en', ...english },
-        { token: 'fanout-2', platform: 1, language: 'kn', title: 'kn absent', body: 'kn Diya' },
+        { token: 'fanout-2', platform: 1, language: 'kn', ...kannada },
       ]);
     } finally {
-      delete NOTICE_CATALOGUES.kn;
       await choose(second, 'en');
     }
   });
