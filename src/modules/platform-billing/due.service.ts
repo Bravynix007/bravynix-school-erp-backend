@@ -52,7 +52,6 @@ import {
   type DueSummary,
 } from './due.resource.js';
 import {
-  STUDENT_COUNT_AUTO,
   DueStatus,
   dueAmounts,
   rateAtPeriodStart,
@@ -140,21 +139,27 @@ export class DueService {
     query: DueQuoteQueryDto,
   ): Promise<DueQuote> {
     requirePeriod(query.periodStartDate, query.periodEndDate);
-    const history = await this.database.transaction(platformTenant(principal), async (tx) => {
-      await this.require(tx, institutionId);
-      return this.rates.history(tx, institutionId);
-    });
+    const { history, students } = await this.database.transaction(
+      platformTenant(principal),
+      async (tx) => {
+        await this.require(tx, institutionId);
+        return {
+          history: await this.rates.history(tx, institutionId),
+          students: await this.institutions.activeStudents(tx, institutionId),
+        };
+      },
+    );
     const rate = rateInForce(history, query.periodStartDate);
     return {
       institutionId,
       periodStartDate: query.periodStartDate,
       periodEndDate: query.periodEndDate,
-      studentCountAuto: STUDENT_COUNT_AUTO,
+      studentCountAuto: students,
       priceRateId: rate?.id ?? null,
       ratePerStudentAmount: rate?.rate_per_student_amount ?? null,
       rateEffectiveFromDate: rate?.effective_from_date ?? null,
       baseAmount: rate
-        ? dueAmounts(STUDENT_COUNT_AUTO, rate.rate_per_student_amount, '0.00').baseAmount
+        ? dueAmounts(students, rate.rate_per_student_amount, '0.00').baseAmount
         : null,
     };
   }
@@ -190,12 +195,13 @@ export class DueService {
         const institution = await this.require(tx, body.institutionId);
         if (!institution.active) throw AppException.conflict(ErrorCode.INVALID_STATE);
         const rate = await this.rateFor(tx, body.institutionId, body.periodStartDate);
+        const studentCountAuto = await this.institutions.activeStudents(tx, body.institutionId);
         const studentCountNote = body.studentCountNote ?? null;
         const adjustmentAmount = body.adjustmentAmount ?? '0.00';
         const adjustmentNote = body.adjustmentNote ?? null;
         requireNotes({
           studentCount: body.studentCount,
-          studentCountAuto: STUDENT_COUNT_AUTO,
+          studentCountAuto,
           studentCountNote,
           adjustmentAmount,
           adjustmentNote,
@@ -211,7 +217,7 @@ export class DueService {
           invoice_no: await this.numbers.nextPlatformInvoice(tx, this.clock.todayIst()),
           period_start_date: body.periodStartDate,
           period_end_date: body.periodEndDate,
-          student_count_auto: STUDENT_COUNT_AUTO,
+          student_count_auto: studentCountAuto,
           student_count: body.studentCount,
           student_count_note: studentCountNote,
           price_rate_id: rate.id,

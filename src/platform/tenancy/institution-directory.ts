@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import type { Tx } from '../database/index.js';
 import { MasterReferences } from '../masters/index.js';
+import { totalHeadCounts } from './head-counts.js';
 import { InstitutionRepository } from './institution.repository.js';
 import { postalAddress, printedPhone, type Letterhead } from './letterhead.js';
 import { SocietyRepository } from './society.repository.js';
@@ -100,12 +101,27 @@ export class InstitutionDirectory {
     return this.societies.activeWithInstitutions(tx);
   }
 
-  /** How many Societies, and how many Institutions in them, are active: the dashboard's figures. */
-  async activeCounts(tx: Tx): Promise<{ societies: number; institutions: number }> {
+  /**
+   * How many Societies, and how many Institutions in them, are active, and the active students of those Institutions:
+   * the dashboard's figures. For a Super Admin's transaction only.
+   */
+  async activeCounts(
+    tx: Tx,
+  ): Promise<{ societies: number; institutions: number; students: number }> {
+    const active = await this.societies.activeWithInstitutions(tx);
+    const institutionIds = active.flatMap((society) => society.institutionIds);
+    const counts = await this.institutions.headCounts(tx, institutionIds);
     return {
-      societies: await this.societies.countActive(tx),
-      institutions: await this.institutions.countActive(tx),
+      societies: active.length,
+      institutions: institutionIds.length,
+      students: totalHeadCounts([...counts.values()]).activeStudents,
     };
+  }
+
+  /** The active students of an Institution, for a platform due's automatic count. For a Super Admin's transaction only. */
+  async activeStudents(tx: Tx, institutionId: string): Promise<number> {
+    const counts = await this.institutions.headCounts(tx, [institutionId]);
+    return counts.get(institutionId)!.activeStudents;
   }
 
   /** The names of these Institutions and their Societies, by Institution ID; an ID the caller cannot see is left out. */

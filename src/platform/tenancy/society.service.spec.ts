@@ -5,6 +5,7 @@ import { FixedClock } from '../../common/time/clock.js';
 import type { AuditService } from '../audit/index.js';
 import { duplicateOn, type DatabaseService, type Tx } from '../database/index.js';
 import type { GrantDirectory, GrantedPerson, PersonDirectory } from '../identity/index.js';
+import type { InstitutionRepository } from './institution.repository.js';
 import type { LogoFiles } from './logo-files.js';
 import type { SocietyDues } from './society-dues.js';
 import type { ListSocietiesQueryDto, UpdateSocietyDto } from './society.dto.js';
@@ -75,6 +76,8 @@ function build(current: SocietyRow | null = society()) {
   const insert = vi.fn<SocietyRepository['insert']>().mockResolvedValue();
   const page = vi.fn<SocietyRepository['page']>().mockResolvedValue({ rows: [], total: 0 });
   const institutions = vi.fn<SocietyRepository['institutions']>().mockResolvedValue([]);
+  const activeInstitutions = vi.fn<SocietyRepository['activeInstitutions']>().mockResolvedValue([]);
+  const headCounts = vi.fn<InstitutionRepository['headCounts']>().mockResolvedValue(new Map());
   const record = vi.fn<AuditService['record']>().mockResolvedValue('audit-1');
   const endAccessInSociety = vi
     .fn<GrantDirectory['endAccessInSociety']>()
@@ -103,7 +106,16 @@ function build(current: SocietyRow | null = society()) {
     );
   const service = new SocietyService(
     { transaction } as unknown as DatabaseService,
-    { find, findAny, update, insert, page, institutions } as unknown as SocietyRepository,
+    {
+      find,
+      findAny,
+      update,
+      insert,
+      page,
+      institutions,
+      activeInstitutions,
+    } as unknown as SocietyRepository,
+    { headCounts } as unknown as InstitutionRepository,
     {
       describe: vi.fn<PersonDirectory['describe']>().mockResolvedValue(new Map()),
     } as unknown as PersonDirectory,
@@ -122,6 +134,8 @@ function build(current: SocietyRow | null = society()) {
     insert,
     page,
     institutions,
+    activeInstitutions,
+    headCounts,
     societyOwners,
     outstanding,
     record,
@@ -535,6 +549,31 @@ describe('SocietyService', () => {
       expect(t.logoUrls).not.toHaveBeenCalled();
     });
 
+    it('gives each Society the people of its active Institutions, and zero for one that has none', async () => {
+      const t = build();
+      t.page.mockResolvedValue({
+        rows: [society({ id: 'society-1' }), society({ id: 'society-2' })],
+        total: 2,
+      });
+      t.activeInstitutions.mockResolvedValue([
+        { id: 'i1', society_id: 'society-1' },
+        { id: 'i2', society_id: 'society-1' },
+      ]);
+      t.headCounts.mockResolvedValue(
+        new Map([
+          ['i1', { activeStudents: 200, activeStaff: 12 }],
+          ['i2', { activeStudents: 80, activeStaff: 7 }],
+        ]),
+      );
+      const result = await t.service.list(principal, query());
+      expect(t.activeInstitutions).toHaveBeenCalledWith(t.tx, ['society-1', 'society-2']);
+      expect(t.headCounts).toHaveBeenCalledWith(t.tx, ['i1', 'i2']);
+      expect(result.data).toMatchObject([
+        { activeStudents: 280, activeStaff: 19 },
+        { activeStudents: 0, activeStaff: 0 },
+      ]);
+    });
+
     it('refuses a sort field the list does not offer', async () => {
       const t = build();
       const error = await refusal(t.service.list(principal, query({ sort: 'email' })));
@@ -558,11 +597,19 @@ describe('SocietyService', () => {
       t.societyOwners.mockResolvedValueOnce([
         { id: 'owner-1', displayName: 'Asha', email: 'asha@example.com', accountStatus: 1 },
       ]);
+      t.headCounts.mockResolvedValueOnce(
+        new Map([['i1', { activeStudents: 200, activeStaff: 12 }]]),
+      );
       const detail = await t.service.get(principal, 'society-1');
+      expect(t.headCounts).toHaveBeenCalledWith(t.tx, ['i1']);
       expect(detail).toMatchObject({
         id: 'society-1',
         blockedSections: ['owners'],
-        institutions: [{ id: 'i1', blockedSections: ['staff'] }],
+        activeStudents: 200,
+        activeStaff: 12,
+        institutions: [
+          { id: 'i1', blockedSections: ['staff'], activeStudents: 200, activeStaff: 12 },
+        ],
         owners: [{ id: 'owner-1' }],
         outstandingDuesAmount: '0.00',
       });

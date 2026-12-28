@@ -12,6 +12,7 @@ import { containsPattern, type SortKey } from '../../common/pagination/paginatio
 import type { Database, Tx } from '../database/index.js';
 import { BlockSection } from '../../common/auth/block-section.js';
 import { institutionHasBlock } from './block-columns.js';
+import type { HeadCounts } from './head-counts.js';
 import type { InstitutionClassCategoriesTable, InstitutionsTable } from './tenancy.tables.js';
 
 export type InstitutionRow = Selectable<InstitutionsTable> & {
@@ -111,16 +112,21 @@ export class InstitutionRepository {
     return this.withBlocks(tx).where('institutions.id', '=', id).executeTakeFirst();
   }
 
-  /** How many Institutions are active in an active Society. */
-  async countActive(tx: Tx): Promise<number> {
-    const { total } = await tx
-      .selectFrom('institutions')
-      .innerJoin('societies', 'societies.id', 'institutions.society_id')
-      .select((eb) => eb.fn.countAll<number>().as('total'))
-      .where('institutions.status', '=', 1)
-      .where('societies.status', '=', 1)
-      .executeTakeFirstOrThrow();
-    return Number(total);
+  /**
+   * The active students and staff of each of these Institutions, by ID, every ID asked about included (API design
+   * 10.4n). For a Super Admin's transaction only: the database refuses anyone else.
+   */
+  async headCounts(tx: Tx, ids: readonly string[]): Promise<Map<string, HeadCounts>> {
+    if (ids.length === 0) return new Map();
+    const { rows } = await sql<{ institution_id: string; students: number; staff: number }>`
+      select institution_id, students, staff from maintenance.head_counts(${ids}::uuid[])
+    `.execute(tx);
+    return new Map(
+      rows.map((row) => [
+        row.institution_id,
+        { activeStudents: row.students, activeStaff: row.staff },
+      ]),
+    );
   }
 
   /** The name, Society and status of these Institutions, by ID. */

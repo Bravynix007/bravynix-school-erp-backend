@@ -41,7 +41,7 @@ describe('QA: PLT-01 dashboard and Society outstanding dues, adversarial (API de
     return res.body.data as unknown as {
       societies: number;
       institutions: number;
-      activeStudents: number | null;
+      activeStudents: number;
       duesOutstandingAmount: string;
       duesCollectedThisMonthAmount: string;
       duesCollectedLastMonthAmount: string;

@@ -1,5 +1,6 @@
 import { authorStamps, type AuthorStamps } from '../../common/http/author-stamps.js';
 import type { ClassCategoryRef } from '../masters/index.js';
+import type { HeadCounts } from './head-counts.js';
 import type { Phone } from '../../common/validation/phone.dto.js';
 import type { InstitutionListRow, InstitutionRow } from './institution.repository.js';
 import type { People } from './society.resource.js';
@@ -53,8 +54,8 @@ export interface InstitutionOption extends AuthorStamps {
   logoUrl: string | null;
 }
 
-/** One row of the PLT-19 list: the sections of the Institution that are blocked. */
-export interface InstitutionSummary extends InstitutionOption {
+/** One row of the PLT-19 list: the sections of the Institution that are blocked, and how many people it has. */
+export interface InstitutionSummary extends InstitutionOption, HeadCounts {
   societyId: string;
   societyName: string;
   /** 1 active, 0 deactivated, so a picker can leave out the Institutions of a deactivated Society. */
@@ -63,8 +64,11 @@ export interface InstitutionSummary extends InstitutionOption {
   blockedSections: ('staff' | 'students')[];
 }
 
-/** One Institution as Super Admin sees it (PLT-45): the resource, with its Society's name and its blocked sections. */
-export interface PlatformInstitution extends InstitutionDetail {
+/**
+ * One Institution as Super Admin sees it (PLT-45): the resource, with its Society's name, its blocked sections and how
+ * many people it has.
+ */
+export interface PlatformInstitution extends InstitutionDetail, HeadCounts {
   societyName: string;
   /** 1 active, 0 deactivated: the Institution's own `status` stays 1 when its Society is deactivated. */
   societyStatus: number;
@@ -147,9 +151,11 @@ export function institutionSummary(
   row: InstitutionListRow,
   people: People,
   logoUrl: string | null,
+  counts: HeadCounts,
 ): InstitutionSummary {
   return {
     ...institutionOption(row, people, logoUrl),
+    ...counts,
     societyId: row.society_id,
     societyName: row.society_name,
     societyStatus: row.society_status,
@@ -163,9 +169,11 @@ export function platformInstitution(
   people: People,
   classesOffered: ClassCategoryRef[],
   logoUrl: string | null,
+  counts: HeadCounts,
 ): PlatformInstitution {
   return {
     ...institutionDetail(row, people, classesOffered, logoUrl),
+    ...counts,
     societyName: row.society_name,
     societyStatus: row.society_status,
     blockedSections: blockedSectionsOf(row),

@@ -19,7 +19,7 @@ function build(now = '2026-11-02T10:00:00.000Z') {
   });
   const activeCounts = vi
     .fn<InstitutionDirectory['activeCounts']>()
-    .mockResolvedValue({ societies: 3, institutions: 5 });
+    .mockResolvedValue({ societies: 3, institutions: 5, students: 420 });
   const outstandingTotal = vi.fn<DueFigures['outstandingTotal']>().mockResolvedValue('41250.00');
   const collectedBetween = vi
     .fn<DueFigures['collectedBetween']>()
@@ -38,12 +38,12 @@ function build(now = '2026-11-02T10:00:00.000Z') {
 }
 
 describe('DashboardService (PLT-01)', () => {
-  it('gives the counts, the dues figures and the open AI reports, with students not available yet', async () => {
+  it('gives the counts with the active students, the dues figures and the open AI reports', async () => {
     const { service } = build();
     expect(await service.get(admin)).toEqual({
       societies: 3,
       institutions: 5,
-      activeStudents: null,
+      activeStudents: 420,
       duesOutstandingAmount: '41250.00',
       duesCollectedThisMonthAmount: '18000.00',
       duesCollectedLastMonthAmount: '13750.00',

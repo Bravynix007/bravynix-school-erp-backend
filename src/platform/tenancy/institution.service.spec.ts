@@ -75,6 +75,11 @@ function build(
       current ? { ...current, staff_blocked: false, students_blocked: true } : undefined,
     );
   const offeredIds = vi.fn<InstitutionRepository['offeredIds']>().mockResolvedValue([]);
+  const headCounts = vi
+    .fn<InstitutionRepository['headCounts']>()
+    .mockImplementation((_tx, ids) =>
+      Promise.resolve(new Map(ids.map((id) => [id, { activeStudents: 40, activeStaff: 5 }]))),
+    );
   const offer = vi.fn<InstitutionRepository['offer']>().mockResolvedValue();
   const withdraw = vi.fn<InstitutionRepository['withdraw']>().mockResolvedValue();
   const requirePlace = vi.fn<MasterReferences['requirePlace']>().mockResolvedValue();
@@ -120,6 +125,7 @@ function build(
       activeAmong,
       page,
       findWithBlocks,
+      headCounts,
       offeredIds,
       offer,
       withdraw,
@@ -544,6 +550,8 @@ describe('InstitutionService', () => {
         version: 2,
         blockedSections: ['students'],
         address: { line1: '12 Lake Road', line2: null, pincode: null },
+        activeStudents: 40,
+        activeStaff: 5,
       });
     });
 
@@ -572,7 +580,9 @@ describe('InstitutionService', () => {
         20,
         0,
       );
-      expect(result.data).toMatchObject([{ id: 'inst-1', blockedSections: ['staff'] }]);
+      expect(result.data).toMatchObject([
+        { id: 'inst-1', blockedSections: ['staff'], activeStudents: 40, activeStaff: 5 },
+      ]);
       expect(result.options.meta).toEqual({ page: 1, limit: 20, totalItems: 1, totalPages: 1 });
     });
   });

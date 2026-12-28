@@ -21,6 +21,8 @@ import {
   type Tx,
 } from '../database/index.js';
 import { GrantDirectory, PersonDirectory } from '../identity/index.js';
+import { totalHeadCounts, type HeadCounts } from './head-counts.js';
+import { InstitutionRepository } from './institution.repository.js';
 import { LogoFiles } from './logo-files.js';
 import type { SetLogoDto } from './logo.dto.js';
 import { addressColumns, contactColumns } from './profile-columns.js';
@@ -100,6 +102,7 @@ export class SocietyService {
   constructor(
     private readonly database: DatabaseService,
     private readonly societies: SocietyRepository,
+    private readonly institutions: InstitutionRepository,
     private readonly people: PersonDirectory,
     private readonly grants: GrantDirectory,
     private readonly owners: SocietyOwnerService,
@@ -114,7 +117,7 @@ export class SocietyService {
     query: ListSocietiesQueryDto,
   ): Promise<ApiResult<SocietySummary[]>> {
     const sort = parseSort(query.sort, SOCIETY_SORT_FIELDS, [{ field: 'name', direction: 'asc' }]);
-    const { rows, total, owed, logos } = await this.database.transaction(
+    const { rows, total, owed, logos, counts } = await this.database.transaction(
       platformTenant(principal),
       async (tx) => {
         const page = await this.societies.page(
@@ -131,27 +134,42 @@ export class SocietyService {
             page.rows.map((row) => row.id),
           ),
           logos: await this.logosOf(tx, page.rows),
+          counts: await this.headCountsOf(
+            tx,
+            page.rows.map((row) => row.id),
+          ),
         };
       },
     );
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
       rows.map((row) =>
-        societySummary(row, people, owed.get(row.id) ?? OWES_NOTHING, logos.get(row.id) ?? null),
+        societySummary(
+          row,
+          people,
+          owed.get(row.id) ?? OWES_NOTHING,
+          logos.get(row.id) ?? null,
+          counts.get(row.id)!,
+        ),
       ),
       pageMeta(query.page, query.limit, total),
     );
   }
 
   async get(principal: Principal, id: string): Promise<SocietyDetail> {
-    const { row, institutions, owed, logo } = await this.database.transaction(
+    const { row, institutions, counts, owed, logo } = await this.database.transaction(
       platformTenant(principal),
       async (tx) => {
         const found = await this.societies.findAny(tx, id);
         if (!found) throw AppException.notFound();
+        const listed = await this.societies.institutions(tx, id);
         return {
           row: found,
-          institutions: await this.societies.institutions(tx, id),
+          institutions: listed,
+          counts: await this.institutions.headCounts(
+            tx,
+            listed.map((institution) => institution.id),
+          ),
           owed: (await this.dues.outstanding(tx, [id])).get(id) ?? OWES_NOTHING,
           logo: await this.logoOf(tx, found),
         };
@@ -160,7 +178,7 @@ export class SocietyService {
     const owners = await this.grants.societyOwners(id);
     return {
       ...(await this.resource(row, owed, logo)),
-      institutions: institutionsOf(institutions),
+      ...institutionsOf(institutions, counts),
       owners,
     };
   }
@@ -195,7 +213,7 @@ export class SocietyService {
     return {
       // A new Society has no logo yet: PLT-48 sets it once the Society exists.
       ...(await this.resource(row, OWES_NOTHING, null)),
-      institutions: [],
+      ...institutionsOf([], new Map()),
       owners: await this.grants.societyOwners(id),
     };
   }
@@ -317,6 +335,28 @@ export class SocietyService {
       });
     });
     return { id, status: 1 };
+  }
+
+  /** The people of each Society's active Institutions, by Society. */
+  private async headCountsOf(
+    tx: Tx,
+    societyIds: readonly string[],
+  ): Promise<Map<string, HeadCounts>> {
+    const institutions = await this.societies.activeInstitutions(tx, societyIds);
+    const counts = await this.institutions.headCounts(
+      tx,
+      institutions.map((institution) => institution.id),
+    );
+    return new Map(
+      societyIds.map((societyId) => [
+        societyId,
+        totalHeadCounts(
+          institutions
+            .filter((institution) => institution.society_id === societyId)
+            .map((institution) => counts.get(institution.id)!),
+        ),
+      ]),
+    );
   }
 
   /** The row, locked, for a change that names the `version` the client read. */

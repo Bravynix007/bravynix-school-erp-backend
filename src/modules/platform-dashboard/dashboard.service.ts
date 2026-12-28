@@ -30,7 +30,7 @@ export class DashboardService {
       return {
         societies: counts.societies,
         institutions: counts.institutions,
-        activeStudents: null,
+        activeStudents: counts.students,
         duesOutstandingAmount: await this.dues.outstandingTotal(tx),
         duesCollectedThisMonthAmount: await this.dues.collectedBetween(
           tx,

@@ -192,7 +192,7 @@ export class InstitutionService {
     const sort = parseSort(query.sort, INSTITUTION_SORT_FIELDS, [
       { field: 'name', direction: 'asc' },
     ]);
-    const { rows, total, logos } = await this.database.transaction(
+    const { rows, total, logos, counts } = await this.database.transaction(
       platformTenant(principal),
       async (tx) => {
         const page = await this.institutions.page(
@@ -207,29 +207,47 @@ export class InstitutionService {
           query.limit,
           pageOffset(query.page, query.limit),
         );
-        return { ...page, logos: await this.logosOf(tx, page.rows) };
+        return {
+          ...page,
+          logos: await this.logosOf(tx, page.rows),
+          counts: await this.institutions.headCounts(
+            tx,
+            page.rows.map((row) => row.id),
+          ),
+        };
       },
     );
     const people = await this.people.describe(authorIdsOf(rows));
     return ApiResult.list(
-      rows.map((row) => institutionSummary(row, people, logos.get(row.id) ?? null)),
+      rows.map((row) =>
+        institutionSummary(row, people, logos.get(row.id) ?? null, counts.get(row.id)!),
+      ),
       pageMeta(query.page, query.limit, total),
     );
   }
 
   /** PLT-45: one Institution of any Society, with its Society's name and its blocked sections. */
   async platformGet(principal: Principal, id: string): Promise<PlatformInstitution> {
-    const row = await this.database.transaction(platformTenant(principal), async (tx) => {
-      const found = await this.institutions.findWithBlocks(tx, id);
-      if (!found) throw AppException.notFound();
-      return found;
-    });
+    const { row, counts } = await this.database.transaction(
+      platformTenant(principal),
+      async (tx) => {
+        const found = await this.institutions.findWithBlocks(tx, id);
+        if (!found) throw AppException.notFound();
+        return { row: found, counts: await this.institutions.headCounts(tx, [found.id]) };
+      },
+    );
     // The classes offered are kept per Institution, so they are read inside that Institution's scope.
     const { offered, logo } = await this.database.transaction(
       platformTenant(principal, row.society_id, [id]),
       async (tx) => ({ offered: await this.offered(tx, id), logo: await this.logoOf(tx, row) }),
     );
-    return platformInstitution(row, await this.people.describe(authorIdsOf([row])), offered, logo);
+    return platformInstitution(
+      row,
+      await this.people.describe(authorIdsOf([row])),
+      offered,
+      logo,
+      counts.get(row.id)!,
+    );
   }
 
   /** INS-03: inside the caller's scope only; an Institution whose staff are blocked answers 423 to its staff. */
