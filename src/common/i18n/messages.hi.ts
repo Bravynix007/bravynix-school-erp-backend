@@ -223,7 +223,7 @@ export const HINDI_MESSAGES: Messages = {
   NOT_SET: 'कोई मान दर्ज नहीं है',
   REVEAL_LIMIT: 'आज ID देखने की आपकी सीमा पूरी हो गई है, कल फिर कोशिश करें',
   // Field codes
-  REQUIRED: 'यह भरना ज़रूरी है',
+  REQUIRED: 'इसे भरना ज़रूरी है',
   FIELD_NOT_ALLOWED: 'यह जानकारी यहाँ नहीं दी जा सकती',
   INVALID_TYPE: 'यह मान सही तरह का नहीं है',
   INVALID_FORMAT: 'इसका प्रारूप सही नहीं है',

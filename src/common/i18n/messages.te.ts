@@ -223,7 +223,7 @@ export const TELUGU_MESSAGES: Messages = {
   NOT_SET: 'ఏ విలువా నమోదు కాలేదు',
   REVEAL_LIMIT: 'ఈ రోజు ID చూసే మీ పరిమితి పూర్తయింది, రేపు మళ్ళీ ప్రయత్నించండి',
   // Field codes
-  REQUIRED: 'ఇది నింపడం తప్పనిసరి',
+  REQUIRED: 'ఈ గడి తప్పనిసరి',
   FIELD_NOT_ALLOWED: 'ఈ వివరం ఇక్కడ ఇవ్వకూడదు',
   INVALID_TYPE: 'ఈ విలువ సరైన రకం కాదు',
   INVALID_FORMAT: 'దీని ఫార్మాట్ సరిగా లేదు',

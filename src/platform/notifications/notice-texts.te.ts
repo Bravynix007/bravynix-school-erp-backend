@@ -71,11 +71,12 @@ export const TELUGU_NOTICES: NoticeCatalogue = {
     const created = isHoliday ? 'సెలవు' : 'కొత్త కార్యక్రమం';
     const lead = { created, updated: 'మార్పు', cancelled: 'సెలవు రద్దు' }[change];
     const when = days(startDate, endDate);
+    const holiday = startDate === endDate ? `${when}న` : when;
     return {
       title: `${lead}: ${title}`,
       body:
         change === 'cancelled'
-          ? `మీ బిడ్డకు ${when} ఉన్న సెలవు రద్దయింది.`
+          ? `మీ బిడ్డకు ${holiday} ఉన్న సెలవు రద్దయింది.`
           : venue === null
             ? when
             : `${when}, వేదిక: ${venue}`,

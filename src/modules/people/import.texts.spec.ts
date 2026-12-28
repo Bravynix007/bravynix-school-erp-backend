@@ -1,5 +1,6 @@
 import { MESSAGE_CATALOGUES } from '../../common/i18n/messages.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
+import { quoted } from './import.rules.js';
 import { ENGLISH_IMPORT_TEXTS } from './import.texts.en.js';
 import { KANNADA_IMPORT_TEXTS } from './import.texts.kn.js';
 import { IMPORT_TEXTS, importTexts } from './import.texts.js';
@@ -7,10 +8,10 @@ import { IMPORT_TEXTS, importTexts } from './import.texts.js';
 type Text = string | ((...args: string[]) => string);
 
 /** A text with each thing it is given marked, so two languages can be seen to say the same things. */
-const written = (text: Text) =>
+const written = (text: Text, given: (mark: string) => string = (mark) => mark) =>
   typeof text === 'string'
     ? text
-    : text(...Array.from({ length: text.length }, (_, at) => `<${at}>`));
+    : text(...Array.from({ length: text.length }, (_, at) => given(`<${at}>`)));
 const marks = (text: string) => [...new Set(text.match(/<\d>/g) ?? [])].toSorted();
 
 describe('the words of an import', () => {
@@ -34,6 +35,13 @@ describe('the words of an import', () => {
         expect(translated).not.toMatch(/[0-9>]।/);
       },
     );
+  });
+
+  // The rules of a row quote what was typed before they hand it over.
+  it.each(Object.entries(IMPORT_TEXTS))('add no quote marks of their own in %s', (_, texts) => {
+    for (const text of Object.values(texts) as Text[]) {
+      expect(written(text, quoted)).not.toMatch(/['"‘“]'<|>'['"’”]/);
+    }
   });
 
   it('are those of the language asked for, else of the request, else English', () => {
