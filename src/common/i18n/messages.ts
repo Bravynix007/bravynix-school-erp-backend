@@ -1,5 +1,7 @@
 import { ENGLISH_MESSAGES, type Messages } from './messages.en.js';
+import { HINDI_MESSAGES } from './messages.hi.js';
 import { KANNADA_MESSAGES } from './messages.kn.js';
+import { TELUGU_MESSAGES } from './messages.te.js';
 
 /**
  * User-facing messages per result code, in the 7 PRD languages (API design 7.1). A language has either every message
@@ -11,7 +13,9 @@ export type Language = (typeof SUPPORTED_LANGUAGES)[number];
 /** The languages the messages are written in. */
 export const MESSAGE_CATALOGUES: Partial<Record<Language, Messages>> = {
   en: ENGLISH_MESSAGES,
+  hi: HINDI_MESSAGES,
   kn: KANNADA_MESSAGES,
+  te: TELUGU_MESSAGES,
 };
 
 export function resolveLanguage(acceptLanguage: string | undefined): Language {

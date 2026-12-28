@@ -1,7 +1,7 @@
 import { RequestContext } from '../request-context/request-context.js';
 import { fieldError, overLimit } from './field-error.js';
 
-const inLanguage = (language: 'hi' | 'kn') =>
+const inLanguage = (language: 'kn' | 'ta') =>
   RequestContext.run({ requestId: 'r1', language }, () => fieldError('societyId', 'REQUIRED'));
 
 describe('fieldError', () => {
@@ -15,7 +15,7 @@ describe('fieldError', () => {
 
   it('speaks the caller’s language, falling back to English', () => {
     expect(inLanguage('kn').message).toBe('ಇದನ್ನು ತುಂಬುವುದು ಕಡ್ಡಾಯ');
-    expect(inLanguage('hi').message).toBe('This field is required');
+    expect(inLanguage('ta').message).toBe('This field is required');
   });
 });
 

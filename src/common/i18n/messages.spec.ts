@@ -21,7 +21,7 @@ describe('resolveLanguage', () => {
 
 describe('message', () => {
   it('falls back to English, then to the code itself', () => {
-    expect(message('NOT_FOUND', 'hi')).toBe('Not found');
+    expect(message('NOT_FOUND', 'ta')).toBe('Not found');
     expect(message('SOME_NEW_CODE')).toBe('SOME_NEW_CODE');
   });
 });
@@ -42,11 +42,20 @@ describe('every written language', () => {
     },
   );
 
-  it('writes Kannada, not English left in place', () => {
-    const untranslated = Object.values(MESSAGE_CATALOGUES.kn!).filter(
-      (text) => !/[\u0C80-\u0CFF]/.test(text),
+  it.each([
+    ['hi', /[\u0900-\u097F]/],
+    ['kn', /[\u0C80-\u0CFF]/],
+    ['te', /[\u0C00-\u0C7F]/],
+  ] as const)('writes %s in its own letters, not English left in place', (language, letters) => {
+    const untranslated = Object.values(MESSAGE_CATALOGUES[language]!).filter(
+      (text) => !letters.test(text),
     );
     expect(untranslated).toEqual([]);
+  });
+
+  it('ends no Hindi sentence on a figure, where the full stop reads as one more digit', () => {
+    const onAFigure = Object.values(MESSAGE_CATALOGUES.hi!).filter((text) => /[0-9}]।/.test(text));
+    expect(onAFigure).toEqual([]);
   });
 
   it('fills the places a message names, and leaves one it was not given', () => {

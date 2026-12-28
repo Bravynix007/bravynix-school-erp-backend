@@ -244,8 +244,10 @@ describe('HTTP stack', () => {
     });
 
     it('translates catalogue messages from Accept-Language, falling back to English', async () => {
-      const res = await request(http).get('/v1/nowhere').set('Accept-Language', 'hi-IN');
-      expect(res.body.message).toBe('Not found');
+      const hindi = await request(http).get('/v1/nowhere').set('Accept-Language', 'hi-IN');
+      expect(hindi.body.message).toBe('नहीं मिला');
+      const unwritten = await request(http).get('/v1/nowhere').set('Accept-Language', 'ta-IN');
+      expect(unwritten.body.message).toBe('Not found');
     });
 
     it('answers a wrong field in the language asked for, message and field alike', async () => {
