@@ -46,6 +46,22 @@ describe('AUTH-02 and on: a school user on the web', () => {
       }>(sql`select * from auth_sessions where id = ${id}`)
     )[0]!;
 
+  const ownerAudit = (action: string) =>
+    readAuditRows<{ id: string; new_values: Record<string, unknown> }>(
+      ownerDb,
+      sql`action = ${action} and entity_id = ${owner.id}`,
+    );
+  /**
+   * What `act` added to the owner's audit log. Other files sign the same owner in, some with a clock
+   * moved forward, so the latest row by time may be one of theirs.
+   */
+  const auditedBy = async <T>(action: string, act: () => Promise<T>) => {
+    const before = new Set((await ownerAudit(action)).map((row) => row.id));
+    const result = await act();
+    const added = (await ownerAudit(action)).filter((row) => !before.has(row.id));
+    return { result, added: added.map((row) => row.new_values) };
+  };
+
   /** Gives the owner a second context: Institution Admin in Society B. */
   const grantSecondContext = () =>
     sql`insert into role_assignments (user_id, role_code, society_id, institution_id, staff_member_id)
@@ -92,10 +108,12 @@ describe('AUTH-02 and on: a school user on the web', () => {
     await request(http()).post('/v1/auth/otp').send({ email: owner.email, clientType: 2 });
     await t.app.get(OtpService).flush();
     const code = t.email.latest(owner.email, 'otp')!.variables!.code as string;
-    const res = await request(http())
-      .post('/v1/auth/otp/verify')
-      .send({ email: owner.email, code, clientType: 2 })
-      .expect(200);
+    const { result: res, added: logins } = await auditedBy('auth.login', async () =>
+      request(http())
+        .post('/v1/auth/otp/verify')
+        .send({ email: owner.email, code, clientType: 2 })
+        .expect(200),
+    );
 
     expect(res.body).toMatchObject({
       code: 'LOGIN_OK',
@@ -125,12 +143,7 @@ describe('AUTH-02 and on: a school user on the web', () => {
     const me = await call('get', '/v1/me', res.body.data.accessToken as string).expect(200);
     expect(me.body.data.contexts).toMatchObject([{ roleCode: 2 }]);
     await call('get', '/v1/institutions', res.body.data.accessToken as string).expect(200);
-
-    const logins = await readAuditRows<{ new_values: Record<string, unknown> }>(
-      ownerDb,
-      sql`action = 'auth.login' and entity_id = ${owner.id}`,
-    );
-    expect(logins.at(-1)!.new_values).toEqual({ channel: 'web' });
+    expect(logins).toEqual([{ channel: 'web' }]);
   });
 
   it('renews from the cookie, with the website header, and never past 12 hours', async () => {
@@ -192,14 +205,12 @@ describe('AUTH-02 and on: a school user on the web', () => {
   it('ends the session of a copied cookie, and records it as the web', async () => {
     const { login, cookie } = await signInWeb(t, owner.email);
     await refresh(cookie).expect(200);
-    const again = await refresh(cookie).expect(401);
+    const { result: again, added: reuse } = await auditedBy('auth.token_reuse', async () =>
+      refresh(cookie).expect(401),
+    );
     expect(again.body.code).toBe('REFRESH_TOKEN_REUSED');
     expect((await sessionRow(login.session.id)).end_reason).toBe(5);
-    const reuse = await readAuditRows<{ new_values: Record<string, unknown> }>(
-      ownerDb,
-      sql`action = 'auth.token_reuse' and entity_id = ${owner.id}`,
-    );
-    expect(reuse.at(-1)!.new_values).toEqual({ channel: 'web' });
+    expect(reuse).toEqual([{ channel: 'web' }]);
   });
 
   it('ends on a block and on a lost role, as a phone session does', async () => {
