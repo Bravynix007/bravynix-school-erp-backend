@@ -21,7 +21,7 @@ export const HINDI_IMPORT_TEXTS: ImportTexts = {
   addClassFirst: 'पहले स्कूल सेटअप में कक्षा जोड़ें।',
   addSectionFirst: 'पहले कक्षा में एक सेक्शन जोड़ें।',
   writeSection: 'सेक्शन लिखें (जैसे A)।',
-  writeOneOf: (names, more) => `इनमें से एक लिखें: ${names}${more ? ', और अन्य' : ''}।`,
+  writeOneOf: (names, more) => `इनमें से एक लिखें (${names}${more ? ', और अन्य' : ''})।`,
   orLeaveEmpty: (fix) => `${fix} या खाली छोड़ें।`,
   invalidEmail: (column) => `${column} सही ईमेल पता नहीं है`,
   writeEmail: 'name@example.com की तरह लिखें।',

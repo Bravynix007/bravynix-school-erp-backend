@@ -44,6 +44,18 @@ describe('the words of an import', () => {
     }
   });
 
+  // Class names usually end in a figure, and the list may or may not be cut short.
+  it.each(Object.entries(IMPORT_TEXTS))(
+    'never end a list of choices on a figure in %s',
+    (_, texts) => {
+      for (const more of [false, true]) {
+        const said = texts.writeOneOf('Class 1, Class 2', more);
+        expect(said).toContain('Class 1, Class 2');
+        expect(said).not.toMatch(/[0-9]।/);
+      }
+    },
+  );
+
   it('are those of the language asked for, else of the request, else English', () => {
     expect(importTexts('kn')).toBe(KANNADA_IMPORT_TEXTS);
     expect(importTexts()).toBe(ENGLISH_IMPORT_TEXTS);
