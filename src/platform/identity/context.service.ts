@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Principal } from '../../common/auth/access-token-verifier.js';
+import { RoleCode } from '../../common/auth/roles.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode, FieldErrorCode } from '../../common/http/error-codes.js';
 import { fieldError } from '../../common/validation/field-error.js';
@@ -11,7 +12,7 @@ import {
   accessBlockedIn,
   CONSOLE_CONTEXT,
   findContext,
-  mobileContexts,
+  schoolContexts,
   type ContextChoice,
 } from './contexts.js';
 import { IdentityRepository } from './identity.repository.js';
@@ -62,12 +63,9 @@ export class ContextService {
     // The verifier has just read this person's session; a missing row is a deleted account.
     if (!user) throw AppException.unauthorized();
     const grants = await this.sessions.activeGrants(db, user.id);
+    // A Super Admin session has the console's one context; a school session, phone or web, has the school ones.
     const contexts =
-      principal.clientType === 'mobile'
-        ? mobileContexts(grants)
-        : grants.some((grant) => grant.roleCode === 1)
-          ? [CONSOLE_CONTEXT]
-          : [];
+      principal.roleCode === RoleCode.SuperAdmin ? [CONSOLE_CONTEXT] : schoolContexts(grants);
     return {
       ...userTypeFor(principal.roleCode),
       session: { id: principal.sessionId, activeContext: activeOf(principal, contexts) },
@@ -95,13 +93,13 @@ export class ContextService {
   }
 
   async switchContext(principal: Principal, request: SwitchContextDto): Promise<SwitchResult> {
-    // The console has one context, Super Admin; only the mobile app chooses.
-    if (principal.clientType !== 'mobile') throw AppException.forbidden();
+    // A Super Admin session has one context and never leaves it for a school role.
+    if (principal.roleCode === RoleCode.SuperAdmin) throw AppException.forbidden();
     const societyId = this.checkPairing(request);
 
     const { db } = this.database;
     const grants = await this.sessions.activeGrants(db, principal.personId);
-    const chosen = findContext(mobileContexts(grants), request.roleCode, societyId);
+    const chosen = findContext(schoolContexts(grants), request.roleCode, societyId);
     if (!chosen) throw AppException.forbidden(AuthCode.CONTEXT_NOT_AVAILABLE);
     // A staff record blocked from its profile (STF-06) refuses the role here; a section block does not (API design 10.4).
     if (accessBlockedIn(grants, request.roleCode, societyId)) {
@@ -140,7 +138,7 @@ export class ContextService {
         sessionId: principal.sessionId,
         roleCode: request.roleCode,
         societyId,
-        clientType: 'mobile',
+        clientType: principal.clientType,
       },
       now,
     );

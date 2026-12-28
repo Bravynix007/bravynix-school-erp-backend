@@ -2,13 +2,14 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { timingSafeEqual } from 'node:crypto';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
+import { RoleCode } from '../../common/auth/roles.js';
 import { newId } from '../../common/ids/ids.js';
 import { RequestContext } from '../../common/request-context/request-context.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditOutcome, AuditService } from '../audit/index.js';
 import { DatabaseService, type Tx } from '../database/index.js';
-import { AccountStatus, AuthCode, ClientType } from './auth-codes.js';
-import { mobileContexts, onlyContext, type ContextChoice } from './contexts.js';
+import { AccountStatus, AuthCode, ClientType, sessionChannel } from './auth-codes.js';
+import { schoolContexts, onlyContext, type ContextChoice } from './contexts.js';
 import { BackgroundMailer } from './background-mailer.js';
 import {
   canReceiveCode,
@@ -17,13 +18,13 @@ import {
   type LoginUser,
   NIL_UUID,
 } from './identity.repository.js';
-import { buildLoginResult, displayName, type LoginResult } from './login-result.js';
+import { buildLoginResult, displayName, type SignedIn } from './login-result.js';
 import { lockoutEmail } from './lockout-email.js';
 import { MfaService, type MfaStart } from './mfa.service.js';
 import { OtpHasher } from './otp-hasher.js';
 import { lockSecondsFor, OTP_LIMITS } from './otp-limits.js';
 import { PublicCallLimiter } from './public-call-limiter.js';
-import { MOBILE_SESSION_MS } from './session-rules.js';
+import { CONSOLE_SESSION_MS, MOBILE_SESSION_MS } from './session-rules.js';
 import { requestIp } from './request-ip.js';
 import { SessionRepository } from './session.repository.js';
 import { latest, secondsUntil } from './time-rules.js';
@@ -38,7 +39,7 @@ export interface VerifyRequest {
   device?: DeviceDto;
 }
 
-/** AUTH-02 for a console Super Admin: no session yet, only the token for the authenticator step. */
+/** AUTH-02 for a Super Admin on a browser: no session yet, only the token for the authenticator step. */
 export interface MfaRequired extends MfaStart {
   mfaRequired: true;
 }
@@ -54,6 +55,8 @@ type Outcome =
       sessionId: string;
       contexts: ContextChoice[];
       active: ContextChoice | null;
+      now: Date;
+      expiresAt: Date;
     }
   | { kind: 'mfaRequired'; mfa: MfaStart };
 
@@ -63,8 +66,9 @@ type Outcome =
  * codes (30 minutes, and 24 hours from the third lockout within 24 hours), and the answers for an unknown email are the same as for a
  * registered one, so no answer tells them apart (I-07).
  *
- * A mobile sign-in gets its session here. A Super Admin on the console gets a
- * 5-minute token instead and finishes with the authenticator (AUTH-03/04, MfaService).
+ * A sign-in gets its session here, on the phone for 30 days from last use and in
+ * a browser for 12 hours. A Super Admin on a browser gets a 5-minute token
+ * instead and finishes with the authenticator (AUTH-03/04, MfaService).
  */
 @Injectable()
 export class LoginService {
@@ -81,7 +85,7 @@ export class LoginService {
     private readonly mfa: MfaService,
   ) {}
 
-  async verify(request: VerifyRequest): Promise<LoginResult | MfaRequired> {
+  async verify(request: VerifyRequest): Promise<SignedIn | MfaRequired> {
     const email = request.email.trim().toLowerCase();
     const ip = requestIp();
     // First, before a connection is held for anything else: every call counts.
@@ -100,25 +104,31 @@ export class LoginService {
 
     if (outcome.kind === 'mfaRequired') return { mfaRequired: true, ...outcome.mfa };
 
-    const { user, sessionId, contexts, active } = outcome;
+    const { user, sessionId, contexts, active, now, expiresAt } = outcome;
+    const browser = request.clientType === ClientType.Console;
     const accessToken = await this.tokens.signAccessToken(
       {
         personId: user.id,
         sessionId,
         roleCode: active?.roleCode ?? null,
         societyId: active?.societyId ?? null,
-        clientType: 'mobile',
+        clientType: browser ? 'console' : 'mobile',
       },
       this.clock.now(),
     );
-    return buildLoginResult({
-      user,
-      sessionId,
-      contexts,
-      active,
-      accessToken,
-      refreshToken: refresh.token,
-    });
+    return {
+      result: buildLoginResult({
+        user,
+        sessionId,
+        contexts,
+        active,
+        accessToken,
+        refreshToken: browser ? null : refresh.token,
+      }),
+      refreshCookie: browser
+        ? { value: refresh.token, maxAgeSeconds: secondsUntil(expiresAt, now) }
+        : null,
+    };
   }
 
   private async verifyInTransaction(
@@ -170,14 +180,11 @@ export class LoginService {
     }
 
     const allGrants = await this.sessions.activeGrants(tx, user.id);
-    if (request.clientType === ClientType.Console) {
-      if (!allGrants.some((grant) => grant.roleCode === 1)) {
-        await this.identity.consumeChallenge(tx, emailHmac, matched.id, now);
-        await this.identity.clearFailures(tx, user.id);
-        return refused(HttpStatus.FORBIDDEN, AuthCode.CONSOLE_NOT_ALLOWED);
-      }
+    const browser = request.clientType === ClientType.Console;
+    await this.identity.consumeChallenge(tx, emailHmac, matched.id, now);
+
+    if (browser && allGrants.some((grant) => grant.roleCode === RoleCode.SuperAdmin)) {
       // The email code is spent; the authenticator step finishes the sign-in.
-      await this.identity.consumeChallenge(tx, emailHmac, matched.id, now);
       await this.identity.clearFailures(tx, user.id);
       // Too many wrong authenticator codes closed the console to this person for a while.
       const locked = await this.mfa.activeLock(tx, user.id, now);
@@ -186,31 +193,34 @@ export class LoginService {
       return { kind: 'mfaRequired', mfa: await this.mfa.begin(tx, user.id, now) };
     }
 
-    await this.identity.consumeChallenge(tx, emailHmac, matched.id, now);
     await this.identity.recordLogin(tx, user.id, now);
 
     // One context starts the session in it; several wait for the role chooser (AUTH-06).
-    const contexts = mobileContexts(allGrants);
+    const contexts = schoolContexts(allGrants);
     const active = onlyContext(contexts);
     const sessionId = newId();
+    // A browser session ends 12 hours from sign-in; a phone session moves on with each use.
+    const expiresAt = new Date(now.getTime() + (browser ? CONSOLE_SESSION_MS : MOBILE_SESSION_MS));
+    // Only a phone names its device; a browser's body is not checked for one.
+    const device = browser ? undefined : request.device;
     await this.sessions.createSession(tx, {
       id: sessionId,
       userId: user.id,
-      clientType: ClientType.Mobile,
+      clientType: request.clientType,
       activeRoleCode: active?.roleCode ?? null,
       activeSocietyId: active?.societyId ?? null,
       now,
-      idleExpiresAt: new Date(now.getTime() + MOBILE_SESSION_MS),
-      absoluteExpiresAt: null,
+      idleExpiresAt: expiresAt,
+      absoluteExpiresAt: browser ? expiresAt : null,
       ip,
       userAgent: RequestContext.current()?.userAgent?.slice(0, 300) ?? null,
-      deviceLabel: request.device?.label ?? null,
+      deviceLabel: device?.label ?? null,
     });
     await this.sessions.insertRefreshToken(tx, {
       id: newId(),
       sessionId,
       hmac: refreshHmac,
-      expiresAt: new Date(now.getTime() + MOBILE_SESSION_MS),
+      expiresAt,
       now,
     });
     await this.audit.record(tx, {
@@ -224,9 +234,12 @@ export class LoginService {
         roleCode: active?.roleCode ?? null,
         displayName: displayName(user),
       },
-      after: { channel: 'mobile', platform: request.device?.platform ?? null },
+      after: {
+        channel: sessionChannel(request.clientType, active?.roleCode ?? null),
+        ...(browser ? {} : { platform: device?.platform ?? null }),
+      },
     });
-    return { kind: 'signedIn', user, sessionId, contexts, active };
+    return { kind: 'signedIn', user, sessionId, contexts, active, now, expiresAt };
   }
 
   /**

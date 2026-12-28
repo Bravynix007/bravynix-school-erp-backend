@@ -76,12 +76,12 @@ function childChoice(child: GuardedChild): ChildChoice {
 }
 
 /**
- * The contexts a mobile session can choose from: one per role and Society
+ * The contexts a school session, on the phone or the web, can choose from: one per role and Society
  * (an Institution Admin of two Institutions in one Society has one context).
- * A Super Admin acts on the console only (API design 10.4: roles 2 to 5 have
- * a mobile context), so the role 1 grant is not one of them.
+ * A Super Admin acts on the console only (API design 10.4: the school contexts
+ * are roles 2 to 5), so the role 1 grant is not one of them.
  */
-export function mobileContexts(grants: readonly Grant[]): ContextChoice[] {
+export function schoolContexts(grants: readonly Grant[]): ContextChoice[] {
   const contexts = new Map<string, ContextChoice>();
   for (const grant of grants) {
     if (grant.roleCode === 1) continue;

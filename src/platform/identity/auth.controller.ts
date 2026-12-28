@@ -63,11 +63,14 @@ export class AuthController {
   })
   @HttpCode(HttpStatus.OK)
   @Post('otp/verify')
-  async verifyCode(@Body() body: VerifyOtpDto): Promise<ApiResult<LoginResult | MfaRequired>> {
-    const result = await this.login.verify(body);
-    return 'mfaRequired' in result
-      ? ApiResult.ok(result, AuthCode.MFA_REQUIRED)
-      : ApiResult.ok(result, AuthCode.LOGIN_OK);
+  async verifyCode(
+    @Body() body: VerifyOtpDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<ApiResult<LoginResult | MfaRequired>> {
+    const outcome = await this.login.verify(body);
+    if ('mfaRequired' in outcome) return ApiResult.ok(outcome, AuthCode.MFA_REQUIRED);
+    if (outcome.refreshCookie) setRefreshCookie(res, outcome.refreshCookie);
+    return ApiResult.ok(outcome.result, AuthCode.LOGIN_OK);
   }
 
   @Public({
@@ -97,7 +100,7 @@ export class AuthController {
 
   @Public({
     operationId: 'AUTH-05',
-    rule: 'Per-IP limit; the refresh token is the credential and works once, a second use ends the session (API design 10.3). Mobile sends it in the body; the console sends its cookie and X-Requested-With',
+    rule: 'Per-IP limit; the refresh token is the credential and works once, a second use ends the session (API design 10.3). Mobile sends it in the body; a browser sends its cookie and X-Requested-With',
   })
   @HttpCode(HttpStatus.OK)
   @Post('refresh')
@@ -138,7 +141,7 @@ export class AuthController {
     allowNoContext: true,
     allowWhenBlocked: true,
     operationId: 'AUTH-06',
-    rule: 'Mobile sessions only; the person must hold the grant, staff record or guardian link for the role (API design 10.4)',
+    rule: 'School sessions, phone or browser; the person must hold the grant, staff record or guardian link for the role (API design 10.4)',
   })
   @HttpCode(HttpStatus.OK)
   @Post('context')
@@ -193,7 +196,7 @@ export class AuthController {
   }
 }
 
-/** A console session ends only on a call that carries the console header, and its cookie goes with it. */
+/** A browser session ends only on a call that carries the console header, and its cookie goes with it. */
 function guardConsole(principal: Principal, req: Request, res: Response): void {
   if (principal.clientType !== 'console') return;
   requireConsoleHeader(req);
@@ -206,7 +209,7 @@ interface RenewedBody {
   refreshToken: string | null;
 }
 
-/** What AUTH-05 answers: the new refresh token in the body on mobile, `null` on the console (it is in the cookie). */
+/** What AUTH-05 answers: the new refresh token in the body on mobile, `null` in a browser (it is in the cookie). */
 function renewedBody(renewed: RefreshResult, refreshToken: string | null): RenewedBody {
   return {
     accessToken: renewed.accessToken,

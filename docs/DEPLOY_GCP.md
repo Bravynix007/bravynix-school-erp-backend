@@ -25,7 +25,7 @@ The rest of this guide is the full setup. This table says what is in use; update
 | First Super Admin                                   | Made (step 3).                                                                                                                                         |
 | Files                                               | Cloudflare R2, a public and a private bucket; public pictures come from `school-files.bravynix.com`. The worker's hourly sweep removes replaced files. |
 | Mobile app                                          | An Android APK installed by hand, calling the API's `run.app` address. Not on the Play Store; iOS is paused.                                           |
-| `api.<domain>` and a hosted console (steps 7 and 8) | On hold since 23 December 2026: no load balancer, no DNS record, `API_BEHIND_LOAD_BALANCER` unset.                                                     |
+| `api.<domain>` and a hosted website (steps 7 and 8) | On hold since 23 December 2026: no load balancer, no DNS record, `API_BEHIND_LOAD_BALANCER` unset.                                                     |
 
 ## One-time setup
 
@@ -173,7 +173,7 @@ yourself as a required reviewer, so every deploy waits for your approval. Give i
 | `GCP_MIGRATE_SA`           | `erp-migrate@bravynix-school-erp.iam.gserviceaccount.com`                     |
 | `CLOUDSQL_INSTANCE`        | `bravynix-school-erp:asia-south1:school-erp-db`                               |
 | `API_MAX_INSTANCES`        | `6` (see Scaling)                                                             |
-| `CORS_ORIGINS`             | the Super Admin console's address, for example `https://admin.<domain>`       |
+| `CORS_ORIGINS`             | the website's address, for example `https://app.<domain>`                     |
 | `EMAIL_FROM`               | a verified sender, for example `BravyNix School ERP <no-reply@<domain>>`      |
 | `R2_ENDPOINT`              | `https://<account-id>.r2.cloudflarestorage.com`                               |
 | `R2_BUCKET`                | `bravynix-school-erp-prod-private`, for every file that needs a signed link   |
@@ -270,24 +270,26 @@ Keep that gap short and outside school hours. Then, in this order:
 To go back, set `API_BEHIND_LOAD_BALANCER` to `false` and run the Deploy workflow: the `run.app` address opens again and
 `TRUST_PROXY` returns to 1.
 
-### 8. Let the console use the API and upload files
+### 8. Let the website use the API and upload files
 
-The Super Admin console runs in a browser, so both the API and the file store must name its address. Until they do,
-sign-in fails, or a logo upload stops with `NETWORK_ERROR`. The mobile app needs neither.
+The website, which is the Super Admin console and the schools' web version, runs in a browser, so both the API and the
+file store must name its address. Until they do, sign-in fails, or an upload stops with `NETWORK_ERROR`. The mobile
+app needs neither.
 
-The console and the API must also share one domain, for example `admin.<domain>` and `api.<domain>`. The session
-cookie is `SameSite=Strict`, so a console that calls the `run.app` address signs in but cannot renew its session: a
-page reload signs the user out. Set up `api.<domain>` (step 7) and build the console with that address. The console
-is static files; how to host it at `admin.<domain>` is in the console repository's README, "Deploying".
+The website and the API must also share one domain, for example `app.<domain>` and `api.<domain>`. The session
+cookie is `SameSite=Strict`, so a website that calls the `run.app` address signs in but cannot renew its session: a
+page reload signs the user out. Set up `api.<domain>` (step 7) and build the website with that address. The website
+is static files; how to host it at `app.<domain>` is in the console repository's README, "Deploying".
 
-1. Set `CORS_ORIGINS` (step 6) to the console's address and run the Deploy workflow.
-2. In Cloudflare, for the public bucket, which holds the logos the console uploads: R2, the bucket, Settings, CORS
-   policy, add the policy below with the same address. It has no path and no slash at the end.
+1. Set `CORS_ORIGINS` (step 6) to the website's address and run the Deploy workflow.
+2. In Cloudflare, for each of the two buckets, the public one (logos and pictures) and the private one (photos,
+   documents and import files): R2, the bucket, Settings, CORS policy, add the policy below with the same address. It
+   has no path and no slash at the end.
 
 ```json
 [
   {
-    "AllowedOrigins": ["https://admin.<domain>"],
+    "AllowedOrigins": ["https://app.<domain>"],
     "AllowedMethods": ["PUT"],
     "AllowedHeaders": ["content-type", "if-none-match"],
     "MaxAgeSeconds": 3600

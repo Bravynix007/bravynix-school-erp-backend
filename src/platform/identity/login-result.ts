@@ -1,3 +1,4 @@
+import type { RefreshCookie } from './console-cookie.js';
 import { personName } from './person-name.js';
 import { reportedStatus, userTypeFor } from './auth-codes.js';
 import type { ContextChoice } from './contexts.js';
@@ -10,7 +11,7 @@ export interface LoginResult {
   userTypeName: string | null;
   accessToken: string;
   accessTokenExpiresAt: string;
-  /** Null on the console, which receives it as a cookie. */
+  /** Null in a browser, which receives it as a cookie. */
   refreshToken: string | null;
   session: { id: string; activeContext: ContextChoice | null };
   person: {
@@ -23,6 +24,12 @@ export interface LoginResult {
   };
   contexts: ContextChoice[];
   requiredNotices: never[];
+}
+
+/** A sign-in with its session. A browser gets the refresh token as `refreshCookie` and none in the body. */
+export interface SignedIn {
+  result: LoginResult;
+  refreshCookie: RefreshCookie | null;
 }
 
 export function buildLoginResult(input: {

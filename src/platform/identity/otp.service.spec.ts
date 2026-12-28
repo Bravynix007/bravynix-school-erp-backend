@@ -6,7 +6,7 @@ import type { AppConfig } from '../../config/app-config.js';
 import type { DatabaseService } from '../database/index.js';
 import type { EmailSender } from '../email/email-sender.js';
 import { BackgroundMailer } from './background-mailer.js';
-import { AccountStatus, AuthCode, ClientType } from './auth-codes.js';
+import { AccountStatus, AuthCode } from './auth-codes.js';
 import type { IdentityRepository, LoginUser, NewChallenge } from './identity.repository.js';
 import { OtpHasher } from './otp-hasher.js';
 import { OtpService } from './otp.service.js';
@@ -25,9 +25,7 @@ const user = (patch: Partial<LoginUser> = {}): LoginUser => ({
   ...patch,
 });
 
-function build(
-  options: { user?: LoginUser; superAdmin?: boolean; devEcho?: boolean; lockBusy?: boolean } = {},
-) {
+function build(options: { user?: LoginUser; devEcho?: boolean; lockBusy?: boolean } = {}) {
   const stored: NewChallenge[] = [];
   const times = {
     email: [] as { at: Date; sameAddress: boolean }[],
@@ -38,9 +36,6 @@ function build(
     findUserByEmail: vi.fn<IdentityRepository['findUserByEmail']>(async () => options.user),
     emailRequestTimes: vi.fn<IdentityRepository['emailRequestTimes']>(async () => times.email),
     activeChallengeLock: vi.fn<IdentityRepository['activeChallengeLock']>(async () => times.lock),
-    hasActiveSuperAdminGrant: vi.fn<IdentityRepository['hasActiveSuperAdminGrant']>(
-      async () => options.superAdmin ?? false,
-    ),
     supersedeLive: vi.fn<IdentityRepository['supersedeLive']>(async () => undefined),
     insertChallenge: vi.fn<IdentityRepository['insertChallenge']>(
       async (_tx: unknown, row: NewChallenge) => {
@@ -66,10 +61,7 @@ function build(
   return { service, repository, stored, times, send, clock, check, mailer };
 }
 
-const request = (clientType: ClientType = ClientType.Mobile, email = EMAIL) => ({
-  email,
-  clientType,
-});
+const request = (email = EMAIL) => ({ email });
 
 const ipSeen = async (ipAddress: string | undefined) => {
   const t = build({ user: user() });
@@ -116,38 +108,9 @@ describe('OtpService.requestCode', () => {
     }
   });
 
-  it('sends the console only to a Super Admin', async () => {
-    const plain = build({ user: user(), superAdmin: false });
-    await plain.service.requestCode(request(ClientType.Console));
-    await plain.service.flush();
-    expect(plain.send).not.toHaveBeenCalled();
-    expect(plain.stored[0]?.codeHmac).toBeNull();
-
-    const admin = build({ user: user(), superAdmin: true });
-    await admin.service.requestCode(request(ClientType.Console));
-    await admin.service.flush();
-    expect(admin.send).toHaveBeenCalledOnce();
-  });
-
-  it('looks up the grant for every console request, with a nil id when there is no account', async () => {
-    const t = build();
-    await t.service.requestCode(request(ClientType.Console));
-    expect(t.repository.hasActiveSuperAdminGrant).toHaveBeenCalledWith(
-      expect.anything(),
-      '00000000-0000-0000-0000-000000000000',
-    );
-    expect(t.stored[0]?.codeHmac).toBeNull();
-  });
-
-  it('does not look up a grant for the mobile app', async () => {
-    const t = build({ user: user() });
-    await t.service.requestCode(request(ClientType.Mobile));
-    expect(t.repository.hasActiveSuperAdminGrant).not.toHaveBeenCalled();
-  });
-
   it('normalises the address before hashing, looking up and mailing', async () => {
     const t = build({ user: user() });
-    await t.service.requestCode(request(ClientType.Mobile, `  ${EMAIL.toUpperCase()} `));
+    await t.service.requestCode(request(`  ${EMAIL.toUpperCase()} `));
     await t.service.flush();
     expect(t.repository.findUserByEmail).toHaveBeenCalledWith(expect.anything(), EMAIL);
     expect(t.stored[0]?.emailHmac.equals(new OtpHasher('a'.repeat(32)).email(EMAIL))).toBe(true);

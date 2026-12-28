@@ -22,6 +22,7 @@ const blocked = personaByKey('EDGE-blocked').email;
 const inactive = personaByKey('EDGE-inactive').email;
 const superAdmin = personaByKey('SA1').email;
 const teacher = personaByKey('T-A1-assigned').email;
+const nobody = 'nobody@two-worlds.test';
 
 /** An address inside one IPv6 /64. */
 const inside = (n: number) => `2001:db8:7:7::${n.toString(16)}`;
@@ -182,37 +183,20 @@ describe('AUTH-01 request a login code', () => {
     });
   });
 
-  describe('the console', () => {
-    it('sends a code to a Super Admin', async () => {
-      await post({ email: superAdmin, clientType: 2 }).expect(202);
-      expect((await sent(superAdmin))?.variables?.code).toMatch(/^\d{6}$/);
-    });
-
-    it('answers the same, and sends nothing, to anyone else', async () => {
-      const real = await post({ email: superAdmin, clientType: 2 }).expect(202);
-      const res = await post({ email: teacher, clientType: 2 }).expect(202);
-      expect(shape(res.body)).toEqual(shape(real.body));
-      await otp.flush();
-      expect(t.email.count(teacher)).toBe(0);
-      expect((await challenges(teacher))[0]?.user_id).toBeNull();
-    });
-
-    it('sends nothing when the Super Admin grant has been revoked', async () => {
-      await sql`update role_assignments set revoked_at = now()
-        where user_id = ${personaByKey('SA2').id} and role_code = 1`.execute(owner);
-      try {
-        await post({ email: personaByKey('SA2').email, clientType: 2 }).expect(202);
-        await otp.flush();
-        expect(t.email.count(personaByKey('SA2').email)).toBe(0);
-      } finally {
-        await sql`update role_assignments set revoked_at = null
-          where user_id = ${personaByKey('SA2').id} and role_code = 1`.execute(owner);
+  describe('in a browser', () => {
+    it('sends a code to anyone who can sign in: a Super Admin and a school user alike', async () => {
+      for (const email of [superAdmin, teacher]) {
+        await post({ email, clientType: 2 }).expect(202);
+        expect((await sent(email))?.variables?.code).toMatch(/^\d{6}$/);
       }
     });
 
-    it('still lets a Super Admin ask for a code for the app', async () => {
-      await mobile(superAdmin).expect(202);
-      expect((await sent(superAdmin))?.variables?.code).toMatch(/^\d{6}$/);
+    it('answers the same, and sends nothing, to an unknown email', async () => {
+      const real = await post({ email: teacher, clientType: 2 }).expect(202);
+      const res = await post({ email: nobody, clientType: 2 }).expect(202);
+      expect(shape(res.body)).toEqual(shape(real.body));
+      await otp.flush();
+      expect(t.email.count(nobody)).toBe(0);
     });
   });
 

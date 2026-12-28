@@ -4,9 +4,9 @@ import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
 import { AppConfig } from '../../config/app-config.js';
 import { DatabaseService } from '../database/index.js';
-import { AuthCode, ClientType } from './auth-codes.js';
+import { AuthCode } from './auth-codes.js';
 import { BackgroundMailer } from './background-mailer.js';
-import { canReceiveCode, IdentityRepository, NIL_UUID } from './identity.repository.js';
+import { canReceiveCode, IdentityRepository } from './identity.repository.js';
 import { otpEmail } from './otp-email.js';
 import { OtpHasher, generateOtpCode } from './otp-hasher.js';
 import { evaluateOtpRequest, OTP_LIMITS } from './otp-limits.js';
@@ -16,7 +16,6 @@ import { latest } from './time-rules.js';
 
 export interface OtpRequest {
   email: string;
-  clientType: ClientType;
 }
 
 export interface OtpRequestResult {
@@ -81,17 +80,9 @@ export class OtpService {
         });
       }
 
-      // A code goes to an account that can sign in, and for the console only
-      // to a Super Admin. Anything else gets the same answer and no mail.
-      // The grant is looked up for every console request, with a nil id when
-      // there is no account, so the work does not depend on the email.
-      const superAdmin =
-        request.clientType === ClientType.Console &&
-        (await this.repository.hasActiveSuperAdminGrant(tx, user?.id ?? NIL_UUID));
-      const eligible =
-        user !== undefined &&
-        canReceiveCode(user.accountStatus) &&
-        (request.clientType === ClientType.Mobile || superAdmin);
+      // A code goes to an account that can sign in, on the phone or in a browser.
+      // Anything else gets the same answer and no mail.
+      const eligible = user !== undefined && canReceiveCode(user.accountStatus);
 
       const code = eligible ? generateOtpCode() : null;
       await this.repository.supersedeLive(tx, emailHmac, ip, now);
