@@ -30,6 +30,10 @@ describe('publishedNotice', () => {
       tab: 1,
       title: 'Exam datesheet published',
       body: 'Unit Test 1: 10 Aug 2026 to 14 Aug 2026.',
+      template: {
+        key: 'exams.datesheet_published',
+        params: { examName: 'Unit Test 1', startDate: '2026-08-10', endDate: '2026-08-14' },
+      },
       target: { type: 4, id: 'exam-1' },
       receivers,
     });

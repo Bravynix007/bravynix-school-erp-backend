@@ -8,7 +8,7 @@ import type { IdentityRepository, LoginUser } from './identity.repository.js';
 import type { Grant, SessionRepository, SessionRow } from './session.repository.js';
 import { TokenService } from './token.service.js';
 
-/** The rules of AUTH-06 and ME-01 with the database replaced; the SQL is covered by the integration tests. */
+/** The rules of AUTH-06, ME-01 and ME-02 with the database replaced; the SQL is covered by the integration tests. */
 const tokens = new TokenService(undefined, 'k1', 'a'.repeat(32));
 const SOCIETY = '0192b0e0-0000-7000-8000-0000000000a1';
 const OTHER = '0192b0e0-0000-7000-8000-0000000000b1';
@@ -48,6 +48,7 @@ function build(
   };
   const identity = {
     findUserById: vi.fn<IdentityRepository['findUserById']>(async () => found ?? undefined),
+    setLanguage: vi.fn<IdentityRepository['setLanguage']>(async () => undefined),
   };
   const record = vi.fn<AuditService['record']>(async () => 'audit-id');
   const service = new ContextService(
@@ -61,7 +62,7 @@ function build(
     clock,
     tokens,
   );
-  return { service, sessions, record, clock };
+  return { service, sessions, identity, record, clock };
 }
 
 const fail = async (promise: Promise<unknown>) =>
@@ -147,6 +148,15 @@ describe('ContextService.me', () => {
   it('refuses a token whose person no longer exists', async () => {
     const error = await fail(build([], null).service.me(principal()));
     expect(error).toMatchObject({ status: 401 });
+  });
+});
+
+describe('ContextService.changeLanguage', () => {
+  it("saves the caller's own language and answers who they are", async () => {
+    const t = build([owner], { ...user, preferredLanguage: 'kn' });
+    const me = await t.service.changeLanguage(principal(), { preferredLanguage: 'kn' });
+    expect(t.identity.setLanguage).toHaveBeenCalledWith(expect.anything(), 'user-1', 'kn');
+    expect(me.person.preferredLanguage).toBe('kn');
   });
 });
 

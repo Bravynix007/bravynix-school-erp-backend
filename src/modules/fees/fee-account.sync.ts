@@ -1,3 +1,4 @@
+import { groupBy } from '../../common/collections/group-by.js';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
@@ -261,14 +262,4 @@ function carriedDiscounts(
     if (hit) carried.set(category.id, toCents(hit.student_discount_amount));
   }
   return carried;
-}
-
-function groupBy<Row>(rows: readonly Row[], key: (row: Row) => string): Map<string, Row[]> {
-  const groups = new Map<string, Row[]>();
-  for (const row of rows) {
-    const group = groups.get(key(row));
-    if (group) group.push(row);
-    else groups.set(key(row), [row]);
-  }
-  return groups;
 }

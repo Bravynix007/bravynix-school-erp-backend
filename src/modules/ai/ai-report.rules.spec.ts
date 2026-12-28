@@ -1,7 +1,6 @@
 import { AppException } from '../../common/http/app-exception.js';
 import {
   chatCopyUpTo,
-  reasonLabel,
   requireComment,
   requireMove,
   requireResolutionNote,
@@ -97,9 +96,5 @@ describe('the rules of an AI report', () => {
     expect(chatCopyUpTo(messages, 'q1')).toBeUndefined();
     expect(chatCopyUpTo(messages, 'nope')).toBeUndefined();
     expect(chatCopyUpTo([], 'a1')).toBeUndefined();
-  });
-
-  it('names the reasons', () => {
-    expect([1, 2, 3].map(reasonLabel)).toEqual(['Wrong answer', 'Suspicious or unsafe', 'Other']);
   });
 });

@@ -4,8 +4,11 @@ import { createPool } from '../../src/platform/database/database.service.js';
 import { runMigrations } from '../../src/platform/database/migrator.js';
 import { newId } from '../../src/common/ids/ids.js';
 import { JobRunner } from '../../src/platform/jobs/index.js';
+import { ENGLISH_NOTICES } from '../../src/platform/notifications/notice-texts.en.js';
+import { NOTICE_CATALOGUES } from '../../src/platform/notifications/notice-texts.js';
 import {
   Notifications,
+  noticeText,
   PushSender,
   type Notice,
   type PushMessage,
@@ -122,6 +125,8 @@ describe('a notice reaches its receivers', () => {
           }>`select society_id, institution_id from inbox_items`.execute(tx)
         ).rows,
     );
+  const choose = async (who: SignedInPerson, preferredLanguage: string) =>
+    expect((await api('patch', '/v1/me', who.token, { preferredLanguage })).status).toBe(200);
   const setPush = async (who: SignedInPerson, category: number, pushEnabled: boolean) =>
     expect(
       (
@@ -245,6 +250,35 @@ describe('a notice reaches its receivers', () => {
       message('fanout-1', 'en'),
       message('fanout-2', 'kn'),
     ]);
+  });
+
+  it('writes an alert in the language each person chose, and pushes in the language of their phone', async () => {
+    // Stands in for a second language until the app has one: the English facts under words of its own.
+    NOTICE_CATALOGUES.kn = {
+      ...ENGLISH_NOTICES,
+      'attendance.absent': ({ firstName }) => ({ title: 'kn absent', body: `kn ${firstName}` }),
+    };
+    try {
+      await choose(second, 'kn');
+      await register(first, 'fanout-1');
+      await register(second, 'fanout-2', 'kn');
+      await send(
+        notice(noticeText('attendance.absent', { firstName: 'Diya', date: '2026-11-16' })),
+      );
+      const english = {
+        title: 'Marked absent',
+        body: 'Diya was marked absent on 16 Nov 2026.',
+      };
+      expect(await inbox(first)).toMatchObject([english]);
+      expect(await inbox(second)).toMatchObject([{ title: 'kn absent', body: 'kn Diya' }]);
+      expect(sent.flat().toSorted((a, b) => a.token.localeCompare(b.token))).toEqual([
+        { token: 'fanout-1', platform: 1, language: 'en', ...english },
+        { token: 'fanout-2', platform: 1, language: 'kn', title: 'kn absent', body: 'kn Diya' },
+      ]);
+    } finally {
+      delete NOTICE_CATALOGUES.kn;
+      await choose(second, 'en');
+    }
   });
 
   describe('notification settings', () => {

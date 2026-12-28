@@ -12,4 +12,7 @@ export {
   type Receiver,
 } from './notifications.rules.js';
 export { PushSender, type PushMessage, type PushOutcome } from './push-sender.js';
+export type { NoticeKey, NoticeParams, NoticeTemplate, NoticeText } from './notice-templates.js';
+export { noticeText } from './notice-texts.js';
+export { englishReportReason } from './notice-texts.en.js';
 export type { InboxItemsTable, PushDevicesTable } from './notifications.tables.js';

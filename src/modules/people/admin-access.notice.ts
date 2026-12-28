@@ -1,4 +1,4 @@
-import { ACCOUNT_CATEGORY, type Notice } from '../../platform/notifications/index.js';
+import { ACCOUNT_CATEGORY, noticeText, type Notice } from '../../platform/notifications/index.js';
 
 /** The tab of a notice for one person: "Only for you". */
 const ONLY_FOR_YOU = 1;
@@ -20,8 +20,6 @@ export interface AdminAccessChange {
  * time is the change, so a grant, a removal and a second grant are three notices.
  */
 export function adminAccessNotice(change: AdminAccessChange): Notice {
-  const granted = change.kind === 'granted';
-  const name = change.institutionName || 'the school';
   return {
     societyId: change.societyId,
     institutionId: change.institutionId,
@@ -29,8 +27,10 @@ export function adminAccessNotice(change: AdminAccessChange): Notice {
     occurredAt: change.at,
     category: ACCOUNT_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: granted ? 'Admin access given' : 'Admin access removed',
-    body: granted ? `You are now an Admin of ${name}.` : `You are no longer an Admin of ${name}.`,
+    ...noticeText('people.admin_access', {
+      granted: change.kind === 'granted',
+      institutionName: change.institutionName,
+    }),
     receivers: [{ userId: change.userId }],
   };
 }

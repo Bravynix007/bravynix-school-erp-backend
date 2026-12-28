@@ -23,6 +23,7 @@ describe('marksSheetNotice', () => {
       tab: 1,
       title: 'Marks submitted',
       body: 'Unit Test 1: the Mathematics marks of 10th A were submitted for checking.',
+      template: { key: 'exams.marks_sheet', params: { event: 'submitted', ...about } },
       target: { type: 9, id: 'sheet-1' },
       receivers,
     });

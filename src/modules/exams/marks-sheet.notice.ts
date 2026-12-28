@@ -1,4 +1,4 @@
-import type { Notice, Receiver } from '../../platform/notifications/index.js';
+import { noticeText, type Notice, type Receiver } from '../../platform/notifications/index.js';
 import type { MarksSheetRow } from './marks-sheet.repository.js';
 
 /** The screen a notice about a marks sheet opens (DDD 9.8). */
@@ -40,10 +40,7 @@ export function marksSheetNotice(
     occurredAt: sheet.updated_at,
     category: MARKS_SHEET_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: submitted ? 'Marks submitted' : 'Marks changed',
-    body: `${about.examName}: the ${about.subjectName} marks of ${about.sectionLabel} were ${
-      submitted ? 'submitted for checking' : 'changed after they were submitted'
-    }.`,
+    ...noticeText('exams.marks_sheet', { event, ...about }),
     target: { type: MARKS_SHEET_TARGET, id: sheet.id },
     receivers: [...receivers],
   };

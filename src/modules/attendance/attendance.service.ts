@@ -7,7 +7,6 @@ import { ErrorCode, FieldErrorCode, ResultCode } from '../../common/http/error-c
 import { requireVersion } from '../../common/http/require-version.js';
 import { fieldError } from '../../common/validation/field-error.js';
 import { Clock } from '../../common/time/clock.js';
-import { formatDay } from '../../common/time/format-day.js';
 import { VersionedStatedReasonDto } from '../../common/validation/reason.dto.js';
 import { AuditService } from '../../platform/audit/index.js';
 import {
@@ -19,7 +18,7 @@ import {
 } from '../../platform/database/index.js';
 import { IdempotencyService } from '../../platform/idempotency/index.js';
 import { PersonDirectory } from '../../platform/identity/index.js';
-import { Notifications, type Notice } from '../../platform/notifications/index.js';
+import { Notifications, noticeText, type Notice } from '../../platform/notifications/index.js';
 import { ScopeService, type InstitutionContext } from '../../platform/tenancy/index.js';
 import {
   AcademicYearDirectory,
@@ -594,8 +593,10 @@ export class AttendanceService {
         occurredAt,
         category: ATTENDANCE_CATEGORY,
         tab: ONLY_FOR_YOU,
-        title: 'Marked absent',
-        body: `${student.firstName} was marked absent on ${formatDay(session.attendance_date)}.`,
+        ...noticeText('attendance.absent', {
+          firstName: student.firstName,
+          date: session.attendance_date,
+        }),
         target: { type: ATTENDANCE_TARGET, id: session.id },
         receivers: receivers.map((userId) => ({ userId, studentId: student.studentId })),
       };

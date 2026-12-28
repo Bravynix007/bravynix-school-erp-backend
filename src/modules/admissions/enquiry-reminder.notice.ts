@@ -1,5 +1,5 @@
 import { startOfIstDay } from '../../common/time/clock.js';
-import type { Notice } from '../../platform/notifications/index.js';
+import { noticeText, type Notice } from '../../platform/notifications/index.js';
 import type { DueFollowUp } from './enquiry.repository.js';
 import { ADMISSION_CATEGORY, ENQUIRY_TARGET } from './enquiry-reminder.rules.js';
 
@@ -19,8 +19,7 @@ export function followUpReminder(due: DueFollowUp, day: string): Notice {
     occurredAt: startOfIstDay(day),
     category: ADMISSION_CATEGORY,
     tab: ONLY_FOR_YOU,
-    title: 'Admission follow-up today',
-    body: `Follow up on the admission enquiry for ${due.studentName}.`,
+    ...noticeText('admissions.follow_up', { studentName: due.studentName }),
     target: { type: ENQUIRY_TARGET, id: due.enquiryId },
     receivers: [{ userId: due.staffUserId }],
   };

@@ -315,6 +315,14 @@ export class IdentityRepository {
       .execute();
   }
 
+  async setLanguage(db: Db, userId: string, language: string): Promise<void> {
+    await db
+      .updateTable('users')
+      .set({ preferred_language: language, updated_by: userId })
+      .where('id', '=', userId)
+      .execute();
+  }
+
   /** The count shown to admins; the rule itself runs on the challenges. */
   async setUserFailures(
     tx: Tx,

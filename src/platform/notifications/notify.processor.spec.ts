@@ -1,5 +1,8 @@
 import type { DatabaseService, Tx } from '../database/index.js';
+import type { PersonDirectory } from '../identity/index.js';
 import type { ClaimedJob, JobLease, JobRegistry } from '../jobs/index.js';
+import { NOTICE_CATALOGUES, noticeText } from './notice-texts.js';
+import { ENGLISH_NOTICES } from './notice-texts.en.js';
 import type { NotificationsRepository } from './notifications.repository.js';
 import { FANOUT_BATCH, payloadOfNotice } from './notifications.rules.js';
 import { NotifyProcessor } from './notify.processor.js';
@@ -27,6 +30,21 @@ const job = (receivers: number, category = 1): ClaimedJob => ({
   }),
 });
 
+/** A job for an alert with a template, the kind each person reads in their language. */
+const resultJob = (receivers: number): ClaimedJob => ({
+  ...job(receivers),
+  payload: payloadOfNotice({
+    societyId: id(2),
+    institutionId: null,
+    sourceKey: 'k',
+    occurredAt: new Date('2026-11-16T04:30:00.000Z'),
+    category: 4,
+    tab: 1,
+    ...noticeText('exams.result_published', { examName: 'Term 1' }),
+    receivers: Array.from({ length: receivers }, (_x, i) => ({ userId: id(100 + i) })),
+  }),
+});
+
 const build = () => {
   const repository = {
     deliver: vi
@@ -50,13 +68,17 @@ const build = () => {
   const transaction = vi.fn<DatabaseService['transaction']>((_tenant, work) => work({} as Tx));
   const registry = { register: vi.fn<JobRegistry['register']>() };
   const lease = { keep: vi.fn<JobLease['keep']>().mockResolvedValue() };
+  const people = {
+    preferredLanguages: vi.fn<PersonDirectory['preferredLanguages']>().mockResolvedValue(new Map()),
+  };
   const processor = new NotifyProcessor(
     { transaction } as unknown as DatabaseService,
     repository as unknown as NotificationsRepository,
     sender as unknown as PushSender,
     registry as unknown as JobRegistry,
+    people as unknown as PersonDirectory,
   );
-  return { processor, repository, sender, transaction, registry, lease };
+  return { processor, repository, sender, transaction, registry, lease, people };
 };
 
 describe('NotifyProcessor', () => {
@@ -178,6 +200,85 @@ describe('NotifyProcessor', () => {
   it('has no record to settle when a job fails for good', async () => {
     const { processor } = build();
     await expect(processor.fail(job(1), 'ATTEMPTS_EXHAUSTED')).resolves.toBeUndefined();
+  });
+});
+
+describe('NotifyProcessor: languages', () => {
+  // Stands in for a second language: the English facts under words of its own.
+  beforeAll(() => {
+    NOTICE_CATALOGUES.kn = {
+      ...ENGLISH_NOTICES,
+      'exams.result_published': ({ examName }) => ({ title: 'kn title', body: `kn ${examName}` }),
+    };
+  });
+  afterAll(() => {
+    delete NOTICE_CATALOGUES.kn;
+  });
+
+  it('writes each inbox row in the language of its person, English for one without texts', async () => {
+    const { processor, repository, people, lease } = build();
+    people.preferredLanguages.mockResolvedValue(
+      new Map([
+        [id(100), 'kn'],
+        [id(101), 'en'],
+        [id(102), 'ta'],
+        [id(103), 'kn'],
+      ]),
+    );
+    await processor.run(resultJob(5), lease);
+    expect(people.preferredLanguages).toHaveBeenCalledWith(
+      [0, 1, 2, 3, 4].map((n) => id(100 + n)),
+      expect.anything(),
+    );
+    expect(
+      repository.deliver.mock.calls.map(([, notice]) => ({
+        title: notice.title,
+        body: notice.body,
+        to: notice.receivers.map((receiver) => receiver.userId),
+      })),
+    ).toEqual([
+      { title: 'kn title', body: 'kn Term 1', to: [id(100), id(103)] },
+      {
+        title: 'Exam result published',
+        body: 'Term 1: the result is out.',
+        to: [id(101), id(102), id(104)],
+      },
+    ]);
+    // The phones of everyone added, whichever group their row was written in.
+    expect(repository.devicesOf).toHaveBeenCalledWith(
+      expect.anything(),
+      [100, 103, 101, 102, 104].map(id),
+    );
+  });
+
+  it('pushes to each phone in the language its app registered with', async () => {
+    const { processor, repository, sender, lease } = build();
+    repository.devicesOf.mockResolvedValue([
+      { fcm_token: 'a', platform: 1, app_language: 'kn' },
+      { fcm_token: 'b', platform: 2, app_language: 'ml' },
+    ]);
+    await processor.run(resultJob(1), lease);
+    expect(sender.send).toHaveBeenCalledWith([
+      { token: 'a', platform: 1, language: 'kn', title: 'kn title', body: 'kn Term 1' },
+      {
+        token: 'b',
+        platform: 2,
+        language: 'ml',
+        title: 'Exam result published',
+        body: 'Term 1: the result is out.',
+      },
+    ]);
+  });
+
+  it('writes a typed notice to everyone as typed, and reads no language for it', async () => {
+    const { processor, repository, sender, people, lease } = build();
+    repository.devicesOf.mockResolvedValue([{ fcm_token: 'a', platform: 1, app_language: 'kn' }]);
+    await processor.run(job(2), lease);
+    expect(people.preferredLanguages).not.toHaveBeenCalled();
+    expect(repository.deliver).toHaveBeenCalledTimes(1);
+    expect(sender.send).toHaveBeenCalledWith([
+      { token: 'a', platform: 1, language: 'kn', title: 'Title', body: 'Body' },
+    ]);
   });
 });
 

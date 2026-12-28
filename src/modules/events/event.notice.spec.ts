@@ -38,6 +38,17 @@ describe('eventNotice', () => {
       tab: 2,
       title: 'New event: Annual Day',
       body: '22 Dec 2026 to 24 Dec 2026',
+      template: {
+        key: 'events.notice',
+        params: {
+          change: 'created',
+          isHoliday: false,
+          title: 'Annual Day',
+          startDate: '2026-12-22',
+          endDate: '2026-12-24',
+          venue: null,
+        },
+      },
       target: { type: 3, id: 'event-1' },
       receivers: [{ userId: 'a' }, { userId: 'b' }],
     });

@@ -190,6 +190,9 @@ describe('PLT-42 to PLT-44 and SOC-02 section blocks (API design 6.5, 10.4e)', (
       // The 423 never carries the reason; the Owner reads it through SOC-02.
       expect(JSON.stringify(refused.body)).not.toContain('Annual fee unpaid');
       expect((await api('get', '/v1/me', owner.token)).status).toBe(200);
+      // ME-02 stays open too: a blocked person can still choose the language they read the block in.
+      const changed = await api('patch', '/v1/me', owner.token, { preferredLanguage: 'en' });
+      expect(changed.status).toBe(200);
       expect((await api('get', '/v1/fixtures/owner-read-when-blocked', owner.token)).status).toBe(
         200,
       );
