@@ -100,7 +100,7 @@ export class GuardianDto {
     maxLength: 254,
     nullable: true,
     description:
-      'The login: an email that belongs to a person links them, a new one makes a Pending account',
+      'The login: an email that belongs to a person links them, a new one makes a Pending account. Required for the primary guardian',
   })
   @IsOptional()
   @IsEmail()

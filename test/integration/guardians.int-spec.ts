@@ -289,6 +289,15 @@ describe('guardians: list, add, edit and remove', () => {
       expect((await rowOf(id)).updated_by).toBe(owner.person);
     });
 
+    it('wants an email for a guardian added as the primary, and leaves the old primary in place', async () => {
+      const res = await add(diya, guardian({ isPrimary: true, email: null }));
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([
+        expect.objectContaining({ field: 'email', code: 'REQUIRED' }),
+      ]);
+      expect((await listed(diya)).map((g) => g.isPrimary)).toEqual([true, false]);
+    });
+
     it('adds a guardian without an email, with no login and no mail', async () => {
       const res = await add(diya, guardian({ email: undefined }));
       expect(res.status).toBe(201);
@@ -595,6 +604,21 @@ describe('guardians: list, add, edit and remove', () => {
         expect((await audit(meena.id)).at(-1)).toMatchObject({
           after: expect.objectContaining({ outcome: 'unlinked', personId: null }),
         });
+      });
+
+      it('never leaves the primary without an email: the login stays, and no one becomes the primary without one', async () => {
+        const [main, meena] = await listed(diya);
+        const emptied = await edit(main!.id, { version: 1, email: null });
+        expect(emptied.status).toBe(400);
+        expect(emptied.body.errors).toEqual([
+          expect.objectContaining({ field: 'email', code: 'REQUIRED' }),
+        ]);
+        expect(await links(main!.email!)).toHaveLength(1);
+
+        await edit(meena!.id, { version: 1, email: null });
+        const handed = await edit(meena!.id, { version: 2, isPrimary: true });
+        expect([handed.status, handed.body.errors?.[0]?.field]).toEqual([400, 'email']);
+        expect((await listed(diya)).map((g) => g.isPrimary)).toEqual([true, false]);
       });
 
       it('lets two requests link one person to the child: one wins, the other is 409', async () => {

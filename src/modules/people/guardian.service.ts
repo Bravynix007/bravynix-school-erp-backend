@@ -29,7 +29,7 @@ import { StudentContext } from './student-context.js';
 import { MAX_GUARDIANS, type GuardianDto } from './student.dto.js';
 import { StudentRepository, type GuardianRow, type StudentRow } from './student.repository.js';
 import { guardianResource, type GuardianResource } from './student.resource.js';
-import { guardianAuditView } from './student.rules.js';
+import { guardianAuditView, requireLoginEmail } from './student.rules.js';
 
 /** The unique index that allows a person to be one active guardian of a child. */
 const ONE_LINK_PER_CHILD = 'uq_student_guardians_student_user';
@@ -74,13 +74,14 @@ export class GuardianService {
    * and the welcome mail goes after the commit. `isPrimary` makes the new guardian the primary and the previous one an
    * ordinary guardian. 422 `GUARDIAN_LIMIT_REACHED` for a sixth; 409 `ALREADY_GUARDIAN` when the person is already a
    * guardian of this student; 409 `ROLE_CONFLICT` (a Super Admin) and `ACCOUNT_BLOCKED` for an email that cannot be
-   * linked.
+   * linked; 400 `REQUIRED` on `email` for a new primary without one.
    */
   async add(
     principal: Principal,
     studentId: string,
     body: GuardianDto,
   ): Promise<ApiResult<GuardianResource>> {
+    requireLoginEmail(body);
     const context = await this.studentContext.of(principal, studentId);
     const created = await this.database
       .transaction(context.tenant, async (tx) => {
@@ -149,7 +150,9 @@ export class GuardianService {
    * belongs to no person changes the person's own email when this link is all they hold, else makes a new person the
    * link moves to; one that belongs to a person moves the link to them; a guardian without a login is linked by an email
    * and `null` takes the login away. `isPrimary: true` hands the place over; `false` for the primary is 422
-   * `PRIMARY_GUARDIAN_REQUIRED`. 404 for a removed guardian or one of a deactivated student; 409 `ALREADY_GUARDIAN`.
+   * `PRIMARY_GUARDIAN_REQUIRED`. The primary, the one there or the one this edit makes, is left with an email: else 400
+   * `REQUIRED` on `email`, also for one saved without it before that rule. 404 for a removed guardian or one of a
+   * deactivated student; 409 `ALREADY_GUARDIAN`.
    */
   async update(
     principal: Principal,
@@ -166,6 +169,10 @@ export class GuardianService {
         if (body.isPrimary === false && current.is_primary) {
           throw AppException.businessRule(ErrorCode.PRIMARY_GUARDIAN_REQUIRED);
         }
+        requireLoginEmail({
+          isPrimary: current.is_primary || body.isPrimary === true,
+          email: body.email === undefined ? current.email : body.email,
+        });
         const login = await this.changeLogin(tx, principal, current, body, now);
         const takesPrimary = body.isPrimary === true && !current.is_primary;
         const changes: GuardianChanges = {

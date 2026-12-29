@@ -371,18 +371,32 @@ describe('students: add, read and list', () => {
       expect(read.body.data).toMatchObject({ id: student.id, firstName: 'Diya', version: 1 });
     });
 
-    it('starts the placement today when there is no admission date, and keeps a guardian without an email loginless', async () => {
+    it('starts the placement today when there is no admission date, and keeps a second guardian without an email loginless', async () => {
+      const parent = guardian();
       const res = await add({
-        guardians: [guardian({ email: null }), guardian({ isPrimary: false, email: undefined })],
+        guardians: [parent, guardian({ isPrimary: false, email: undefined })],
       });
       expect(res.status).toBe(201);
       const student = res.body.data as unknown as StudentData;
       expect(student.placement.startDate).toBe(t.clock.todayIst());
       expect(student.admissionDate).toBeNull();
       expect(student.guardians.map((g) => [g.email, g.hasLogin])).toEqual([
-        [null, false],
+        [parent.email, true],
         [null, false],
       ]);
+    });
+
+    it('refuses a primary guardian without an email on that row, and adds no one', async () => {
+      const res = await add({
+        guardians: [guardian({ isPrimary: false }), guardian({ email: null })],
+      });
+      expect(res.status).toBe(400);
+      expect(res.body.errors).toEqual([
+        expect.objectContaining({ field: 'guardians[1].email', code: 'REQUIRED' }),
+      ]);
+      expect(
+        (await api('get', `/v1/students?institutionId=${first}`, owner.token)).body.data,
+      ).toEqual([]);
     });
 
     it('links the person an email already belongs to, so two children share one parent login', async () => {

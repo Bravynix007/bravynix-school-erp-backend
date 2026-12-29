@@ -25,7 +25,7 @@ export const STUDENT_HEADER = [
 
 export const STUDENT_SAMPLE = [
   'Asha Rao,1,5th,A,Meera Rao,9876543210,meera.rao@example.com',
-  'Kabir Shah,2,5th,A,Imran Shah,9123456780,',
+  'Kabir Shah,2,5th,A,Imran Shah,9123456780,imran.shah@example.com',
 ];
 
 const ROLL_NUMBER_LENGTH = 20;
@@ -82,7 +82,7 @@ export interface ImportedStudent {
     firstName: string;
     lastName: string | null;
     phone: string;
-    email: string | null;
+    email: string;
   };
 }
 
@@ -133,12 +133,14 @@ function sectionOf(
   );
 }
 
-/** The guardian email of a row: lower-cased, or null for an empty cell. */
-function guardianEmailOf(email: string): Checked<string | null> {
-  if (email === '') return { value: null };
+/** The guardian email of a row, lower-cased: the row's one guardian is the primary, so it cannot be left empty. */
+function guardianEmailOf(email: string): Checked<string> {
+  const texts = importTexts();
+  if (email === '') {
+    return refused('GuardianEmail', texts.required('GuardianEmail'), texts.writeLoginEmail);
+  }
   if (email.length > EMAIL_LENGTH || !isEmail(email)) {
-    const texts = importTexts();
-    return refused('GuardianEmail', texts.invalidEmail('GuardianEmail'), texts.writeEmailOrEmpty);
+    return refused('GuardianEmail', texts.invalidEmail('GuardianEmail'), texts.writeEmail);
   }
   return { value: email.toLowerCase() };
 }

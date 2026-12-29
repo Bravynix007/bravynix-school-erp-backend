@@ -75,9 +75,18 @@ interface StudentBody {
   }[];
 }
 
+/** A parent of the row's own, so no two rows share a login unless a test says so. */
+const parentOf = (name: string, roll: string) =>
+  `parent-${`${name}${roll}`.toLowerCase().replaceAll(/[^a-z0-9]/g, '')}@imported.test`;
+
 /** A row of the file: `Name,RollNumber,Class,Section,GuardianName,GuardianPhone,GuardianEmail`. */
-const row = (name: string, roll: string, email = '', klass = '9th', section = 'A') =>
-  `${name},${roll},${klass},${section},Meera Rao,98765${roll.padStart(5, '0')},${email}`;
+const row = (
+  name: string,
+  roll: string,
+  email = parentOf(name, roll),
+  klass = '9th',
+  section = 'A',
+) => `${name},${roll},${klass},${section},Meera Rao,98765${roll.padStart(5, '0')},${email}`;
 const csv = (...rows: string[]) => Buffer.from([HEADER, ...rows].join('\r\n'));
 
 /** A row of the staff file, its cells by their column; a column left out is empty. */
@@ -496,8 +505,8 @@ describe('student and staff CSV import', () => {
           row('Asha Devi Rao', '1', 'Meera@Parent.test'),
           row('Kabir', '2'),
           row('', '3'),
-          row('Zoya Khan', '4', '', '9th grade'),
-          row('Ira Nair', '5', '', '9th', 'Z'),
+          row('Zoya Khan', '4', undefined, '9th grade'),
+          row('Ira Nair', '5', undefined, '9th', 'Z'),
           row('Dev Shah', '1'),
           row('Neel Rao', '6', 'not-an-email'),
           row('Tia Rao', '7', 'Meera@parent.test', ' 9TH ', ' a '),
@@ -549,7 +558,7 @@ describe('student and staff CSV import', () => {
           column: 'GuardianEmail',
           value: 'not-an-email',
           message: 'GuardianEmail is not a valid email address',
-          fix: 'Write it like name@example.com, or leave it empty.',
+          fix: 'Write it like name@example.com.',
         },
       ]);
       const found = await students();
@@ -579,8 +588,8 @@ describe('student and staff CSV import', () => {
       const [low, high] = [place.classId, tenth].toSorted();
       const nameOf = (classId: string) => (classId === place.classId ? '9th' : '10th');
       const bytes = csv(
-        row('Asha Rao', '1', '', nameOf(high!)),
-        row('Ravi Rao', '2', '', nameOf(low!)),
+        row('Asha Rao', '1', undefined, nameOf(high!)),
+        row('Ravi Rao', '2', undefined, nameOf(low!)),
       );
       const keyOf = (classId: string) => `fees:${first}:${place.academicYearId}:${classId}`;
       let importing: Promise<RunBody> = Promise.resolve(undefined as unknown as RunBody);
@@ -717,7 +726,7 @@ describe('student and staff CSV import', () => {
           column: 'GuardianEmail',
           value: superAdmin.email,
           message: 'GuardianEmail belongs to an account that cannot also be a parent',
-          fix: 'Use another email for the guardian, or leave it empty.',
+          fix: 'Use another email for the guardian.',
         },
       ]);
       // The value is the school's own cell; the message and the fix never repeat an email.
@@ -734,7 +743,10 @@ describe('student and staff CSV import', () => {
       });
       succeeded(small, 201, 'small section');
       const run = await importFile(
-        csv(row('Asha Rao', '1', '', '9th', 'B'), row('Kabir Rao', '2', '', '9th', 'B')),
+        csv(
+          row('Asha Rao', '1', undefined, '9th', 'B'),
+          row('Kabir Rao', '2', undefined, '9th', 'B'),
+        ),
       );
       expect(run.result).toMatchObject({ importedRows: 2, overCapacity: true });
     });
@@ -974,8 +986,8 @@ describe('student and staff CSV import', () => {
 
     it('takes a roll number that differs only in case for the same one, as the real run does', async () => {
       const bytes = csv(
-        'Asha Rao,1a,9th,A,Meera Rao,9876543210,',
-        'Kabir Rao,1A,9th,A,Meera Rao,9876543211,',
+        'Asha Rao,1a,9th,A,Meera Rao,9876543210,meera@imported.test',
+        'Kabir Rao,1A,9th,A,Meera Rao,9876543211,meera@imported.test',
       );
       for (const checkOnly of [true, false]) {
         const run = await importFile(bytes, owner.token, { checkOnly });
@@ -988,7 +1000,7 @@ describe('student and staff CSV import', () => {
 
     it('cuts a long cell on a whole character, so the result can be stored', async () => {
       const long = `${'x'.repeat(253)}😀 and more`;
-      const run = await importFile(csv(row('Asha Rao', '1', '', long)), owner.token, {
+      const run = await importFile(csv(row('Asha Rao', '1', undefined, long)), owner.token, {
         checkOnly: true,
       });
       expect(run.runStatus).toBe(3);

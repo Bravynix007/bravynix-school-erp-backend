@@ -26,7 +26,6 @@ export interface ImportTexts {
   orLeaveEmpty(fix: string): string;
   invalidEmail(column: string): string;
   writeEmail: string;
-  writeEmailOrEmpty: string;
   writeLoginEmail: string;
   noCategories: string;
   noDesignations: string;
