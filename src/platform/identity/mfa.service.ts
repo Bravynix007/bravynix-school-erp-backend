@@ -12,7 +12,7 @@ import type { RefreshCookie } from './console-cookie.js';
 import { CONSOLE_CONTEXT } from './contexts.js';
 import { authenticatorLockoutEmail } from './lockout-email.js';
 import { IdentityRepository, type LoginUser } from './identity.repository.js';
-import { buildLoginResult, displayName, type LoginResult } from './login-result.js';
+import { buildLoginResult, displayName, type SignedIn } from './login-result.js';
 import { MfaRepository, type TotpFactor } from './mfa.repository.js';
 import { MFA_LOCK } from './otp-limits.js';
 import { PublicCallLimiter } from './public-call-limiter.js';
@@ -44,10 +44,7 @@ export interface MfaEnrolment {
 }
 
 /** A signed-in console session: the body for the client, and the cookie for the refresh token. */
-export interface ConsoleLogin {
-  result: LoginResult;
-  refreshCookie: RefreshCookie;
-}
+export type ConsoleLogin = SignedIn & { refreshCookie: RefreshCookie };
 
 type Refused = { kind: 'refused'; error: AppException; mail?: EmailMessage };
 type Admitted = {

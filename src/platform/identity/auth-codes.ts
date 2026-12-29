@@ -1,3 +1,5 @@
+import { RoleCode } from '../../common/auth/roles.js';
+
 /** Result and error codes of the login endpoints (API design 6.2, 10.1 to 10.4). */
 export const AuthCode = {
   OTP_SENT_IF_REGISTERED: 'OTP_SENT_IF_REGISTERED',
@@ -30,9 +32,21 @@ export function reportedStatus(accountStatus: number): number {
   return accountStatus === AccountStatus.Pending ? AccountStatus.Active : accountStatus;
 }
 
-/** Client types of API design 10.1. */
+/**
+ * Client types of API design 10.1. `Console` is every browser session: the Super Admin console and the school web app are
+ * one website. A Super Admin's browser session acts as role 1; everyone else's acts in a school role.
+ */
 export const ClientType = { Mobile: 1, Console: 2 } as const;
 export type ClientType = (typeof ClientType)[keyof typeof ClientType];
+
+/** How the audit log names where a session signs in from. */
+export function sessionChannel(
+  clientType: number,
+  roleCode: number | null,
+): 'mobile' | 'console' | 'web' {
+  if (clientType === ClientType.Mobile) return 'mobile';
+  return roleCode === RoleCode.SuperAdmin ? 'console' : 'web';
+}
 
 /** `users.account_status` (DDD 9.1). */
 export const AccountStatus = { Inactive: 0, Active: 1, Blocked: 2, Pending: 3 } as const;

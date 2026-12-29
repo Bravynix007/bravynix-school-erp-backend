@@ -24,7 +24,6 @@ const pending = personaByKey('EDGE-pending');
 const blocked = personaByKey('EDGE-blocked');
 const inactive = personaByKey('EDGE-inactive');
 const superAdmin = personaByKey('SA1');
-const teacher = personaByKey('T-A1-assigned');
 const societyA = societies.find((s) => s.key === 'A')!;
 const unknown = 'nobody@two-worlds.test';
 
@@ -538,19 +537,6 @@ describe('AUTH-02 verify the code', () => {
       ).toHaveLength(0);
       const again = await verify(blocked.email, code).expect(401);
       expect(again.body.code).toBe('OTP_EXPIRED');
-    });
-
-    it('refuses a console sign-in by someone who is not a Super Admin', async () => {
-      const code = await codeFor(teacher.email);
-      const res = await post('/v1/auth/otp/verify', {
-        email: teacher.email,
-        code,
-        clientType: 2,
-      }).expect(403);
-      expect(res.body.code).toBe('CONSOLE_NOT_ALLOWED');
-      expect(
-        await rows(sql`select 1 from auth_sessions where user_id = ${teacher.id}`),
-      ).toHaveLength(0);
     });
 
     it('gives a Super Admin on the console a token for the authenticator step, not a session', async () => {

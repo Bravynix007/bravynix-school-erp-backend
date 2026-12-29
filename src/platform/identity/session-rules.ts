@@ -7,7 +7,7 @@ const DAY_MS = 24 * 3600 * 1000;
 /** Mobile sessions last 30 days from last use (SDD NFR-14). */
 export const MOBILE_SESSION_MS = 30 * DAY_MS;
 
-/** A console session lasts 12 hours from sign-in and is never extended (API design 6.1). */
+/** A browser session, console or school web, lasts 12 hours from sign-in and is never extended (API design 6.1). */
 export const CONSOLE_SESSION_MS = 12 * 3600 * 1000;
 
 /**

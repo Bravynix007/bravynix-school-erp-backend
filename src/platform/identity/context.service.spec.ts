@@ -65,6 +65,16 @@ function build(
   return { service, sessions, identity, record, clock };
 }
 
+const sa: Grant = {
+  roleCode: 1,
+  societyId: null,
+  societyName: null,
+  institutionId: null,
+  ownersBlocked: false,
+  staffBlocked: false,
+  accessBlocked: false,
+};
+
 const fail = async (promise: Promise<unknown>) =>
   (await promise.then(
     () => undefined,
@@ -91,7 +101,7 @@ const admin: Grant = {
 };
 
 describe('ContextService.me', () => {
-  it('reports the person, the active context and the mobile contexts', async () => {
+  it('reports the person, the active context and the school contexts', async () => {
     const t = build([owner, admin]);
     const me = await t.service.me(principal({ roleCode: 2, societyId: SOCIETY }));
     expect(me).toMatchObject({
@@ -126,23 +136,22 @@ describe('ContextService.me', () => {
   });
 
   it('shows the console its one Super Admin context only', async () => {
-    const sa: Grant = {
-      roleCode: 1,
-      societyId: null,
-      societyName: null,
-      institutionId: null,
-      ownersBlocked: false,
-      staffBlocked: false,
-      accessBlocked: false,
-    };
     const consoleView = await build([sa, owner]).service.me(
       principal({ clientType: 'console', roleCode: 1 }),
     );
     expect(consoleView.contexts).toEqual([
       { roleCode: 1, societyId: null, societyName: null, isBlocked: false },
     ]);
-    const none = await build([owner]).service.me(principal({ clientType: 'console', roleCode: 1 }));
-    expect(none.contexts).toEqual([]);
+  });
+
+  it('lists a school session on the web the same contexts as on the phone', async () => {
+    const t = build([sa, owner, admin]);
+    const web = await t.service.me(
+      principal({ clientType: 'console', roleCode: 2, societyId: SOCIETY }),
+    );
+    // A grant of role 1 is never offered to a school session: it needs the authenticator.
+    expect(web.contexts.map((context) => context.roleCode)).toEqual([2, 3]);
+    expect(web.session.activeContext).toMatchObject({ roleCode: 2, societyId: SOCIETY });
   });
 
   it('refuses a token whose person no longer exists', async () => {
@@ -199,15 +208,6 @@ describe('ContextService.switchContext', () => {
   });
 
   it('refuses a role without a grant, the Super Admin grant on mobile, and roles 4 and 5 for now', async () => {
-    const sa: Grant = {
-      roleCode: 1,
-      societyId: null,
-      societyName: null,
-      institutionId: null,
-      ownersBlocked: false,
-      staffBlocked: false,
-      accessBlocked: false,
-    };
     const t = build([owner, sa]);
     for (const body of [
       { roleCode: 3, societyId: SOCIETY },
@@ -255,7 +255,17 @@ describe('ContextService.switchContext', () => {
     expect(t.record).not.toHaveBeenCalled();
   });
 
-  it('refuses a console session before it looks at anything else', async () => {
+  it('moves a browser session to another school role and keeps it a browser session', async () => {
+    const t = build([owner, admin]);
+    const result = await t.service.switchContext(
+      principal({ clientType: 'console', roleCode: 2, societyId: SOCIETY }),
+      { roleCode: 3, societyId: OTHER },
+    );
+    const check = await tokens.checkAccessToken(result.accessToken, t.clock.now());
+    expect(check).toMatchObject({ claims: { roleCode: 3, clientType: 'console' } });
+  });
+
+  it('refuses a Super Admin session before it looks at anything else', async () => {
     const t = build([owner]);
     const error = await fail(
       t.service.switchContext(principal({ clientType: 'console', roleCode: 1 }), {

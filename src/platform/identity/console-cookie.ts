@@ -3,10 +3,10 @@ import { API_PREFIX } from '../../bootstrap/routes.js';
 import { AppException } from '../../common/http/app-exception.js';
 import { ErrorCode } from '../../common/http/error-codes.js';
 
-/** The console's refresh token, kept as a cookie script cannot read (API design 6.1). */
+/** A browser's refresh token, console or school web, kept as a cookie script cannot read (API design 6.1). */
 export const REFRESH_COOKIE = 'bnx_refresh';
 
-/** The header the console adds to refresh and logout; a cross-site form cannot send it (API design 6.1). */
+/** The header the website adds to refresh and logout; a cross-site form cannot send it (API design 6.1). */
 const CONSOLE_HEADER = 'x-requested-with';
 const CONSOLE_HEADER_VALUE = 'bravynix-console';
 

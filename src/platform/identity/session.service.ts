@@ -6,7 +6,13 @@ import { newId } from '../../common/ids/ids.js';
 import { Clock } from '../../common/time/clock.js';
 import { AuditOutcome, AuditService } from '../audit/index.js';
 import { DatabaseService, type Tx } from '../database/index.js';
-import { AuthCode, ClientType, SessionEndReason, endReasonName } from './auth-codes.js';
+import {
+  AuthCode,
+  ClientType,
+  SessionEndReason,
+  endReasonName,
+  sessionChannel,
+} from './auth-codes.js';
 import type { RefreshCookie } from './console-cookie.js';
 import { endIfNoLongerAllowed, MOBILE_SESSION_MS } from './session-rules.js';
 import { PublicCallLimiter } from './public-call-limiter.js';
@@ -15,14 +21,14 @@ import { SessionRepository, type SessionRow } from './session.repository.js';
 import { secondsUntil } from './time-rules.js';
 import { TokenService } from './token.service.js';
 
-/** Where a refresh token came from: the body (mobile app) or the cookie (console). */
+/** Where a refresh token came from: the body (mobile app) or the cookie (a browser). */
 export type RefreshChannel = 'mobile' | 'console';
 
 export interface RefreshResult {
   accessToken: string;
   accessTokenExpiresAt: string;
   refreshToken: string;
-  /** What the console gets instead of `refreshToken` in its body. */
+  /** What a browser gets instead of `refreshToken` in its body. */
   refreshCookie: RefreshCookie;
 }
 
@@ -108,12 +114,12 @@ export class SessionService {
         entityType: 'user',
         entityId: session.userId,
         actor: { userId: session.userId, roleCode: session.activeRoleCode, displayName: null },
-        after: { channel: session.clientType === ClientType.Mobile ? 'mobile' : 'console' },
+        after: { channel: sessionChannel(session.clientType, session.activeRoleCode) },
       });
       return refused(HttpStatus.UNAUTHORIZED, AuthCode.REFRESH_TOKEN_REUSED);
     }
 
-    // A console token works only from the cookie and a mobile token only from the body.
+    // A browser token works only from the cookie and a mobile token only from the body.
     const mobile = session.clientType === ClientType.Mobile;
     if (mobile !== (channel === 'mobile')) {
       return refused(HttpStatus.UNAUTHORIZED, AuthCode.REFRESH_TOKEN_INVALID);
@@ -130,7 +136,7 @@ export class SessionService {
     const lost = await endIfNoLongerAllowed(this.sessions, tx, session, now);
     if (lost !== null) return sessionEnded(lost);
 
-    // A mobile session moves 30 days on from now; a console session keeps its 12 hours from sign-in.
+    // A mobile session moves 30 days on from now; a browser session keeps its 12 hours from sign-in.
     const expiresAt = mobile
       ? new Date(now.getTime() + MOBILE_SESSION_MS)
       : (session.absoluteExpiresAt ?? session.idleExpiresAt);

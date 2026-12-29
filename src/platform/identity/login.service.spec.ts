@@ -7,7 +7,7 @@ import { AccountStatus, ClientType } from './auth-codes.js';
 import { BackgroundMailer } from './background-mailer.js';
 import type { IdentityRepository, LiveChallenge, LoginUser } from './identity.repository.js';
 import { LoginService, type VerifyRequest } from './login.service.js';
-import type { LoginResult } from './login-result.js';
+import type { LoginResult, SignedIn } from './login-result.js';
 import type { MfaService } from './mfa.service.js';
 import { OtpHasher } from './otp-hasher.js';
 import type { PublicCallLimiter } from './public-call-limiter.js';
@@ -89,13 +89,13 @@ function build(
 }
 
 /** A verify that must end in a session, not in the authenticator step. */
-const signedIn = async (
-  promise: Promise<LoginResult | { mfaRequired: true }>,
-): Promise<LoginResult> => {
-  const result = await promise;
-  if ('mfaRequired' in result) throw new Error('expected a session');
-  return result;
+const session = async (promise: Promise<SignedIn | { mfaRequired: true }>): Promise<SignedIn> => {
+  const outcome = await promise;
+  if ('mfaRequired' in outcome) throw new Error('expected a session');
+  return outcome;
 };
+const signedIn = async (promise: Promise<SignedIn | { mfaRequired: true }>): Promise<LoginResult> =>
+  (await session(promise)).result;
 
 const live = (attemptCount = 0, code: string | null = CODE, id = 'c1'): LiveChallenge => ({
   id,
@@ -119,6 +119,27 @@ const owner: Grant = {
   staffBlocked: false,
   accessBlocked: false,
 };
+const teaching: Grant = {
+  roleCode: 4,
+  societyId: 'soc-1',
+  societyName: 'North Trust',
+  institutionId: 'ins-1',
+  ownersBlocked: false,
+  staffBlocked: false,
+  accessBlocked: false,
+};
+const superAdmin: Grant = {
+  roleCode: 1,
+  societyId: null,
+  societyName: null,
+  institutionId: null,
+  ownersBlocked: false,
+  staffBlocked: false,
+  accessBlocked: false,
+};
+/** A browser names no device. */
+const browser = (patch: Partial<VerifyRequest> = {}): VerifyRequest =>
+  request({ clientType: ClientType.Console, device: undefined, ...patch });
 const fail = async (promise: Promise<unknown>) =>
   (await promise.then(
     () => undefined,
@@ -163,6 +184,7 @@ describe('LoginService.verify', () => {
       expect.anything(),
       expect.objectContaining({
         clientType: 1,
+        absoluteExpiresAt: null,
         activeRoleCode: 2,
         activeSocietyId: 'soc-1',
         ip: '203.0.113.9',
@@ -185,7 +207,9 @@ describe('LoginService.verify', () => {
 
   it('stores only the hash of the refresh token it returns', async () => {
     const t = build({ user: user(), live: [live()], grants: [owner] });
-    const result = await signedIn(t.service.verify(request()));
+    const { result, refreshCookie } = await session(t.service.verify(request()));
+    // The phone keeps its token itself: no cookie.
+    expect(refreshCookie).toBeNull();
     const stored = t.sessions.insertRefreshToken.mock.calls[0]![1];
     expect(stored.hmac.equals(t.tokens.refreshTokenHmac(result.refreshToken!))).toBe(true);
     expect(JSON.stringify(stored)).not.toContain(result.refreshToken!);
@@ -213,21 +237,7 @@ describe('LoginService.verify', () => {
     expect(several.userType).toBeNull();
     expect(several.contexts).toHaveLength(2);
 
-    const sa = build({
-      user: user(),
-      live: [live()],
-      grants: [
-        {
-          roleCode: 1,
-          societyId: null,
-          societyName: null,
-          institutionId: null,
-          ownersBlocked: false,
-          staffBlocked: false,
-          accessBlocked: false,
-        },
-      ],
-    });
+    const sa = build({ user: user(), live: [live()], grants: [superAdmin] });
     const onlyConsole = await signedIn(sa.service.verify(request()));
     expect(onlyConsole.contexts).toEqual([]);
     expect(onlyConsole.session.activeContext).toBeNull();
@@ -420,65 +430,101 @@ describe('LoginService.verify', () => {
     expect(t.sessions.createSession).not.toHaveBeenCalled();
   });
 
-  it('refuses the console to anyone but a Super Admin, and gives a Super Admin the authenticator step', async () => {
-    const consoleRequest = request({ clientType: ClientType.Console, device: undefined });
-    const teacher = build({ user: user(), live: [live()], grants: [owner] });
-    expect(await fail(teacher.service.verify(consoleRequest))).toMatchObject({
-      status: 403,
-      code: 'CONSOLE_NOT_ALLOWED',
-    });
-    expect(teacher.identity.consumeChallenge).toHaveBeenCalledOnce();
+  it('gives a Super Admin on a browser the authenticator step, whatever other roles they hold', async () => {
+    for (const grants of [[superAdmin], [superAdmin, teaching]]) {
+      const admin = build({ user: user(), live: [live()], grants });
+      expect(await admin.service.verify(browser())).toEqual({
+        mfaRequired: true,
+        mfaToken: 'mfa_x',
+        mfaEnrolled: false,
+      });
+      // The email code is spent, the token carries on, and no session or refresh token exists yet.
+      expect(admin.identity.consumeChallenge).toHaveBeenCalledOnce();
+      expect(admin.begin).toHaveBeenCalledOnce();
+      expect(admin.sessions.createSession).not.toHaveBeenCalled();
+      expect(admin.sessions.insertRefreshToken).not.toHaveBeenCalled();
+    }
+  });
 
-    const admin = build({
-      user: user(),
-      live: [live()],
-      grants: [
-        {
-          roleCode: 1,
-          societyId: null,
-          societyName: null,
-          institutionId: null,
-          ownersBlocked: false,
-          staffBlocked: false,
-          accessBlocked: false,
-        },
-      ],
-    });
-    expect(await admin.service.verify(consoleRequest)).toEqual({
-      mfaRequired: true,
-      mfaToken: 'mfa_x',
-      mfaEnrolled: false,
-    });
-    // The email code is spent, the token carries on, and no session or refresh token exists yet.
-    expect(admin.identity.consumeChallenge).toHaveBeenCalledOnce();
-    expect(admin.begin).toHaveBeenCalledOnce();
-
-    // A Super Admin whose console is locked gets no token; the email code is still spent.
+  it('gives a Super Admin whose console is locked no token, and still spends the email code', async () => {
+    const now = new FixedClock().now();
     const locked = build({
       user: user(),
       live: [live()],
-      grants: [
-        {
-          roleCode: 1,
-          societyId: null,
-          societyName: null,
-          institutionId: null,
-          ownersBlocked: false,
-          staffBlocked: false,
-          accessBlocked: false,
-        },
-      ],
-      mfaLock: new Date(admin.clock.now().getTime() + 7200_000),
+      grants: [superAdmin],
+      mfaLock: new Date(now.getTime() + 7200_000),
     });
-    expect(await fail(locked.service.verify(consoleRequest))).toMatchObject({
+    expect(await fail(locked.service.verify(browser()))).toMatchObject({
       status: 423,
       code: 'AUTH_LOCKED',
       options: { retryAfterSeconds: 7200 },
     });
     expect(locked.begin).not.toHaveBeenCalled();
     expect(locked.identity.consumeChallenge).toHaveBeenCalledOnce();
-    expect(admin.sessions.createSession).not.toHaveBeenCalled();
-    expect(admin.sessions.insertRefreshToken).not.toHaveBeenCalled();
+  });
+
+  it('signs a school user in on a browser for 12 hours, with the refresh token for a cookie only', async () => {
+    const t = build({ user: user(), live: [live()], grants: [teaching] });
+    const { result, refreshCookie } = await session(t.service.verify(browser()));
+    const ends = new Date(t.clock.now().getTime() + 12 * 3600_000);
+
+    expect(result).toMatchObject({
+      userType: 4,
+      refreshToken: null,
+      session: { activeContext: { roleCode: 4, societyId: 'soc-1' } },
+    });
+    expect(refreshCookie).toEqual({ value: expect.any(String), maxAgeSeconds: 12 * 3600 });
+    expect(t.begin).not.toHaveBeenCalled();
+    expect(t.identity.recordLogin).toHaveBeenCalledOnce();
+    expect(t.sessions.createSession).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        clientType: 2,
+        activeRoleCode: 4,
+        idleExpiresAt: ends,
+        absoluteExpiresAt: ends,
+        deviceLabel: null,
+      }),
+    );
+    const stored = t.sessions.insertRefreshToken.mock.calls[0]![1];
+    expect(stored.expiresAt).toEqual(ends);
+    expect(stored.hmac.equals(t.tokens.refreshTokenHmac(refreshCookie!.value))).toBe(true);
+    const check = await t.tokens.checkAccessToken(result.accessToken, t.clock.now());
+    expect(check).toMatchObject({
+      status: 'valid',
+      claims: { roleCode: 4, clientType: 'console' },
+    });
+    expect(t.record).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ action: 'auth.login', after: { channel: 'web' } }),
+    );
+  });
+
+  it('leaves the role to choose on a browser too, and takes no device name from it', async () => {
+    const t = build({ user: user(), live: [live()], grants: [owner, teaching] });
+    // The body of a browser sign-in is not validated for a device, so whatever it carries is ignored.
+    const { result } = await session(
+      t.service.verify(browser({ device: { platform: 1, appVersion: '1', label: 'Not a phone' } })),
+    );
+    expect(result.session.activeContext).toBeNull();
+    expect(result.contexts.map((context) => context.roleCode)).toEqual([2, 4]);
+    expect(t.sessions.createSession).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ activeRoleCode: null, activeSocietyId: null, deviceLabel: null }),
+    );
+  });
+
+  it('refuses a Blocked account on a browser as on the phone, with no session', async () => {
+    const t = build({
+      user: user({ accountStatus: AccountStatus.Blocked }),
+      live: [live()],
+      grants: [teaching],
+    });
+    expect(await fail(t.service.verify(browser()))).toMatchObject({
+      status: 403,
+      code: 'ACCOUNT_BLOCKED',
+    });
+    expect(t.sessions.createSession).not.toHaveBeenCalled();
   });
 
   it('stops at the per-IP limit before touching the database', async () => {

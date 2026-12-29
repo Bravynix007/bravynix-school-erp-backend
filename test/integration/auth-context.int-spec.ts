@@ -207,7 +207,7 @@ describe('AUTH-06 switch context, ME-01 and ME-02', () => {
         userTypeName: 'super_admin',
         contexts: [{ roleCode: 1, societyId: null }],
       });
-      // The console has one context; switching is for the mobile app.
+      // A Super Admin session has one context and never switches.
       await switchTo(signed.token, { roleCode: 2, societyId: societyA.id }).expect(403);
     });
 

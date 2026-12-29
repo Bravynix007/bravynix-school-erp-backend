@@ -41,6 +41,27 @@ export async function signInMobile(t: TestApp, email: string, ip?: string): Prom
   return res.body.data as LoginData;
 }
 
+/**
+ * Signs a school user in on the web: the same email code, `clientType` 2 and no device. Returns the login data and the
+ * `name=value` of the refresh cookie, as the browser sends it back.
+ */
+export async function signInWeb(
+  t: TestApp,
+  email: string,
+): Promise<{ login: LoginData; cookie: string }> {
+  const http = t.app.getHttpServer();
+  await request(http).post('/v1/auth/otp').send({ email, clientType: 2 }).expect(202);
+  await t.app.get(OtpService).flush();
+  const code = t.email.latest(email, 'otp')!.variables!.code as string;
+  const res = await request(http)
+    .post('/v1/auth/otp/verify')
+    .send({ email, code, clientType: 2 })
+    .expect(200);
+  t.clock.advance(61_000);
+  const [setCookie] = res.headers['set-cookie'] as unknown as string[];
+  return { login: res.body.data as LoginData, cookie: setCookie!.split(';')[0]! };
+}
+
 /** Signs in and chooses a context; returns the access token for it. */
 export async function signInAs(
   t: TestApp,

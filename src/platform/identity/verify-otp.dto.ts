@@ -53,7 +53,7 @@ export class VerifyOtpDto {
   @Matches(/^\d{6}$/)
   code!: string;
 
-  @ApiProperty({ enum: [1, 2], description: '1 Mobile app, 2 Console' })
+  @ApiProperty({ enum: [1, 2], description: '1 Mobile app, 2 Browser (console and school web)' })
   @IsInt()
   @IsIn([ClientType.Mobile, ClientType.Console])
   clientType!: ClientType;

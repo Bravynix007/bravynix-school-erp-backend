@@ -1,7 +1,8 @@
 # BravyNix School ERP — Backend
 
 The API (and, later, the background worker) for BravyNix School ERP: one modular
-NestJS codebase on PostgreSQL, serving the Flutter app and the Super Admin console.
+NestJS codebase on PostgreSQL, serving the Flutter app and the website (the Super Admin console and the schools' web
+version).
 
 The design documents are the source of truth: PRD, System design (SDD), Database
 design (DDD) and API design, kept in the project's `docs/` folder. Section numbers in
