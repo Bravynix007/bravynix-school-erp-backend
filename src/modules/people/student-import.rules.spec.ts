@@ -57,11 +57,9 @@ describe('checkStudentRow', () => {
     expect(checkStudentRow(typed, index)).toMatchObject({ item: { sectionId: 'section-2' } });
   });
 
-  it('leaves the email empty when the cell is empty, and a guardian with one name has no last name', () => {
-    const cells = withCell(4, 'Meera').map((c, i) => (i === 6 ? '' : c));
-    const found = checkStudentRow(cells, index);
-    expect(found).toMatchObject({
-      item: { guardian: { firstName: 'Meera', lastName: null, email: null } },
+  it('gives a guardian with one name no last name', () => {
+    expect(checkStudentRow(withCell(4, 'Meera'), index)).toMatchObject({
+      item: { guardian: { firstName: 'Meera', lastName: null } },
     });
   });
 
@@ -80,6 +78,7 @@ describe('checkStudentRow', () => {
     ['a section the class does not have', 3, 'Z', "'Z' is not a recognized section of class '9th'"],
     ['a missing guardian name', 4, '', 'GuardianName is required'],
     ['a missing guardian phone', 5, '', 'GuardianPhone is required'],
+    ['a missing guardian email', 6, '', 'GuardianEmail is required'],
     ['a phone of letters', 5, 'call me', 'GuardianPhone is not a valid phone number'],
     ['a phone of 5 digits', 5, '12345', 'GuardianPhone is not a valid phone number'],
     [
@@ -121,7 +120,8 @@ describe('checkStudentRow', () => {
     ['Class', 2, '10th', 'Write one of: 9th, Nursery.'],
     ['Section', 3, 'Z', 'Write one of: A, B.'],
     ['GuardianPhone', 5, '12', 'Write the 10-digit mobile number, such as 9876543210.'],
-    ['GuardianEmail', 6, 'x@', 'Write it like name@example.com, or leave it empty.'],
+    ['GuardianEmail', 6, '', 'Write the email this person will sign in with.'],
+    ['GuardianEmail', 6, 'x@', 'Write it like name@example.com.'],
   ])('names the column %s and how to fix it', (column, position, value, fix) => {
     expect(problemOf(withCell(position, value))).toMatchObject({ column, fix });
   });

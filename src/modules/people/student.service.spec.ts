@@ -489,26 +489,37 @@ describe('StudentService', () => {
       expect(created.data).toMatchObject({ firstName: 'Diya', guardians: [expect.anything()] });
     });
 
-    it('starts the class and the section on the admission date, and keeps a guardian without an email loginless and unmailed', async () => {
+    it('starts the class and the section on the admission date, and keeps a second guardian without an email loginless and unmailed', async () => {
       const t = build();
       await t.service.create(
         owner,
         body({
           admissionDate: '2026-06-01',
-          guardians: [
-            guardianBody({ email: undefined }),
-            guardianBody({ isPrimary: false, email: null }),
-          ],
+          guardians: [guardianBody(), guardianBody({ isPrimary: false, email: null })],
         }),
       );
       expect(t.insertEnrolment.mock.calls[0]![1].enrolled_date).toBe('2026-06-01');
       expect(t.insertPlacement.mock.calls[0]![1].start_date).toBe('2026-06-01');
-      expect(t.linkGuardian).not.toHaveBeenCalled();
+      expect(t.linkGuardian).toHaveBeenCalledTimes(1);
       expect(t.insertGuardians.mock.calls[0]![1]).toEqual([
-        expect.objectContaining({ user_id: null, email: null }),
+        expect.objectContaining({ email: 'ravi@example.com' }),
         expect.objectContaining({ user_id: null, email: null }),
       ]);
-      expect(t.welcomeAs).not.toHaveBeenCalled();
+      expect(t.welcomeAs).toHaveBeenCalledTimes(1);
+    });
+
+    it('refuses a primary guardian without an email before it opens a transaction', async () => {
+      const t = build();
+      expect(
+        await fail(
+          t.service.create(owner, body({ guardians: [guardianBody({ email: undefined })] })),
+        ),
+      ).toMatchObject({
+        status: 400,
+        code: 'VALIDATION_FAILED',
+        fields: [{ field: 'guardians[0].email', code: 'REQUIRED' }],
+      });
+      expect(t.transaction).not.toHaveBeenCalled();
     });
 
     it('mails every guardian who has an email, once each', async () => {

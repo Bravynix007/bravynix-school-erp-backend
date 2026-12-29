@@ -74,7 +74,7 @@ class GuardianOptionalChangesDto {
     maxLength: 254,
     nullable: true,
     description:
-      'The login. An email that belongs to no person changes the person’s own email when this link is all they hold, else it makes a new person; an email that belongs to a person moves the link to them; `null` takes the login away',
+      'The login. An email that belongs to no person changes the person’s own email when this link is all they hold, else it makes a new person; an email that belongs to a person moves the link to them; `null` takes the login away. The primary guardian always has one',
   })
   @IsOptional()
   @IsEmail()

@@ -30,6 +30,21 @@ const refusal = async (work: Promise<unknown>) => {
   throw new Error('expected a refusal');
 };
 
+/** The fields a 400 names. */
+const fieldsRefused = async (work: Promise<unknown>) => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof AppException) {
+      return (error.options.errors ?? []).map(({ field, code }) => ({ field, code }));
+    }
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+const emailRequired = [{ field: 'email', code: 'REQUIRED' }];
+
 const student = (overrides: Partial<StudentRow> = {}): StudentRow =>
   ({
     id: 'student-1',
@@ -317,6 +332,20 @@ describe('GuardianService.add (GDN-02)', () => {
     const other = build();
     await other.service.add(admin, 'student-1', newGuardian({ isPrimary: false }));
     expect(other.primaryOf).not.toHaveBeenCalled();
+  });
+
+  it('wants an email for a guardian added as the primary, before anything is read, and takes the primary with one', async () => {
+    const t = build();
+    for (const email of [null, undefined]) {
+      expect(
+        await fieldsRefused(
+          t.service.add(admin, 'student-1', newGuardian({ isPrimary: true, email })),
+        ),
+      ).toEqual(emailRequired);
+    }
+    expect(t.transaction).not.toHaveBeenCalled();
+    await t.service.add(admin, 'student-1', newGuardian({ isPrimary: true }));
+    expect(t.insertGuardians).toHaveBeenCalledTimes(1);
   });
 
   it('is 422 GUARDIAN_LIMIT_REACHED for a sixth guardian, before any account is made', async () => {
@@ -646,6 +675,48 @@ describe('GuardianService.update (GDN-03)', () => {
         after: { outcome: 'unlinked', sessionsEnded: 2, personId: null },
       });
       expect(t.announceGuardianRemoved).toHaveBeenCalledWith('ravi@example.com');
+    });
+
+    it('never leaves the primary without an email: null is refused and no session ends', async () => {
+      const t = build({ current: primary });
+      expect(
+        await fieldsRefused(t.service.update(admin, primary.id, edit({ email: null }))),
+      ).toEqual(emailRequired);
+      expect(t.update).not.toHaveBeenCalled();
+      expect(t.endParentSessionsIfLast).not.toHaveBeenCalled();
+      expect(t.announceGuardianRemoved).not.toHaveBeenCalled();
+    });
+
+    it('asks a guardian without an email for one before they become the primary', async () => {
+      const t = build({ current: guardian({ user_id: null, email: null }) });
+      expect(
+        await fieldsRefused(t.service.update(admin, 'guardian-1', edit({ isPrimary: true }))),
+      ).toEqual(emailRequired);
+      expect(t.update).not.toHaveBeenCalled();
+      await t.service.update(
+        admin,
+        'guardian-1',
+        edit({ isPrimary: true, email: 'new@example.com' }),
+      );
+      expect(t.linkGuardian).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks a primary saved without an email for one at their next edit', async () => {
+      const t = build({ current: guardian({ user_id: null, email: null, is_primary: true }) });
+      expect(
+        await fieldsRefused(
+          t.service.update(admin, 'guardian-1', edit({ occupation: 'Engineer' })),
+        ),
+      ).toEqual(emailRequired);
+      await t.service.update(
+        admin,
+        'guardian-1',
+        edit({ occupation: 'Engineer', email: 'new@example.com' }),
+      );
+      expect(t.update.mock.calls[0]![2]).toMatchObject({
+        occupation: 'Engineer',
+        email: 'new@example.com',
+      });
     });
 
     it('does nothing for null on a guardian who has no login', async () => {

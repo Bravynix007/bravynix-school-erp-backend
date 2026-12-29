@@ -53,14 +53,33 @@ export function requireValidDates(input: StudentDatesInput, today: string): void
 }
 
 /**
- * 400 `INVALID_VALUE` on every field that breaks a rule, in the order of the form: the dates as above, and no two
- * guardians share an email (one email is one person, so the second would be the same login twice). Then 422
- * `PRIMARY_GUARDIAN_REQUIRED` unless exactly one guardian is primary. Dates are `YYYY-MM-DD`, so they compare as text.
+ * The primary guardian's email is the login a student always has (owner decision, 29 Dec 2026), so a primary without one
+ * is `REQUIRED` on `field`. The other guardians may be contacts alone.
+ */
+function loginEmailProblems(
+  guardian: Pick<GuardianDto, 'isPrimary' | 'email'>,
+  field: string,
+): FieldError[] {
+  return guardian.isPrimary && !guardian.email ? [fieldError(field, FieldErrorCode.REQUIRED)] : [];
+}
+
+/** 400 on `email` for a guardian who would be the primary without one (GDN-02, GDN-03). */
+export function requireLoginEmail(guardian: Pick<GuardianDto, 'isPrimary' | 'email'>): void {
+  const problems = loginEmailProblems(guardian, 'email');
+  if (problems.length > 0) throw AppException.validation(problems);
+}
+
+/**
+ * 400 on every field that breaks a rule, in the order of the form: the dates as above (`INVALID_VALUE`), a primary
+ * guardian without an email (`REQUIRED`), and two guardians who share an email (`INVALID_VALUE`: one email is one person,
+ * so the second would be the same login twice). Then 422 `PRIMARY_GUARDIAN_REQUIRED` unless exactly one guardian is
+ * primary. Dates are `YYYY-MM-DD`, so they compare as text.
  */
 export function requireValidStudent(input: StudentRuleInput, today: string): void {
   const problems = dateProblems(input, today);
   const seen = new Set<string>();
   input.guardians.forEach((guardian, index) => {
+    problems.push(...loginEmailProblems(guardian, `guardians[${index}].email`));
     const email = guardian.email?.toLowerCase();
     if (email === undefined) return;
     if (seen.has(email))

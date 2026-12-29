@@ -11,7 +11,8 @@ import {
   studentAuditView,
 } from './student.rules.js';
 
-const primary = { isPrimary: true, email: null };
+const primary = { isPrimary: true, email: 'ravi@example.com' };
+const secondPrimary = { isPrimary: true, email: 'meena@example.com' };
 const other = { isPrimary: false, email: null };
 
 const refusal = (input: Parameters<typeof requireValidStudent>[0]) => {
@@ -86,7 +87,18 @@ describe('requireValidStudent', () => {
     });
   });
 
-  it.each([[[]], [[other]], [[primary, primary]], [[primary, other, primary]]])(
+  it('wants an email for the primary guardian, on that guardian, and for no other', () => {
+    expect(refusal({ guardians: [primary, other, { isPrimary: false }] })).toBeNull();
+    for (const without of [{ isPrimary: true }, { isPrimary: true, email: null }]) {
+      expect(refusal({ guardians: [other, without] })).toMatchObject({
+        status: 400,
+        code: 'VALIDATION_FAILED',
+        fields: [{ field: 'guardians[1].email', code: 'REQUIRED' }],
+      });
+    }
+  });
+
+  it.each([[[]], [[other]], [[primary, secondPrimary]], [[primary, other, secondPrimary]]])(
     'wants exactly one primary guardian: 422 PRIMARY_GUARDIAN_REQUIRED for %j',
     (guardians) => {
       expect(refusal({ guardians })).toMatchObject({
