@@ -423,7 +423,7 @@ describe('the parent signs in and reads their own child', () => {
           firstName: 'Meena',
           relation: 2,
           phone: { countryCode: '91', number: '9845012399' },
-          email: 'meena.second@parents.test',
+          email: mail(),
           isPrimary: true,
           isEmergencyContact: false,
         }),

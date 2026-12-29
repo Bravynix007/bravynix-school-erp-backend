@@ -1,6 +1,6 @@
 import type { OpenSection } from '../academic-setup/index.js';
 import type { RowProblem } from './import.rules.js';
-import { checkStudentRow, SectionIndex } from './student-import.rules.js';
+import { checkStudentRow, SectionIndex, STUDENT_SAMPLE } from './student-import.rules.js';
 
 const section = (className: string, sectionName: string, n: number): OpenSection => ({
   sectionId: `section-${n}`,
@@ -169,5 +169,14 @@ describe('checkStudentRow', () => {
     ['the roll number', 1, ''],
   ])('holds no roll number when %s is wrong', (_name, position, value) => {
     expect(checkStudentRow(withCell(position, value), index).uniques).toEqual([]);
+  });
+});
+
+describe('STUDENT_SAMPLE', () => {
+  it('has only rows the upload takes, in a school with its class and section', () => {
+    const school = new SectionIndex([section('5th', 'A', 1)]);
+    for (const row of STUDENT_SAMPLE) {
+      expect(checkStudentRow(row.split(','), school)).toHaveProperty('item');
+    }
   });
 });
