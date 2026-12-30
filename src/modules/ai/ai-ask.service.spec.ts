@@ -9,6 +9,7 @@ import type { ChildContexts, InstitutionDirectory } from '../../platform/tenancy
 import type { AiChatRepository } from './ai-chat.repository.js';
 import { AiAskService, AiCancelled, type PreparedQuestion } from './ai-ask.service.js';
 import type { AiSettingsRepository } from './ai-settings.repository.js';
+import { AiBlocked } from './ai-model.js';
 import { FakeAiModel } from './fake-ai-model.js';
 import type { ChildSummaryService } from './child-summary.service.js';
 
@@ -260,6 +261,60 @@ describe('AiAskService.answer', () => {
     expect(done.answer.content).toBe('A roti in two.\n\nWhat is one piece called?');
     const [, rows] = insertPair.mock.calls[0] as unknown as [unknown, { parts?: string }[]];
     expect(rows.map((row) => row.parts)).toEqual([undefined, JSON.stringify(parts)]);
+  });
+
+  it('tells where to turn when the provider blocks before anything has reached the phone', async () => {
+    const { service, model, insertPair, recordCall } = build();
+    // The model had begun a part, which was still being collected.
+    vi.spyOn(model, 'stream').mockImplementation(async (_request, onText) => {
+      onText('@example\nA sto');
+      throw new AiBlocked('Call 14416 now.', 90, 3);
+    });
+    const sent: unknown[] = [];
+    const done = await service.answer(
+      await prepared(service),
+      new AbortController().signal,
+      (text) => sent.push(text),
+      (part) => sent.push(part),
+    );
+    expect(sent.join('')).toBe('Call 14416 now.');
+    expect(done.answer).toMatchObject({ content: 'Call 14416 now.', parts: null });
+    expect(insertPair).toHaveBeenCalledTimes(1);
+    expect(recordCall).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ outcome: 1, inputTokens: 90, outputTokens: 3 }),
+    );
+  });
+
+  it('fails, and adds no helplines, when the provider blocks an answer part way', async () => {
+    const { service, model, insertPair } = build();
+    vi.spyOn(model, 'stream').mockImplementation(async (_request, onText) => {
+      onText('Half an answer ');
+      throw new AiBlocked('Call 14416 now.', 90, 3);
+    });
+    const sent: string[] = [];
+    const error = await refusal(
+      service.answer(
+        await prepared(service),
+        new AbortController().signal,
+        (text) => sent.push(text),
+        noop,
+      ),
+    );
+    expect(error.code).toBe('AI_UNAVAILABLE');
+    expect(sent).toEqual(['Half an answer ']);
+    expect(insertPair).not.toHaveBeenCalled();
+  });
+
+  it('leaves out a picture the model’s token limit cut off', async () => {
+    const { service, model } = build();
+    vi.spyOn(model, 'stream').mockImplementation(async (_request, onText) => {
+      const text = '@example\nA line.\n@picture number_line\nfrom: 0\nto: 10\nstep: 1';
+      onText(text);
+      return { text, inputTokens: 1, outputTokens: 2048, cut: true };
+    });
+    const done = await answerOne({ service } as ReturnType<typeof build>);
+    expect(done.answer.parts).toEqual([{ type: 'example', text: 'A line.' }]);
   });
 
   it('turns a provider failure into AI_UNAVAILABLE: logged as failed, nothing stored', async () => {

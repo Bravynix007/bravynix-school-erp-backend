@@ -160,9 +160,18 @@ describe('the assistant’s prompt: teaching in parts', () => {
     expect(language).toContain('SPOKEN and alt too');
   });
 
-  it('knows what the buttons under an answer ask', () => {
+  it('knows what the buttons under an answer ask, and that an answer to a question to try is learning', () => {
     const prompt = systemPrompt('x');
     expect(prompt).toContain('"Explain more simply", "Show an example" or "Quiz me"');
+    expect(prompt).toContain(
+      'When the student answers a @turn question, that too is a learning question',
+    );
+  });
+
+  it('asks for an everyday example from a child’s life in India', () => {
+    const teaching = rules.find((line) => line.startsWith('6. '));
+    expect(teaching).toContain('an everyday example from a child’s life in India');
+    expect(rules.find((line) => line.startsWith('@example,'))).toContain('in India');
   });
 
   it('gives an example the answer reader reads as parts, with every picture kind it can draw', () => {

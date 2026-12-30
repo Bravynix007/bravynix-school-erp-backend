@@ -1,7 +1,7 @@
 import { googleAI } from '@genkit-ai/google-genai';
 import { GenerationBlockedError, GenkitError, genkit, type Genkit } from 'genkit';
 import type { GenerationUsage } from 'genkit/model';
-import { AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
+import { AiBlocked, AiModel, type AiModelAnswer, type AiModelRequest } from './ai-model.js';
 import { blockedAnswerFor } from './ai-prompt.js';
 
 /**
@@ -13,7 +13,7 @@ const MAX_OUTPUT_TOKENS = 2048;
 /**
  * A children's app does not leave this to the provider's defaults. Sexual content is blocked at the lowest level; the
  * others at the middle one, so a history lesson about a war or a riot is still answered. A question or an answer the
- * provider blocks gets `BLOCKED_ANSWER` in the language of the question, because the person may be asking for help.
+ * provider blocks carries `BLOCKED_ANSWER` in the language of the question, because the person may be asking for help.
  */
 const SAFETY_SETTINGS = [
   { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_LOW_AND_ABOVE' },
@@ -91,25 +91,19 @@ export class GenkitGeminiModel extends AiModel {
     });
     // When the stream throws first, the response rejects with it and nobody awaits it: that is not a second failure.
     response.catch(() => undefined);
-    let shown = false;
     try {
       for await (const chunk of stream) {
-        if (chunk.text) {
-          shown = true;
-          onText(chunk.text);
-        }
+        if (chunk.text) onText(chunk.text);
       }
       const done = await response;
-      return { text: done.text, ...tokensOf(done.usage) };
+      return { text: done.text, cut: done.finishReason === 'length', ...tokensOf(done.usage) };
     } catch (error) {
-      // The library throws when the provider blocks a question or an answer. Nothing shown yet: the person is told
-      // where to turn. Part of an answer shown: that is a failure, not a half answer followed by helplines.
-      if (!isBlock(error) || shown) throw error;
-      const blocked = blockedAnswerFor(request.question);
-      onText(blocked);
+      // The library throws when the provider blocks a question or an answer.
+      if (!isBlock(error)) throw error;
       const usage =
         error instanceof GenerationBlockedError ? error.detail.response?.usage : undefined;
-      return { text: blocked, ...tokensOf(usage) };
+      const { inputTokens, outputTokens } = tokensOf(usage);
+      throw new AiBlocked(blockedAnswerFor(request.question), inputTokens, outputTokens);
     }
   }
 }

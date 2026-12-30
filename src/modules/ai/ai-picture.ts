@@ -61,7 +61,9 @@ export function clipped(text: string | undefined, limit: number): string | undef
 
 /** `3`, `0.5` or `3/4`; nothing for anything else. */
 function numberOf(text: string | undefined): number | undefined {
-  const match = /^(-?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/.exec(text?.trim() ?? '');
+  // A model may write the minus sign of print, or a dash, for a hyphen.
+  const written = (text?.trim() ?? '').replace(/^[−–]/, '-');
+  const match = /^(-?\d+(?:\.\d+)?)(?:\s*\/\s*(\d+(?:\.\d+)?))?$/.exec(written);
   if (!match) return undefined;
   const value = Number(match[1]) / (match[2] === undefined ? 1 : Number(match[2]));
   return Number.isFinite(value) && Math.abs(value) <= NUMBER_LIMIT ? value : undefined;

@@ -67,6 +67,7 @@ export class FakeAiModel extends AiModel {
       text,
       inputTokens: Math.ceil(request.system.length / 4),
       outputTokens: Math.ceil(text.length / 4),
+      cut: false,
     };
   }
 }

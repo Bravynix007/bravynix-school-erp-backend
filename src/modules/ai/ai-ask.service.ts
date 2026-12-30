@@ -11,7 +11,7 @@ import { Notifications } from '../../platform/notifications/index.js';
 import { ChildContexts, InstitutionDirectory } from '../../platform/tenancy/index.js';
 import { AnswerStream, type AiAnswerPart } from './ai-answer.js';
 import { capNotice } from './ai-cap.notice.js';
-import { AiModel, type AiHistoryMessage } from './ai-model.js';
+import { AiBlocked, AiModel, type AiHistoryMessage, type AiModelRequest } from './ai-model.js';
 import { AiChatRepository } from './ai-chat.repository.js';
 import { historyOf, PROMPT_VERSION, systemPrompt } from './ai-prompt.js';
 import { AiSettingsRepository } from './ai-settings.repository.js';
@@ -178,7 +178,8 @@ export class AiAskService {
    * each part through `onPart` just before its words (`AnswerStream`). Stores both messages and the call once
    * the answer is complete. `signal` aborts when the phone disconnects: the call to the provider is cancelled, the call
    * is logged as cancelled and the question does not count (`AiCancelled`). A provider error, an empty answer or
-   * more than `AI_TIMEOUT_MS` is `AI_UNAVAILABLE` (503): logged as failed, not counted, nothing stored.
+   * more than `AI_TIMEOUT_MS` is `AI_UNAVAILABLE` (503): logged as failed, not counted, nothing stored. When the provider
+   * blocks for safety before anything has gone to the phone, the answer is where to turn for help.
    */
   async answer(
     prepared: PreparedQuestion,
@@ -187,20 +188,21 @@ export class AiAskService {
     onPart: (part: AiAnswerPart) => void,
   ): Promise<AnsweredQuestion> {
     const limit = AbortSignal.any([signal, AbortSignal.timeout(this.config.env.AI_TIMEOUT_MS)]);
-    const reading = new AnswerStream(onDelta, onPart);
     let tokens = { input: 0, output: 0 };
+    let reading: AnswerStream;
     try {
-      const result = await this.model.stream(
+      const read = await this.read(
         {
           system: prepared.system,
           history: prepared.history,
           question: prepared.question,
           signal: limit,
         },
-        (text) => reading.push(text),
+        onDelta,
+        onPart,
       );
-      reading.end();
-      tokens = { input: result.inputTokens, output: result.outputTokens };
+      reading = read.reading;
+      tokens = read.tokens;
       if (reading.text.trim() === '') throw new Error('The model answered nothing');
     } catch (error) {
       if (signal.aborted) {
@@ -262,6 +264,28 @@ export class AiAskService {
       suggestions: prepared.suggestions,
       remainingToday: remainingQuestions(prepared.dailyLimit, prepared.askedBefore + 1),
     };
+  }
+
+  /** The model's answer, read into its words and parts as it arrives, with the tokens the call used. */
+  private async read(
+    request: AiModelRequest,
+    onDelta: (text: string) => void,
+    onPart: (part: AiAnswerPart) => void,
+  ): Promise<{ reading: AnswerStream; tokens: { input: number; output: number } }> {
+    const reading = new AnswerStream(onDelta, onPart);
+    try {
+      const result = await this.model.stream(request, (text) => reading.push(text));
+      reading.end(result.cut);
+      return { reading, tokens: { input: result.inputTokens, output: result.outputTokens } };
+    } catch (error) {
+      // Blocked with part of an answer on the screen is a failure, not half a lesson followed by helplines. With nothing
+      // shown, whatever the model had begun is left behind and the person is told where to turn.
+      if (!(error instanceof AiBlocked) || reading.started) throw error;
+      const instead = new AnswerStream(onDelta, onPart);
+      instead.push(error.answer);
+      instead.end();
+      return { reading: instead, tokens: { input: error.inputTokens, output: error.outputTokens } };
+    }
   }
 
   /**

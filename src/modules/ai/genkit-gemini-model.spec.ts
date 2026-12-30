@@ -1,5 +1,6 @@
 import { BLOCKED_ANSWER, blockedAnswerFor } from './ai-prompt.js';
 import { GenerationBlockedError } from 'genkit';
+import { AiBlocked } from './ai-model.js';
 import { GenkitGeminiModel } from './genkit-gemini-model.js';
 
 const mocks = vi.hoisted(() => ({
@@ -48,6 +49,12 @@ async function* chunks(...texts: string[]) {
   for (const text of texts) yield { text };
 }
 
+const ask = (question: string, onText: (text: string) => void = () => undefined) =>
+  new GenkitGeminiModel('k', 'gemini-3.5-flash-lite').stream(
+    { system: 's', history: [], question, signal: new AbortController().signal },
+    onText,
+  );
+
 describe('GenkitGeminiModel', () => {
   it('sends the rules, the history and the question to the named model with the abort signal', async () => {
     mocks.generateStream.mockReturnValue({
@@ -74,7 +81,12 @@ describe('GenkitGeminiModel', () => {
       (text) => pieces.push(text),
     );
     expect(pieces).toEqual(['Your ', 'marks are ', 'fine.']);
-    expect(answer).toEqual({ text: 'Your marks are fine.', inputTokens: 120, outputTokens: 6 });
+    expect(answer).toEqual({
+      text: 'Your marks are fine.',
+      cut: false,
+      inputTokens: 120,
+      outputTokens: 6,
+    });
     expect(mocks.generateStream).toHaveBeenCalledWith(
       expect.objectContaining({
         model: 'model:gemini-3.5-flash-lite',
@@ -109,7 +121,7 @@ describe('GenkitGeminiModel', () => {
     const signal = new AbortController().signal;
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
-    ).resolves.toEqual({ text: 'Yes.', inputTokens: 40, outputTokens: 17 });
+    ).resolves.toEqual({ text: 'Yes.', cut: false, inputTokens: 40, outputTokens: 17 });
   });
 
   it('sends no sampling setting, which this model has deprecated', async () => {
@@ -137,69 +149,52 @@ describe('GenkitGeminiModel', () => {
     const signal = new AbortController().signal;
     await expect(
       model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
-    ).resolves.toEqual({ text: '', inputTokens: 0, outputTokens: 0 });
+    ).resolves.toEqual({ text: '', cut: false, inputTokens: 0, outputTokens: 0 });
   });
 
-  it('answers with the safe text, and counts it, when the provider blocks the question or the answer', async () => {
+  it('reports a blocked question or answer with what to tell the person and what it cost', async () => {
     mocks.generateStream.mockReturnValue({
       stream: chunks(),
       response: rejected(blocked({ inputTokens: 90, outputTokens: 0 })),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
-    const signal = new AbortController().signal;
-    const pieces: string[] = [];
-    const answer = await model.stream({ system: 's', history: [], question: 'q', signal }, (text) =>
-      pieces.push(text),
-    );
-    expect(pieces).toEqual([BLOCKED_ANSWER]);
-    expect(answer).toEqual({ text: BLOCKED_ANSWER, inputTokens: 90, outputTokens: 0 });
+    const error = await ask('q').catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AiBlocked);
+    expect(error).toMatchObject({ answer: BLOCKED_ANSWER, inputTokens: 90, outputTokens: 0 });
     expect(BLOCKED_ANSWER).toContain('14416');
   });
 
   it('answers a blocked question in the language it is written in, so a child in distress can read it', async () => {
-    mocks.generateStream.mockReturnValue({
-      stream: chunks(),
-      response: rejected(blocked()),
-    });
-    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
-    const signal = new AbortController().signal;
-    const pieces: string[] = [];
+    mocks.generateStream.mockReturnValue({ stream: chunks(), response: rejected(blocked()) });
     const question = 'मुझे बहुत डर लग रहा है';
-    const answer = await model.stream({ system: 's', history: [], question, signal }, (text) =>
-      pieces.push(text),
-    );
-    expect(pieces).toEqual([blockedAnswerFor(question)]);
-    expect(answer.text).toBe(blockedAnswerFor(question));
-    expect(answer.text).toContain('14416');
-    expect(answer.text).not.toBe(BLOCKED_ANSWER);
+    const error = (await ask(question).catch((caught: unknown) => caught)) as AiBlocked;
+    expect(error.answer).toBe(blockedAnswerFor(question));
+    expect(error.answer).toContain('14416');
+    expect(error.answer).not.toBe(BLOCKED_ANSWER);
   });
 
-  it('does the same when the library throws from the stream itself', async () => {
+  it('does the same when the library throws from the stream itself, also part way', async () => {
     mocks.generateStream.mockReturnValue({
       stream: blockedStream(),
       response: rejected(blocked()),
     });
-    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
-    const signal = new AbortController().signal;
-    await expect(
-      model.stream({ system: 's', history: [], question: 'q', signal }, () => undefined),
-    ).resolves.toEqual({ text: BLOCKED_ANSWER, inputTokens: 0, outputTokens: 0 });
+    await expect(ask('q')).rejects.toBeInstanceOf(AiBlocked);
+    mocks.generateStream.mockReturnValue({ stream: partway(), response: rejected(blocked()) });
+    const pieces: string[] = [];
+    await expect(ask('q', (text) => pieces.push(text))).rejects.toBeInstanceOf(AiBlocked);
+    expect(pieces).toEqual(['Half an answer']);
   });
 
-  it('fails, and does not add the helplines, when the provider stops an answer part way', async () => {
-    mocks.generateStream.mockReturnValue({
-      stream: partway(),
-      response: rejected(blocked()),
-    });
-    const model = new GenkitGeminiModel('k', 'gemini-3.5-flash-lite');
-    const signal = new AbortController().signal;
-    const pieces: string[] = [];
-    await expect(
-      model.stream({ system: 's', history: [], question: 'q', signal }, (text) =>
-        pieces.push(text),
-      ),
-    ).rejects.toBeInstanceOf(GenerationBlockedError);
-    expect(pieces).toEqual(['Half an answer']);
+  it('says when the answer stopped at the limit of output tokens', async () => {
+    for (const [finishReason, cut] of [
+      ['length', true],
+      ['stop', false],
+    ] as const) {
+      mocks.generateStream.mockReturnValue({
+        stream: chunks('Hi'),
+        response: Promise.resolve({ text: 'Hi', finishReason, usage: {} }),
+      });
+      await expect(ask('q')).resolves.toMatchObject({ cut });
+    }
   });
 
   it('does not take any other error for a block', async () => {

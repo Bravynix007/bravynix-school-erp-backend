@@ -173,8 +173,38 @@ describe('the picture of a learning answer', () => {
     expect(drawn('flow', 'item: One', 'item: | no title')).toBeUndefined();
   });
 
+  it('reads a number written with the minus sign of print or a dash', () => {
+    for (const minus of ['−', '–']) {
+      expect(
+        drawn('number_line', `from: ${minus}5`, 'to: 5', 'step: 1', `point: ${minus}2`),
+      ).toMatchObject({ from: -5, points: [{ value: -2 }] });
+    }
+  });
+
+  it('takes no number too large to read on a picture', () => {
+    expect(drawn('rectangle', 'width: 1000000', 'height: 1000000')).toBeDefined();
+    expect(drawn('rectangle', 'width: 1000001', 'height: 1000001')).toBeUndefined();
+    expect(drawn('number_line', 'from: -1000001', 'to: 0', 'step: 1000001')).toBeUndefined();
+  });
+
+  it('draws no number line that marks a point before it, and no fraction of no parts', () => {
+    expect(drawn('number_line', 'from: 1', 'to: 3', 'step: 1', 'point: 0')).toBeUndefined();
+    expect(drawn('fraction', 'parts: 0', 'shaded: 0')).toBeUndefined();
+  });
+
+  it('counts 20 steps of a tenth as 20, whatever the arithmetic makes of them', () => {
+    // (2.3 - 0.3) / 0.1 comes to a hair over 20.
+    expect(drawn('number_line', 'from: 0.3', 'to: 2.3', 'step: 0.1')).toBeDefined();
+  });
+
+  it('writes a triangle with no right angle back as such', () => {
+    const picture = drawn('triangle', 'a: 4', 'b: 5', 'c: 6')!;
+    expect(pictureLines(picture)).toContain('right_angle: no');
+  });
+
   it('draws nothing for a kind it does not know', () => {
     expect(pictureOf('photo', ['alt: a cat'])).toBeUndefined();
+    expect(pictureOf('constructor', [])).toBeUndefined();
     expect(pictureOf('toString', [])).toBeUndefined();
     expect(pictureOf('', [])).toBeUndefined();
   });

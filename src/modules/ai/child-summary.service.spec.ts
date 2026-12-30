@@ -172,6 +172,16 @@ describe('ChildSummaryService', () => {
     });
   });
 
+  it('takes a name written into the class name out of it, as out of everything else', async () => {
+    const { service, namesOf } = build();
+    namesOf.mockResolvedValue({
+      firstName: 'Aarav',
+      lastName: 'Sharma',
+      className: '7th Aarav Sharma',
+    });
+    expect((await service.factsOf(parent, STUDENT)).className).not.toContain('Aarav');
+  });
+
   it('takes today’s status from today’s day of the calendar, not from the first day of the month', async () => {
     const { service, calendar } = build();
     calendar.mockResolvedValue({
