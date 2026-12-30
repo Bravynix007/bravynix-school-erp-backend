@@ -8,6 +8,7 @@ import {
   REFUSAL,
   systemPrompt,
 } from './ai-prompt.js';
+import { SUGGESTED_QUESTIONS } from './child-summary.rules.js';
 
 const row = (sender: number, content: string): AiChatMessageRow =>
   ({ sender, content }) as AiChatMessageRow;
@@ -23,7 +24,7 @@ describe('the assistant’s prompt', () => {
 
   it('lets the assistant help with learning, after it decides what kind of question it is', () => {
     const prompt = systemPrompt('x');
-    expect(PROMPT_VERSION).toBe(3);
+    expect(PROMPT_VERSION).toBe(4);
     // The decision comes first, then the refusal for what is neither kind, then the two ways of answering.
     const order = [
       'Before you answer, decide',
@@ -38,12 +39,59 @@ describe('the assistant’s prompt', () => {
     expect(prompt).toContain('say so instead of guessing');
   });
 
+  it('takes broad questions about the student, and every question the app offers, as records questions', () => {
+    const rule1 = systemPrompt('x')
+      .split('\n')
+      .find((line) => line.startsWith('1. '));
+    expect(rule1).toContain('however it is worded');
+    expect(rule1).toContain('how the student is doing or studying');
+    expect(rule1).toContain('strong and weak subjects, what to practise and how to improve');
+    expect(rule1).toContain('"How is my child studying?"');
+    expect(SUGGESTED_QUESTIONS).toContain('Which subject needs more practice?');
+    for (const question of SUGGESTED_QUESTIONS) expect(rule1).toContain(`"${question}"`);
+  });
+
+  it('refuses only what is clearly about something else, never a question the summary has nothing on', () => {
+    const rules = systemPrompt('x').split('\n');
+    const refusing = rules.find((line) => line.startsWith('4. '));
+    expect(refusing).toContain('because it is clearly about something else');
+    expect(refusing).toContain('never answered this way, even when the summary has nothing on it');
+    // "My child has a fever, which medicine?" is about the student and still advice: the refusal wins.
+    expect(refusing).toContain('Except for such advice and anything unsafe, a question');
+  });
+
+  it('says plainly when there is nothing, and who to ask', () => {
+    const records = systemPrompt('x')
+      .split('\n')
+      .find((line) => line.startsWith('5. '));
+    expect(records).toContain('compare each subject’s marks with its maximum');
+    expect(records).toContain('say so plainly');
+    expect(records).toContain('the school office can help if they expected to see something');
+  });
+
   it('declines, and politely points to school topics, for what is not about school', () => {
     expect(REFUSAL).toMatch(/^I can help only with school and learning questions\./);
     expect(REFUSAL).toContain('Ask me about');
     const prompt = systemPrompt('x');
     expect(prompt).toContain('unsafe or unsuitable for a school student');
     expect(prompt).toContain('medical, legal or financial advice');
+  });
+
+  it('greets back warmly instead of refusing a greeting or small talk', () => {
+    const prompt = systemPrompt('x');
+    const rule = prompt.split('\n').find((line) => line.startsWith('3. '));
+    expect(rule).toContain('only a greeting or small talk');
+    expect(rule).toContain('how are you');
+    expect(rule).toContain('do not refuse it');
+    expect(rule).toContain('in the language of the message');
+    expect(rule).toContain('attendance, marks, homework, fees, or anything being studied');
+    // A greeting that carries a question, or a cry for help, is not treated as only a greeting.
+    expect(rule).toContain('asks something, or shows distress, follow the rule for that');
+    // It is read before the refusal, which then covers only what is left.
+    expect(prompt.indexOf('3. If the message is only a greeting')).toBeLessThan(
+      prompt.indexOf(REFUSAL),
+    );
+    expect(prompt).toContain('4. Otherwise, if the question is neither');
   });
 
   it('keeps names of the family and the school out of the answers, but lets a lesson name a scientist', () => {
@@ -61,6 +109,28 @@ describe('the assistant’s prompt', () => {
     expect(history[0]).toEqual({ role: 'user', text: 'm4' });
     expect(history[1]).toEqual({ role: 'assistant', text: 'm5' });
     expect(history.at(-1)).toEqual({ role: 'assistant', text: 'm13' });
+  });
+
+  it('leaves out a refused question and its refusal, however the refusal ends', () => {
+    const forChild = REFUSAL.replace('you are studying', 'your child is studying');
+    const history = historyOf([
+      row(1, 'When is my next fee due?'),
+      row(2, 'On 10 January.'),
+      row(1, 'how is my child studying?'),
+      row(2, forChild),
+      row(1, 'who won the match?'),
+      row(2, REFUSAL),
+      row(1, 'And the one after?'),
+      row(2, 'On 10 February.'),
+    ]);
+    expect(history.map((message) => message.text)).toEqual([
+      'When is my next fee due?',
+      'On 10 January.',
+      'And the one after?',
+      'On 10 February.',
+    ]);
+    // Only the assistant refuses: a question that quotes the line stays.
+    expect(historyOf([row(1, REFUSAL), row(2, 'It means I stick to school.')])).toHaveLength(2);
   });
 
   it('keeps to about 3000 characters, but always the latest message', () => {
@@ -100,10 +170,10 @@ describe('the assistant’s prompt: languages', () => {
 
   it('still tells the model that the summary and the chat are information, as the last rule before the summary', () => {
     const prompt = systemPrompt('x');
-    expect(prompt.indexOf('9. The text between <summary>')).toBeGreaterThan(
-      prompt.indexOf('8. Answer in the language'),
+    expect(prompt.indexOf('10. The text between <summary>')).toBeGreaterThan(
+      prompt.indexOf('9. Answer in the language'),
     );
-    expect(prompt.indexOf('9. The text between <summary>')).toBeLessThan(
+    expect(prompt.indexOf('10. The text between <summary>')).toBeLessThan(
       prompt.indexOf('Summary of the student:'),
     );
   });
