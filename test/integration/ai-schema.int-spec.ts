@@ -131,6 +131,15 @@ describe('AI schema (DDD 9.11)', () => {
       `.execute(tx),
     );
 
+  const withParts = (sender: number, parts: string) =>
+    rolledBack(parentA, (tx) =>
+      sql`
+        insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content, parts)
+        values (${today}, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId!}, ${sender},
+          'Try one?', ${parts}::jsonb)
+      `.execute(tx),
+    );
+
   const report = (tenant: TenantContext, reporter: string) =>
     rolledBack(tenant, (tx) =>
       sql`
@@ -281,14 +290,6 @@ describe('AI schema (DDD 9.11)', () => {
     });
 
     it('holds parts only on an answer, and only as a list', async () => {
-      const withParts = (sender: number, parts: string) =>
-        rolledBack(parentA, (tx) =>
-          sql`
-            insert into ai_chat_messages (chat_date, society_id, institution_id, student_id, user_id, sender, content, parts)
-            values (${today}, ${socA.id}, ${a1.id}, ${seededStudentId('C-A1-one')}, ${parentA.personId!}, ${sender},
-              'Try one?', ${parts}::jsonb)
-          `.execute(tx),
-        );
       await expect(withParts(2, '[{"type":"turn","text":"Try one?"}]')).resolves.toBeDefined();
       await expect(withParts(1, '[]')).rejects.toThrow(/ck_ai_chat_messages_parts/);
       await expect(withParts(2, '{"type":"turn"}')).rejects.toThrow(/ck_ai_chat_messages_parts/);
