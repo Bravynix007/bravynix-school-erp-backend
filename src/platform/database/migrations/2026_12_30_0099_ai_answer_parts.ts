@@ -16,5 +16,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to drop the parts of the assistant’s answers in production');
+  }
   await sql`alter table ai_chat_messages drop column parts`.execute(db);
 }
