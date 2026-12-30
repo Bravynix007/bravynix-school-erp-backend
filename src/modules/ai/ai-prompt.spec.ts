@@ -56,6 +56,8 @@ describe('the assistant’s prompt', () => {
     const refusing = rules.find((line) => line.startsWith('4. '));
     expect(refusing).toContain('because it is clearly about something else');
     expect(refusing).toContain('never answered this way, even when the summary has nothing on it');
+    // "My child has a fever, which medicine?" is about the student and still advice: the refusal wins.
+    expect(refusing).toContain('Except for such advice and anything unsafe, a question');
   });
 
   it('says plainly when there is nothing, and who to ask', () => {

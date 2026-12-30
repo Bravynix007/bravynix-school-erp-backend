@@ -3,6 +3,7 @@ import {
   daysBetween,
   scrub,
   renderSummary,
+  SUGGESTED_QUESTIONS,
   suggestionsOf,
   weekdayOf,
 } from './child-summary.rules.js';
@@ -230,6 +231,16 @@ describe('suggestionsOf', () => {
     expect(suggestionsOf(facts)).toContain('When is my next exam?');
     facts.upcomingExams = [{ name: 'Unit test', startDate: '2026-11-25', endDate: '2026-11-25' }];
     expect(suggestionsOf(facts)).not.toContain('When is my next exam?');
+  });
+
+  it('offers, over the children it can be asked about, exactly the questions the rules name', () => {
+    const due = full();
+    due.fees!.instalments[1]!.dueDate = '2026-11-18';
+    // Nothing coming up leaves room for the general questions; a child with no records gets the other two.
+    const quiet = full();
+    quiet.upcomingExams = [];
+    const asked = [due, quiet, empty()].flatMap((facts) => suggestionsOf(facts));
+    expect(new Set(asked)).toEqual(new Set(SUGGESTED_QUESTIONS));
   });
 
   it('puts the fee and exam questions first and keeps one general question with both', () => {
