@@ -128,6 +128,16 @@ export class TokenService {
     return { token, hmac: this.refreshTokenHmac(token) };
   }
 
+  /**
+   * The token that replaces `token` in a browser session. It is made from the one before with the server's key, so the
+   * same replacement can be handed out again (API design 10.3) while only its hash is stored. Without the key it cannot
+   * be told from a random one.
+   */
+  successorToken(token: string): { token: string; hmac: Buffer } {
+    const next = `rt_${createHmac('sha256', this.hmacKey).update(`successor:${token}`).digest('base64url')}`;
+    return { token: next, hmac: this.refreshTokenHmac(next) };
+  }
+
   refreshTokenHmac(token: string): Buffer {
     return createHmac('sha256', this.hmacKey).update(`refresh:${token}`).digest();
   }

@@ -270,6 +270,82 @@ describe('SessionService.refresh', () => {
   });
 });
 
+describe('SessionService.refresh repeated by a browser', () => {
+  const ENDS = new Date(new FixedClock().now().getTime() + 5 * 3600 * 1000);
+  const browser = { clientType: 2, idleExpiresAt: ENDS, absoluteExpiresAt: ENDS };
+  const next = tokens.successorToken(PRESENTED);
+
+  /** The presented token, used `agoMs` ago, and the stored token that replaced it. */
+  function repeat(
+    agoMs: number,
+    options: { replacement?: Partial<LockedRefreshToken> | null; clientType?: number } = {},
+  ) {
+    const clock = new FixedClock();
+    const owned = session({ ...browser, clientType: options.clientType ?? browser.clientType });
+    const t = build();
+    t.repository.lockRefreshToken.mockImplementation(async (_tx, hmac) => {
+      if (hmac.equals(tokens.refreshTokenHmac(PRESENTED))) {
+        const usedAt = new Date(clock.now().getTime() - agoMs);
+        return { tokenId: 'token-1', expiresAt: ENDS, usedAt, session: owned };
+      }
+      if (options.replacement === null || !hmac.equals(next.hmac)) return undefined;
+      return {
+        tokenId: 'token-2',
+        expiresAt: ENDS,
+        usedAt: null,
+        session: owned,
+        ...options.replacement,
+      };
+    });
+    return t;
+  }
+
+  it('replaces a browser token with one made from it, and a mobile token with a random one', async () => {
+    const web = build({ found: { expiresAt: ENDS, session: browser } });
+    expect((await web.service.refresh(PRESENTED, 'console')).refreshToken).toBe(next.token);
+    expect(next.token).toMatch(/^rt_[\w-]{43}$/);
+    const phone = build();
+    expect((await phone.service.refresh(PRESENTED, 'mobile')).refreshToken).not.toBe(next.token);
+  });
+
+  it('hands out the same replacement again for 10 seconds, writing nothing', async () => {
+    const t = repeat(10_000);
+    const result = await t.service.refresh(PRESENTED, 'console');
+    expect(result.refreshCookie).toEqual({ value: next.token, maxAgeSeconds: 5 * 3600 });
+    expect(t.repository.markTokenUsed).not.toHaveBeenCalled();
+    expect(t.repository.insertRefreshToken).not.toHaveBeenCalled();
+    expect(t.repository.endSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['later than 10 seconds', 10_001, {}],
+    ['once the replacement has been used', 0, { replacement: { usedAt: new Date() } }],
+    ['when what replaced it is not stored', 0, { replacement: null }],
+  ])('counts the token as copied %s', async (_case, ago, options) => {
+    const t = repeat(ago, options);
+    expect((await fail(t.service.refresh(PRESENTED, 'console'))).code).toBe('REFRESH_TOKEN_REUSED');
+    expect(t.repository.endSession).toHaveBeenCalledWith(
+      expect.anything(),
+      'session-1',
+      5,
+      t.clock.now(),
+    );
+  });
+
+  it('allows no repeat of a mobile token, from the body or as a cookie', async () => {
+    for (const channel of ['mobile', 'console'] as const) {
+      const t = repeat(0, { clientType: 1 });
+      expect((await fail(t.service.refresh(PRESENTED, channel))).code).toBe('REFRESH_TOKEN_REUSED');
+    }
+  });
+
+  it('still ends a repeat for a person who has been blocked', async () => {
+    const t = repeat(0);
+    t.repository.hasGrant.mockResolvedValue(false);
+    expect((await fail(t.service.refresh(PRESENTED, 'console'))).code).toBe('SESSION_ENDED');
+  });
+});
+
 describe('SessionService.logout and logoutAll', () => {
   it('ends this session and audits it', async () => {
     const t = build();

@@ -553,6 +553,8 @@ describe('AUTH-03 and AUTH-04: the Super Admin authenticator', () => {
     it('ends the session when a cookie is used twice, and clears the cookie', async () => {
       const { cookie, login } = await signInConsole(t, superAdmin.email);
       await refresh(cookie).expect(200);
+      // Past the few seconds in which a browser may repeat a renewal (API design 10.3).
+      t.clock.advance(11_000);
       const again = await refresh(cookie).expect(401);
       expect(again.body.code).toBe('REFRESH_TOKEN_REUSED');
       const [cleared] = again.headers['set-cookie'] as unknown as string[];
