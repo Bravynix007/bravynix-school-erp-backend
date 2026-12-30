@@ -21,7 +21,9 @@ const STUDENT = 'child-1';
 /** Every reader answers with what its API does for this child on Tuesday 2026-11-17. */
 function build() {
   const of = vi.fn<Reader>().mockResolvedValue({});
-  const namesOf = vi.fn<Reader>().mockResolvedValue({ firstName: 'Aarav', lastName: 'Sharma' });
+  const namesOf = vi
+    .fn<Reader>()
+    .mockResolvedValue({ firstName: 'Aarav', lastName: 'Sharma', className: '7th' });
   const calendar = vi.fn<Reader>().mockResolvedValue({
     month: '2026-11',
     summary: { absentDays: 2, attendancePercentage: 88.5 },
@@ -160,6 +162,7 @@ describe('ChildSummaryService', () => {
       to: '2026-12-17',
     });
     expect(facts.today).toBe('2026-11-17');
+    expect(facts.className).toBe('7th');
     expect(facts.attendance).toEqual({
       todayStatus: 'present',
       month: '2026-11',

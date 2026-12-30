@@ -59,7 +59,7 @@ export class AiController {
     roles: [RoleCode.StudentParent],
     scope: 'institution',
     operationId: 'AI-03',
-    rule: 'Asks the assistant a question about the caller’s own child and streams the answer word by word (text/event-stream: start, delta, done, error); refused before the stream with 404 for another child, 403 CHILD_ACCESS_BLOCKED, 403 AI_DISABLED, 429 AI_DAILY_LIMIT, 429 AI_MONTHLY_LIMIT, 503 AI_PAUSED; a failed answer is an error event AI_UNAVAILABLE and does not count',
+    rule: 'Asks the assistant a question about the caller’s own child and streams the answer word by word, or for a learning answer part by part (text/event-stream: start, part, delta, done, error); refused before the stream with 404 for another child, 403 CHILD_ACCESS_BLOCKED, 403 AI_DISABLED, 429 AI_DAILY_LIMIT, 429 AI_MONTHLY_LIMIT, 503 AI_PAUSED; a failed answer is an error event AI_UNAVAILABLE and does not count',
   })
   // The answer is a stream of events, not an envelope; every refusal before it is still the ordinary error envelope.
   @RawResponse()
@@ -87,8 +87,11 @@ export class AiController {
     };
     send('start', { questionId: prepared.questionId });
     try {
-      const answered = await this.asking.answer(prepared, phoneGone.signal, (text) =>
-        send('delta', { text }),
+      const answered = await this.asking.answer(
+        prepared,
+        phoneGone.signal,
+        (text) => send('delta', { text }),
+        (part) => send('part', { part }),
       );
       send('done', answered);
     } catch (error) {

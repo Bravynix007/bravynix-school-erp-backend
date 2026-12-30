@@ -12,6 +12,7 @@ const TODAY = '2026-11-17';
 
 const empty = (): ChildFacts => ({
   today: TODAY,
+  className: null,
   attendance: null,
   results: null,
   upcomingExams: null,
@@ -24,6 +25,7 @@ const empty = (): ChildFacts => ({
 
 const full = (): ChildFacts => ({
   today: TODAY,
+  className: '7th',
   attendance: {
     todayStatus: 'half_day',
     month: '2026-11',
@@ -132,6 +134,7 @@ describe('renderSummary', () => {
   it('says each source that could not be read is not available, and invents nothing', () => {
     const text = renderSummary(empty());
     expect(text).toContain('Today is Tuesday, 2026-11-17');
+    expect(text).toContain('CLASS: none at present.');
     for (const source of ['ATTENDANCE', 'MARKS', 'EXAMS', 'HOMEWORK', 'FEES', 'TIMETABLE']) {
       expect(text).toContain(`${source}: not available right now.`);
     }
@@ -161,6 +164,7 @@ describe('renderSummary', () => {
 
   it('carries the seven sources of a child as plain lines', () => {
     const text = renderSummary(full());
+    expect(text).toContain('CLASS: 7th.');
     expect(text).toContain('today half day; this month (2026-11) 91.5% with 1 absent day(s)');
     expect(text).toContain(
       'Unit Test 1: 80/100 (80%, grade A, passed); Mathematics 45/50, Science absent',

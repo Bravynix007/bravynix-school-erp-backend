@@ -13,11 +13,12 @@ export abstract class ChildContexts {
   abstract of(principal: Principal, studentId: string): Promise<InstitutionContext>;
 
   /**
-   * The child's first and last name, once `of` has let the parent in (the same refusals). For code that must keep the
-   * name out of what it sends on, such as the assistant's summary (SDD 13.6).
+   * The child's first and last name and the class they are in now (`null` while they have none), once `of` has let the
+   * parent in (the same refusals). For the assistant's summary, which must keep the name out of what it sends on and
+   * answers in words that suit the class (SDD 13.6).
    */
   abstract namesOf(
     principal: Principal,
     studentId: string,
-  ): Promise<{ firstName: string; lastName: string | null }>;
+  ): Promise<{ firstName: string; lastName: string | null; className: string | null }>;
 }

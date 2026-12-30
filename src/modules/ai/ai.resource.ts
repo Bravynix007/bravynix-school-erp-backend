@@ -1,3 +1,4 @@
+import type { AiAnswerPart } from './ai-answer.js';
 import { AiSender } from './ai.rules.js';
 import type { AiChatMessageRow } from './ai-chat.repository.js';
 
@@ -7,6 +8,8 @@ export interface AiMessageResource {
   /** `user` or `assistant`. */
   sender: 'user' | 'assistant';
   content: string;
+  /** The parts of a learning answer, which `content` says in plain words; `null` for everything else. */
+  parts: AiAnswerPart[] | null;
   createdAt: string;
 }
 
@@ -28,5 +31,6 @@ export const aiMessageResource = (row: AiChatMessageRow): AiMessageResource => (
   id: row.id,
   sender: row.sender === AiSender.user ? 'user' : 'assistant',
   content: row.content,
+  parts: row.parts,
   createdAt: row.created_at.toISOString(),
 });

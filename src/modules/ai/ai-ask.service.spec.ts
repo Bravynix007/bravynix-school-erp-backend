@@ -206,6 +206,8 @@ describe('AiAskService.prepare', () => {
   });
 });
 
+const noop = (): void => undefined;
+
 const prepared = (service: AiAskService): Promise<PreparedQuestion> =>
   service.prepare(parent, 'child-1', 'How is my attendance?');
 
@@ -219,6 +221,7 @@ describe('AiAskService.answer', () => {
       await prepared(service),
       new AbortController().signal,
       (text) => pieces.push(text),
+      noop,
     );
     expect(pieces.slice(0, -1).every((piece) => piece.endsWith(' '))).toBe(true);
     expect(pieces.join('')).toBe('Your attendance is 92 percent this month.');
@@ -238,11 +241,32 @@ describe('AiAskService.answer', () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  it('sends a learning answer part by part and stores the parts beside its plain words', async () => {
+    const { service, model, insertPair } = build();
+    model.answerNext('@example\nA roti in two.\n@turn\nWhat is one piece called?');
+    const sent: unknown[] = [];
+    const done = await service.answer(
+      await prepared(service),
+      new AbortController().signal,
+      (text) => sent.push(text),
+      (part) => sent.push(part),
+    );
+    const parts = [
+      { type: 'example', text: 'A roti in two.' },
+      { type: 'turn', text: 'What is one piece called?' },
+    ];
+    expect(sent).toEqual([parts[0], 'A roti in two.', parts[1], '\n\nWhat is one piece called?']);
+    expect(done.answer.parts).toEqual(parts);
+    expect(done.answer.content).toBe('A roti in two.\n\nWhat is one piece called?');
+    const [, rows] = insertPair.mock.calls[0] as unknown as [unknown, { parts?: string }[]];
+    expect(rows.map((row) => row.parts)).toEqual([undefined, JSON.stringify(parts)]);
+  });
+
   it('turns a provider failure into AI_UNAVAILABLE: logged as failed, nothing stored', async () => {
     const { service, model, insertPair, recordCall, release } = build();
     model.failNext();
     const error = await refusal(
-      service.answer(await prepared(service), new AbortController().signal, () => undefined),
+      service.answer(await prepared(service), new AbortController().signal, noop, noop),
     );
     expect([error.status, error.code]).toEqual([503, 'AI_UNAVAILABLE']);
     expect(insertPair).not.toHaveBeenCalled();
@@ -257,7 +281,7 @@ describe('AiAskService.answer', () => {
     const { service, model, insertPair } = build();
     model.answerNext('   ');
     const error = await refusal(
-      service.answer(await prepared(service), new AbortController().signal, () => undefined),
+      service.answer(await prepared(service), new AbortController().signal, noop, noop),
     );
     expect(error.code).toBe('AI_UNAVAILABLE');
     expect(insertPair).not.toHaveBeenCalled();
@@ -267,7 +291,7 @@ describe('AiAskService.answer', () => {
     const { service, model, insertPair, recordCall } = build();
     model.holdNext();
     const controller = new AbortController();
-    const running = service.answer(await prepared(service), controller.signal, () => undefined);
+    const running = service.answer(await prepared(service), controller.signal, noop, noop);
     controller.abort();
     await expect(running).rejects.toBeInstanceOf(AiCancelled);
     expect(insertPair).not.toHaveBeenCalled();
@@ -281,7 +305,7 @@ describe('AiAskService.answer', () => {
     const { service, model } = build({ AI_TIMEOUT_MS: 20 });
     model.holdNext();
     const error = await refusal(
-      service.answer(await prepared(service), new AbortController().signal, () => undefined),
+      service.answer(await prepared(service), new AbortController().signal, noop, noop),
     );
     expect(error.code).toBe('AI_UNAVAILABLE');
   });
@@ -293,7 +317,7 @@ describe('AiAskService.answer', () => {
     expect(
       (
         await refusal(
-          service.answer(await prepared(service), new AbortController().signal, () => undefined),
+          service.answer(await prepared(service), new AbortController().signal, noop, noop),
         )
       ).code,
     ).toBe('AI_UNAVAILABLE');
@@ -303,11 +327,7 @@ describe('AiAskService.answer', () => {
 });
 
 const answerOne = async (build_: ReturnType<typeof build>) =>
-  build_.service.answer(
-    await prepared(build_.service),
-    new AbortController().signal,
-    () => undefined,
-  );
+  build_.service.answer(await prepared(build_.service), new AbortController().signal, noop, noop);
 
 describe('AiAskService.answer: the notices of the school’s cap', () => {
   it('says nothing below 80% of the cap', async () => {

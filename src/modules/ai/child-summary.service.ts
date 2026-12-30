@@ -31,7 +31,7 @@ const EVENTS = 5;
 const STARS = 3;
 
 /**
- * Reads the seven sources of one child for the assistant (PRD 7.15, SDD 13.6) through the same services the parent's
+ * Reads the class and the seven sources of one child for the assistant (PRD 7.15, SDD 13.6) through the same services the parent's
  * own screens use, so a parent can ask about nothing they could not open: 404 for a child that is not theirs, 423 for a
  * blocked Institution, 403 `CHILD_ACCESS_BLOCKED` for a blocked child. A source that fails to read is `null` in the
  * facts, never an error: the answer then says it is not available (a half-built summary beats no answer).
@@ -55,7 +55,7 @@ export class ChildSummaryService {
 
   async factsOf(principal: Principal, studentId: string): Promise<ChildFacts> {
     await this.children.of(principal, studentId);
-    const { firstName, lastName } = await this.children.namesOf(principal, studentId);
+    const { firstName, lastName, className } = await this.children.namesOf(principal, studentId);
     const names = [firstName, ...(lastName === null ? [] : [lastName])];
     const today = this.clock.todayIst();
     const [attendance, results, upcomingExams, homework, fees, timetable, events, stars] =
@@ -71,6 +71,7 @@ export class ChildSummaryService {
       ]);
     return {
       today,
+      className: className === null ? null : scrub(className, names),
       attendance,
       results,
       upcomingExams,
