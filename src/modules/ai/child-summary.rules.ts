@@ -184,15 +184,27 @@ export function renderSummary(facts: ChildFacts): string {
 
 const FEE_QUESTION = 'When is my next fee due?';
 const EXAM_QUESTION = 'When is my next exam?';
+const ATTENDANCE_QUESTION = 'How is my attendance this month?';
+const HOMEWORK_QUESTION = 'What homework do I have?';
+const PRACTICE_QUESTION = 'Which subject needs more practice?';
+const TIMETABLE_QUESTION = 'What is on my timetable today?';
+
+/** Every question the app can offer to tap. The assistant's rules name them all, so that none is ever refused. */
+export const SUGGESTED_QUESTIONS: readonly string[] = [
+  ATTENDANCE_QUESTION,
+  HOMEWORK_QUESTION,
+  PRACTICE_QUESTION,
+  TIMETABLE_QUESTION,
+  FEE_QUESTION,
+  EXAM_QUESTION,
+];
 
 /** The general questions, the first few that fit the child's data (PRD 7.15: always at least one). */
 function generalQuestions(facts: ChildFacts): string[] {
-  const questions = ['How is my attendance this month?'];
-  if (facts.homework !== null && facts.homework.length > 0)
-    questions.push('What homework do I have?');
-  if (facts.results !== null && facts.results.length > 0)
-    questions.push('Which subject needs more practice?');
-  questions.push('What is on my timetable today?');
+  const questions = [ATTENDANCE_QUESTION];
+  if (facts.homework !== null && facts.homework.length > 0) questions.push(HOMEWORK_QUESTION);
+  if (facts.results !== null && facts.results.length > 0) questions.push(PRACTICE_QUESTION);
+  questions.push(TIMETABLE_QUESTION);
   return questions;
 }
 
