@@ -282,6 +282,14 @@ describe('reading the assistant’s answer as it arrives', () => {
     }
   });
 
+  it('keeps a percent sign drawn, where TeX would take the rest of the line for a comment', () => {
+    const [bare, escaped] = read(
+      '@formula\n50% of 20 = 10 || 50% of 20 = 10 || half\n5\\% || 5% || five percent',
+    ).stream.parts!;
+    expect(bare).toMatchObject({ tex: '50\\% of 20 = 10', plain: '50% of 20 = 10' });
+    expect(escaped).toMatchObject({ tex: '5\\%', plain: '5%' });
+  });
+
   it.each([
     'Write if (a || b) in the program.',
     '|| means or',

@@ -89,11 +89,14 @@ const bare = (maths: string): string =>
 
 const drawable = (form: string): boolean => form !== '' && form.length <= MATHS_LIMIT;
 
+/** TeX reads a bare % as the start of a comment and draws nothing after it. */
+const percentKept = (tex: string): string => tex.replaceAll(/(?<!\\)%/g, '\\%');
+
 /** The three forms of `TEX || PLAIN || SPOKEN`; nothing when the line is not written that way. */
 function mathsOf(line: string): AiMaths | undefined {
   const forms = formsOf(line);
   if (forms.length !== 3 || !forms.every(balanced)) return undefined;
-  const [tex, plain, spoken] = [bare(forms[0]!), bare(forms[1]!), forms[2]!];
+  const [tex, plain, spoken] = [percentKept(bare(forms[0]!)), bare(forms[1]!), forms[2]!];
   return [tex, plain, spoken].every(drawable) ? { tex, plain, spoken } : undefined;
 }
 
