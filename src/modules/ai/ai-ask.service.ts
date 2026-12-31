@@ -9,8 +9,9 @@ import { DatabaseService, type TenantContext } from '../../platform/database/ind
 import { GrantDirectory } from '../../platform/identity/index.js';
 import { Notifications } from '../../platform/notifications/index.js';
 import { ChildContexts, InstitutionDirectory } from '../../platform/tenancy/index.js';
+import { AnswerStream, type AiAnswerPart } from './ai-answer.js';
 import { capNotice } from './ai-cap.notice.js';
-import { AiModel, type AiHistoryMessage } from './ai-model.js';
+import { AiBlocked, AiModel, type AiHistoryMessage, type AiModelRequest } from './ai-model.js';
 import { AiChatRepository } from './ai-chat.repository.js';
 import { historyOf, PROMPT_VERSION, systemPrompt } from './ai-prompt.js';
 import { AiSettingsRepository } from './ai-settings.repository.js';
@@ -26,7 +27,6 @@ import {
 } from './ai.rules.js';
 import { renderSummary, suggestionsOf } from './child-summary.rules.js';
 import { ChildSummaryService } from './child-summary.service.js';
-import { WordChunker } from './word-chunker.js';
 
 /** Everything an accepted question needs to be answered: what the checks read, and the ids the answer will have. */
 export interface PreparedQuestion {
@@ -54,7 +54,7 @@ export interface PreparedQuestion {
 /** What AI-03 ends with (API design 10.24). */
 export interface AnsweredQuestion {
   question: { id: string; content: string; createdAt: string };
-  answer: { id: string; content: string; createdAt: string };
+  answer: { id: string; content: string; parts: AiAnswerPart[] | null; createdAt: string };
   suggestions: string[];
   remainingToday: number;
 }
@@ -174,38 +174,36 @@ export class AiAskService {
   }
 
   /**
-   * Asks the model and sends the answer on, word by word, through `onDelta`. Stores both messages and the call once
+   * Asks the model and sends the answer on through `onDelta`: word by word, and for a learning answer part by part,
+   * each part through `onPart` just before its words (`AnswerStream`). Stores both messages and the call once
    * the answer is complete. `signal` aborts when the phone disconnects: the call to the provider is cancelled, the call
    * is logged as cancelled and the question does not count (`AiCancelled`). A provider error, an empty answer or
-   * more than `AI_TIMEOUT_MS` is `AI_UNAVAILABLE` (503): logged as failed, not counted, nothing stored.
+   * more than `AI_TIMEOUT_MS` is `AI_UNAVAILABLE` (503): logged as failed, not counted, nothing stored. When the provider
+   * blocks for safety before anything has gone to the phone, the answer is where to turn for help.
    */
   async answer(
     prepared: PreparedQuestion,
     signal: AbortSignal,
     onDelta: (text: string) => void,
+    onPart: (part: AiAnswerPart) => void,
   ): Promise<AnsweredQuestion> {
     const limit = AbortSignal.any([signal, AbortSignal.timeout(this.config.env.AI_TIMEOUT_MS)]);
-    const chunker = new WordChunker();
-    let shown = '';
-    const send = (text: string) => {
-      if (text === '') return;
-      shown += text;
-      onDelta(text);
-    };
     let tokens = { input: 0, output: 0 };
+    let reading: AnswerStream;
     try {
-      const result = await this.model.stream(
+      const read = await this.read(
         {
           system: prepared.system,
           history: prepared.history,
           question: prepared.question,
           signal: limit,
         },
-        (text) => send(chunker.push(text)),
+        onDelta,
+        onPart,
       );
-      send(chunker.flush());
-      tokens = { input: result.inputTokens, output: result.outputTokens };
-      if (shown.trim() === '') throw new Error('The model answered nothing');
+      reading = read.reading;
+      tokens = read.tokens;
+      if (reading.text.trim() === '') throw new Error('The model answered nothing');
     } catch (error) {
       if (signal.aborted) {
         await this.record(prepared, AiCallOutcome.cancelled, tokens);
@@ -225,7 +223,8 @@ export class AiAskService {
     const answeredAt = new Date(
       Math.max(this.clock.now().getTime(), prepared.startedAt.getTime() + 1),
     );
-    const answer = { id: prepared.answerId, content: shown, createdAt: answeredAt };
+    const { content, parts } = reading;
+    const answer = { id: prepared.answerId, content, parts, createdAt: answeredAt };
     await this.database.transaction(prepared.tenant, async (tx) => {
       const row = (
         message: { id: string; content: string; createdAt: Date },
@@ -247,7 +246,10 @@ export class AiAskService {
       });
       await this.chat.insertPair(tx, [
         row(question, AiSender.user, null, null),
-        row(answer, AiSender.assistant, tokens.input, tokens.output),
+        {
+          ...row(answer, AiSender.assistant, tokens.input, tokens.output),
+          ...(parts === null ? {} : { parts: JSON.stringify(parts) }),
+        },
       ]);
       await this.chat.recordCall(
         tx,
@@ -262,6 +264,28 @@ export class AiAskService {
       suggestions: prepared.suggestions,
       remainingToday: remainingQuestions(prepared.dailyLimit, prepared.askedBefore + 1),
     };
+  }
+
+  /** The model's answer, read into its words and parts as it arrives, with the tokens the call used. */
+  private async read(
+    request: AiModelRequest,
+    onDelta: (text: string) => void,
+    onPart: (part: AiAnswerPart) => void,
+  ): Promise<{ reading: AnswerStream; tokens: { input: number; output: number } }> {
+    const reading = new AnswerStream(onDelta, onPart);
+    try {
+      const result = await this.model.stream(request, (text) => reading.push(text));
+      reading.end(result.cut);
+      return { reading, tokens: { input: result.inputTokens, output: result.outputTokens } };
+    } catch (error) {
+      // Blocked with part of an answer on the screen is a failure, not half a lesson followed by helplines. With nothing
+      // shown, whatever the model had begun is left behind and the person is told where to turn.
+      if (!(error instanceof AiBlocked) || reading.started) throw error;
+      const instead = new AnswerStream(onDelta, onPart);
+      instead.push(error.answer);
+      instead.end();
+      return { reading: instead, tokens: { input: error.inputTokens, output: error.outputTokens } };
+    }
   }
 
   /**

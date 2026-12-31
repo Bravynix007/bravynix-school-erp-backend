@@ -110,7 +110,7 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
       200,
       'today',
     ).body.data as unknown as {
-      messages: { sender: string; content: string }[];
+      messages: { sender: string; content: string; parts: unknown }[];
       remainingToday: number;
     };
   const asSuperAdmin = () => ({ personId: owner.person, roleCode: 1 });
@@ -290,6 +290,59 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     expect(done.suggestions.length).toBeGreaterThanOrEqual(1);
   });
 
+  it('sends a learning answer part by part, and keeps the parts with their plain words for today', async () => {
+    model.answerNext(
+      [
+        '@example',
+        'Cut one roti into 4 equal pieces and eat 1.',
+        '@picture fraction',
+        'parts: 4',
+        'shaded: 1',
+        '@formula',
+        '\\frac{1}{4} || ¼ || one by four',
+        '@turn',
+        'Eat one more: what fraction is that?',
+      ].join('\n'),
+    );
+    const events = await streamed(asha.id, 'What is a fraction?');
+    expect(events.map((e) => e.event)).toEqual([
+      'start',
+      'part',
+      'delta',
+      'part',
+      'part',
+      'delta',
+      'part',
+      'delta',
+      'done',
+    ]);
+    const parts = events.filter((e) => e.event === 'part').map((e) => e.data.part);
+    expect(parts).toEqual([
+      { type: 'example', text: 'Cut one roti into 4 equal pieces and eat 1.' },
+      { type: 'picture', picture: { kind: 'fraction', shape: 'circle', parts: 4, shaded: 1 } },
+      { type: 'formula', tex: '\\frac{1}{4}', plain: '¼', spoken: 'one by four' },
+      { type: 'turn', text: 'Eat one more: what fraction is that?' },
+    ]);
+    const words =
+      'Cut one roti into 4 equal pieces and eat 1.\n\n¼\n\nEat one more: what fraction is that?';
+    expect(
+      events
+        .filter((e) => e.event === 'delta')
+        .map((e) => e.data.text)
+        .join(''),
+    ).toBe(words);
+    const done = events.at(-1)!.data as { answer: { content: string; parts: unknown } };
+    expect(done.answer).toMatchObject({ content: words, parts });
+    const chat = await today(asha.id);
+    expect(chat.messages.map((m) => [m.content, m.parts])).toEqual([
+      ['What is a fraction?', null],
+      [words, parts],
+    ]);
+    // The next question shows the model its answer in parts, as it is asked to write them.
+    await streamed(asha.id, 'Explain more simply');
+    expect(model.requests[1]!.history[1]!.text).toContain('@picture fraction\nshape: circle');
+  });
+
   it('stores both messages once the answer is complete, and counts the question', async () => {
     await streamed(asha.id, 'When is the next holiday?');
     const chat = await today(asha.id);
@@ -302,7 +355,7 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     const log = await usageLog();
     expect(log).toHaveLength(1);
     expect(log[0]).toMatchObject({ call_outcome: 1, model: 'fake-model' });
-    expect(log[0]!.prompt_version).toBe(4);
+    expect(log[0]!.prompt_version).toBe(5);
     expect(log[0]!.input_tokens).toBeGreaterThan(0);
   });
 
@@ -311,7 +364,9 @@ describe('AI-03 ask the assistant (PRD 7.15)', () => {
     await streamed(asha.id, 'Second question');
     const [first, second] = model.requests;
     expect(first!.system).toContain('under 60 words');
-    expect(first!.system).toContain('under 150 words');
+    expect(first!.system).toContain('words of the answer under 150');
+    expect(first!.system).toContain('CLASS: ');
+    expect(first!.system).not.toContain('CLASS: none');
     expect(first!.system).toContain(REFUSAL);
     expect(first!.system).toContain('Today is Tuesday, 2026-11-17');
     expect(first!.system).toContain('ATTENDANCE');

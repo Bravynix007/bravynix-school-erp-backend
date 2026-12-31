@@ -21,14 +21,14 @@ describe('PeopleChildContexts', () => {
   it('gives the names of a child the parent may read, from the child access', async () => {
     const namesOf = vi
       .fn<ChildAccess['namesOf']>()
-      .mockResolvedValue({ firstName: 'Aarav', lastName: null });
+      .mockResolvedValue({ firstName: 'Aarav', lastName: null, className: '7th' });
     const parent = { personId: 'parent-1', roleCode: 5 } as Principal;
     expect(
       await new PeopleChildContexts({ namesOf } as unknown as ChildAccess).namesOf(
         parent,
         'child-1',
       ),
-    ).toEqual({ firstName: 'Aarav', lastName: null });
+    ).toEqual({ firstName: 'Aarav', lastName: null, className: '7th' });
     expect(namesOf).toHaveBeenCalledWith(parent, 'child-1');
   });
 });

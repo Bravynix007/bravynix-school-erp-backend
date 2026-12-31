@@ -171,6 +171,7 @@ function starLines(facts: ChildFacts): string {
 export function renderSummary(facts: ChildFacts): string {
   return [
     `Today is ${weekdayOf(facts.today)}, ${facts.today} (India).`,
+    `CLASS: ${facts.className ?? 'none at present'}.`,
     attendanceLine(facts),
     resultLines(facts),
     examLines(facts),

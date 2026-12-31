@@ -221,7 +221,7 @@ describe('AI usage and caps (PRD 7.15)', () => {
         questionsToday: 2,
         questionsThisMonth: 2,
         capUsedPercent: 0.1,
-        costPerQuestionInr: '0.2328',
+        costPerQuestionInr: '0.3658',
         costFromOwnUse: false,
         version: 1,
       });
@@ -294,7 +294,7 @@ describe('AI usage and caps (PRD 7.15)', () => {
       expect(await platform()).toMatchObject(own);
       // The other school has asked nothing, so it is priced by a typical question.
       expect(await rowOf(otherInstitutionId)).toMatchObject({
-        costPerQuestionInr: '0.2328',
+        costPerQuestionInr: '0.3658',
         costFromOwnUse: false,
       });
     });
@@ -302,7 +302,7 @@ describe('AI usage and caps (PRD 7.15)', () => {
     it('averages the last 90 days, today included, whatever the month', async () => {
       // One day too old: neither the school’s price nor the platform’s is from real use.
       await used(90, 100, 5);
-      const typical = { costPerQuestionInr: '0.2328', costFromOwnUse: false };
+      const typical = { costPerQuestionInr: '0.3658', costFromOwnUse: false };
       expect(await rowOf(institutionId)).toMatchObject(typical);
       expect(await platform()).toMatchObject(typical);
       // The first day that counts, in an earlier month than this one.

@@ -46,8 +46,11 @@ export function estimateCostInr(inputTokens: number, outputTokens: number): numb
   return Math.round(inr * 1_000_000) / 1_000_000;
 }
 
-/** A typical question (SDD 18.2): the rules, the child's summary and today's chat in, and a short answer out. */
-const TYPICAL_QUESTION = { inputTokens: 4000, outputTokens: 500 } as const;
+/**
+ * A typical question (SDD 18.2): the rules, the child's summary and today's chat in, and a learning answer out. A lesson
+ * in parts is the dearer kind of answer, so an estimate made before there is real use does not fall short.
+ */
+const TYPICAL_QUESTION = { inputTokens: 4500, outputTokens: 1000 } as const;
 
 /** The answered questions from which the average of real calls is trusted over the typical question. */
 export const OWN_AVERAGE_MIN_QUESTIONS = 100;

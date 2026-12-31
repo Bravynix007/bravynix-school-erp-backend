@@ -35,8 +35,8 @@ describe('the assistant’s time and cost rules', () => {
   });
 
   it('prices a typical question until there are 100 real ones to average', () => {
-    expect(questionCost(0, 0)).toEqual({ costPerQuestionInr: '0.2328', costFromOwnUse: false });
-    expect(questionCost(99, 9.9)).toEqual({ costPerQuestionInr: '0.2328', costFromOwnUse: false });
+    expect(questionCost(0, 0)).toEqual({ costPerQuestionInr: '0.3658', costFromOwnUse: false });
+    expect(questionCost(99, 9.9)).toEqual({ costPerQuestionInr: '0.3658', costFromOwnUse: false });
     expect(questionCost(100, 12.34)).toEqual({
       costPerQuestionInr: '0.1234',
       costFromOwnUse: true,

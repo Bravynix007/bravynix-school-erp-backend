@@ -97,6 +97,7 @@ import * as m0095 from './2026_12_26_0095_billing_receipt_contacts.js';
 import * as m0096 from './2026_12_26_0096_people_staff_imports.js';
 import * as m0097 from './2026_12_27_0097_fees_receipt_settings.js';
 import * as m0098 from './2026_12_27_0098_tenancy_head_counts.js';
+import * as m0099 from './2026_12_30_0099_ai_answer_parts.js';
 
 /**
  * Every migration, in order. Listed explicitly (not read from disk) so the
@@ -205,6 +206,7 @@ const migrations: Record<string, Migration> = {
   '2026_12_26_0096_people_staff_imports': m0096,
   '2026_12_27_0097_fees_receipt_settings': m0097,
   '2026_12_27_0098_tenancy_head_counts': m0098,
+  '2026_12_30_0099_ai_answer_parts': m0099,
 };
 
 export const migrationProvider: MigrationProvider = {

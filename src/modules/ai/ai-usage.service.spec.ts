@@ -112,7 +112,7 @@ describe('AiUsageService.list (PLT-46)', () => {
       platform: {
         defaultMonthlyQuestionCap: 3000,
         paused: true,
-        costPerQuestionInr: '0.2328',
+        costPerQuestionInr: '0.3658',
         costFromOwnUse: false,
       },
     });

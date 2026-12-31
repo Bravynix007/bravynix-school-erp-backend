@@ -1,3 +1,4 @@
+import { AiBlocked } from './ai-model.js';
 import { blockedAnswerFor } from './ai-prompt.js';
 import { GenkitGeminiModel } from './genkit-gemini-model.js';
 
@@ -70,7 +71,12 @@ describe('GenkitGeminiModel on the wire', () => {
     send.mockResolvedValue(answer('Your marks ', 'are fine.'));
     const { result, pieces } = await ask();
     expect(pieces).toEqual(['Your marks ', 'are fine.']);
-    expect(result).toEqual({ text: 'Your marks are fine.', inputTokens: 40, outputTokens: 17 });
+    expect(result).toEqual({
+      text: 'Your marks are fine.',
+      cut: false,
+      inputTokens: 40,
+      outputTokens: 17,
+    });
 
     expect(send).toHaveBeenCalledTimes(1);
     const [url, options] = send.mock.calls[0]!;
@@ -107,12 +113,12 @@ describe('GenkitGeminiModel on the wire', () => {
       () => stream(created, { event_type: 'error', error: blocked }),
     ],
     ['refuses the request', () => Response.json({ error: blocked }, { status: 400 })],
-  ])('gives the helplines when the provider %s for a block', async (_how, respond) => {
+  ])('reports a block, with the helplines to give, when the provider %s', async (_how, respond) => {
     send.mockResolvedValue(respond());
     const question = 'मुझे बहुत डर लग रहा है';
-    const { result, pieces } = await ask(question);
-    expect(pieces).toEqual([blockedAnswerFor(question)]);
-    expect(result.text).toBe(blockedAnswerFor(question));
+    const error = await ask(question).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(AiBlocked);
+    expect((error as AiBlocked).answer).toBe(blockedAnswerFor(question));
   });
 
   it.each([

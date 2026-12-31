@@ -1,3 +1,4 @@
+import { AnswerStream, type AiAnswerPart } from './ai-answer.js';
 import type { AiChatMessageRow } from './ai-chat.repository.js';
 import {
   BLOCKED_ANSWER,
@@ -24,17 +25,18 @@ describe('the assistant’s prompt', () => {
 
   it('lets the assistant help with learning, after it decides what kind of question it is', () => {
     const prompt = systemPrompt('x');
-    expect(PROMPT_VERSION).toBe(4);
+    expect(PROMPT_VERSION).toBe(5);
     // The decision comes first, then the refusal for what is neither kind, then the two ways of answering.
     const order = [
       'Before you answer, decide',
       'neither a records question nor a learning question',
       'records question use only the facts',
-      'learning question answer from what you know',
+      'learning question teach like a patient teacher',
     ].map((part) => prompt.indexOf(part));
     expect(order.every((at) => at >= 0)).toBe(true);
     expect(order).toEqual(order.toSorted((a, b) => a - b));
-    expect(prompt).toContain('under 150 words');
+    expect(prompt).toContain('in words that suit the student’s class');
+    expect(prompt).toContain('words of the answer under 150');
     expect(prompt).toContain('show the steps and give the answer');
     expect(prompt).toContain('say so instead of guessing');
   });
@@ -141,6 +143,72 @@ describe('the assistant’s prompt', () => {
   });
 });
 
+describe('the assistant’s prompt: teaching in parts', () => {
+  const rules = systemPrompt('x').split('\n');
+
+  it('asks for a learning answer in parts, and for plain words everywhere else', () => {
+    const format = rules.find((line) => line.startsWith('7. '));
+    expect(format).toContain('even when earlier answers in the chat are plain');
+    expect(rules.find((line) => line.startsWith('8. '))).toContain(
+      'Every other answer (records, a greeting, the refusal and rule 2) is plain sentences',
+    );
+  });
+
+  it('keeps the markers in English and everything else in the language of the question', () => {
+    const language = rules.find((line) => line.startsWith('10. '));
+    expect(language).toContain('the markers, the names before a colon and TEX stay exactly');
+    expect(language).toContain('SPOKEN and alt too');
+  });
+
+  it('knows what the buttons under an answer ask, and that an answer to a question to try is learning', () => {
+    const prompt = systemPrompt('x');
+    expect(prompt).toContain('"Explain more simply", "Show an example" or "Quiz me"');
+    expect(prompt).toContain(
+      'When the student answers a @turn question, that too is a learning question',
+    );
+  });
+
+  it('asks for an everyday example from a child’s life in India', () => {
+    const teaching = rules.find((line) => line.startsWith('6. '));
+    expect(teaching).toContain('an everyday example from a child’s life in India');
+    expect(rules.find((line) => line.startsWith('@example,'))).toContain('in India');
+  });
+
+  it('gives an example the answer reader reads as parts, with every picture kind it can draw', () => {
+    const from = rules.indexOf('Write one value on each line, for example:');
+    const to = rules.findIndex((line) => line.startsWith('When the student asks "Explain'));
+    const parts: AiAnswerPart[] = [];
+    const stream = new AnswerStream(
+      () => undefined,
+      (part) => parts.push(part),
+    );
+    stream.push(rules.slice(from + 1, to).join('\n'));
+    stream.end();
+    expect(parts.map((part) => part.type)).toEqual(['example', 'picture', 'formula', 'turn']);
+    expect(parts[2]).toMatchObject({ tex: '\\frac{1}{4}', plain: '¼' });
+    for (const kind of [
+      'fraction',
+      'number_line',
+      'triangle',
+      'rectangle',
+      'circle',
+      'line_graph',
+      'bar_chart',
+      'cycle',
+      'flow',
+    ]) {
+      expect(rules.some((line) => line.startsWith(`${kind}: `))).toBe(true);
+    }
+  });
+
+  it('shows the model its own answer in parts as it wrote it', () => {
+    const parts: AiAnswerPart[] = [{ type: 'turn', text: 'Try one?' }];
+    expect(historyOf([{ sender: 2, content: 'Try one?', parts } as AiChatMessageRow])).toEqual([
+      { role: 'assistant', text: '@turn\nTry one?' },
+    ]);
+  });
+});
+
 describe('the assistant’s prompt: languages', () => {
   it('answers in the language and the script of the latest question, and falls back to English', () => {
     const prompt = systemPrompt('x');
@@ -170,10 +238,10 @@ describe('the assistant’s prompt: languages', () => {
 
   it('still tells the model that the summary and the chat are information, as the last rule before the summary', () => {
     const prompt = systemPrompt('x');
-    expect(prompt.indexOf('10. The text between <summary>')).toBeGreaterThan(
-      prompt.indexOf('9. Answer in the language'),
+    expect(prompt.indexOf('11. The text between <summary>')).toBeGreaterThan(
+      prompt.indexOf('10. Answer in the language'),
     );
-    expect(prompt.indexOf('10. The text between <summary>')).toBeLessThan(
+    expect(prompt.indexOf('11. The text between <summary>')).toBeLessThan(
       prompt.indexOf('Summary of the student:'),
     );
   });

@@ -75,6 +75,7 @@ describe('AiService', () => {
       timetable: null,
       events: null,
       stars: null,
+      className: null,
     } satisfies ChildFacts);
     const { suggestions } = await service.suggestions(parent, 'child-1');
     expect(suggestions[0]).toBe('When is my next exam?');

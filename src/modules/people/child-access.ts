@@ -34,14 +34,14 @@ export class ChildAccess {
     return this.contextOf(principal, studentId, false);
   }
 
-  /** The first and last name of a child the parent may read (the refusals of `of`). */
+  /** The names and class of a child the parent may read (the refusals of `of`). */
   async namesOf(
     principal: Principal,
     studentId: string,
-  ): Promise<{ firstName: string; lastName: string | null }> {
+  ): Promise<{ firstName: string; lastName: string | null; className: string | null }> {
     await this.contextOf(principal, studentId, false);
     const child = (await this.guarded(principal)).find((found) => found.studentId === studentId)!;
-    return { firstName: child.firstName, lastName: child.lastName };
+    return { firstName: child.firstName, lastName: child.lastName, className: child.className };
   }
 
   /**

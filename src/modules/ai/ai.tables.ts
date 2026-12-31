@@ -1,4 +1,5 @@
 import type { ColumnType, Generated } from 'kysely';
+import type { AiAnswerPart } from './ai-answer.js';
 
 /** The AI module adds its tables to `Database` here, so the platform layer never imports a module (SDD 9.3 rule 2). */
 declare module '../../platform/database/schema.js' {
@@ -26,7 +27,10 @@ export interface AiChatMessagesTable {
   user_id: string;
   /** 1 User, 2 Assistant. */
   sender: number;
+  /** The words; for an answer in parts, their plain form. */
   content: string;
+  /** On an assistant row of a learning answer: what the app draws (`ai-answer.ts`). */
+  parts: ColumnType<AiAnswerPart[] | null, string | undefined, never>;
   /** On assistant rows. */
   input_tokens: number | null;
   output_tokens: number | null;

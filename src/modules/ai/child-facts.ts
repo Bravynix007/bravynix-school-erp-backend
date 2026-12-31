@@ -1,12 +1,14 @@
 /**
- * What the assistant may know about one child (PRD 7.15, decision 28): seven sources, and nothing else: no remarks, no
- * goals, no contact detail. Each source is `null` when it could not be read just now, which is not the same as empty:
+ * What the assistant may know about one child (PRD 7.15, decision 28): their class and seven sources, and nothing
+ * else: no section, no remarks, no goals, no contact detail. Each source is `null` when it could not be read just now, which is not the same as empty:
  * the assistant says it is not available instead of saying there is none. No field names a person: the child is "the
  * student" and teachers are never named (SDD 13.6).
  */
 export interface ChildFacts {
   /** `YYYY-MM-DD`, India time. */
   today: string;
+  /** The class the child is in now, such as `7th`; `null` while they have none. */
+  className: string | null;
   attendance: AttendanceFacts | null;
   results: ResultFacts[] | null;
   upcomingExams: ExamFacts[] | null;
