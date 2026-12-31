@@ -202,9 +202,31 @@ describe('AUTH-02 and on: a school user on the web', () => {
     expect(after.body.code).toBe('SESSION_ENDED');
   });
 
+  it('answers a renewal repeated within seconds with the same new cookie, two at once too', async () => {
+    const { login, cookie } = await signInWeb(t, owner.email);
+    const [one, two] = await Promise.all([refresh(cookie), refresh(cookie)]);
+    expect([one.status, two.status]).toEqual([200, 200]);
+    const next = setCookieOf(one).split(';')[0]!;
+    expect(setCookieOf(two).split(';')[0]).toBe(next);
+    t.clock.advance(9000);
+    expect(setCookieOf(await refresh(cookie).expect(200)).split(';')[0]).toBe(next);
+    expect((await sessionRow(login.session.id)).ended_at).toBeNull();
+    const stored = await rows(
+      sql`select id from refresh_tokens where session_id = ${login.session.id} and used_at is null`,
+    );
+    expect(stored).toHaveLength(1);
+
+    // The new cookie has been used: the one before it is now an old copy.
+    await refresh(next).expect(200);
+    const old = await refresh(cookie).expect(401);
+    expect(old.body.code).toBe('REFRESH_TOKEN_REUSED');
+    expect((await sessionRow(login.session.id)).end_reason).toBe(5);
+  });
+
   it('ends the session of a copied cookie, and records it as the web', async () => {
     const { login, cookie } = await signInWeb(t, owner.email);
     await refresh(cookie).expect(200);
+    t.clock.advance(11_000);
     const { result: again, added: reuse } = await auditedBy('auth.token_reuse', async () =>
       refresh(cookie).expect(401),
     );

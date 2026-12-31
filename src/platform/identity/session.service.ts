@@ -17,9 +17,19 @@ import type { RefreshCookie } from './console-cookie.js';
 import { endIfNoLongerAllowed, MOBILE_SESSION_MS } from './session-rules.js';
 import { PublicCallLimiter } from './public-call-limiter.js';
 import { requestIp } from './request-ip.js';
-import { SessionRepository, type SessionRow } from './session.repository.js';
+import {
+  SessionRepository,
+  type LockedRefreshToken,
+  type SessionRow,
+} from './session.repository.js';
 import { secondsUntil } from './time-rules.js';
 import { TokenService } from './token.service.js';
+
+/**
+ * How long a browser may repeat a renewal: the answer that carried the new cookie may never have reached it, so for this
+ * long the token just replaced is answered with its replacement again, as long as that one is unused.
+ */
+const REPEAT_MS = 10_000;
 
 /** Where a refresh token came from: the body (mobile app) or the cookie (a browser). */
 export type RefreshChannel = 'mobile' | 'console';
@@ -46,7 +56,8 @@ const sessionEnded = (endReason: number): Refused =>
 /**
  * AUTH-05, AUTH-07 and AUTH-08 (API design 10.3, 6.3): renew a session, end
  * this one, end all of a person's. A refresh token works once; presenting a
- * used one means it was copied, so the whole session ends (SDD 13.2).
+ * used one means it was copied, so the whole session ends (SDD 13.2). The one
+ * exception is a browser repeating a renewal within seconds (`REPEAT_MS`).
  */
 @Injectable()
 export class SessionService {
@@ -63,7 +74,8 @@ export class SessionService {
     // Every call counts toward the per-IP limit, before a connection is held.
     await this.limiter.check(requestIp(), 'refresh');
 
-    const next = this.tokens.newRefreshToken();
+    const next =
+      channel === 'console' ? this.tokens.successorToken(presented) : this.tokens.newRefreshToken();
     const now = this.clock.now();
     const outcome = await this.database.transaction({}, (tx) =>
       this.rotate(tx, this.tokens.refreshTokenHmac(presented), next.hmac, channel, now),
@@ -104,7 +116,10 @@ export class SessionService {
 
     if (session.endedAt) return sessionEnded(session.endReason ?? SessionEndReason.Expired);
 
-    if (found.usedAt) {
+    const replacement = found.usedAt
+      ? await this.repeated(tx, found.usedAt, session, nextHmac, channel, now)
+      : undefined;
+    if (found.usedAt && !replacement) {
       await this.sessions.endSession(tx, session.id, SessionEndReason.RefreshTokenReused, now);
       await this.audit.record(tx, {
         action: 'auth.token_reuse',
@@ -136,6 +151,9 @@ export class SessionService {
     const lost = await endIfNoLongerAllowed(this.sessions, tx, session, now);
     if (lost !== null) return sessionEnded(lost);
 
+    // Nothing is written for a repeated renewal: the replacement is already stored.
+    if (replacement) return { kind: 'renewed', session, expiresAt: replacement.expiresAt };
+
     // A mobile session moves 30 days on from now; a browser session keeps its 12 hours from sign-in.
     const expiresAt = mobile
       ? new Date(now.getTime() + MOBILE_SESSION_MS)
@@ -150,6 +168,25 @@ export class SessionService {
     });
     if (mobile) await this.sessions.touchSession(tx, session.id, now, expiresAt);
     return { kind: 'renewed', session, expiresAt };
+  }
+
+  /**
+   * The stored replacement of a browser token used moments ago, when the replacement itself is still unused; nothing
+   * otherwise, and the used token then counts as copied. The replacement's row is locked, so one that is being used at
+   * this moment is seen as used.
+   */
+  private async repeated(
+    tx: Tx,
+    usedAt: Date,
+    session: SessionRow,
+    nextHmac: Buffer,
+    channel: RefreshChannel,
+    now: Date,
+  ): Promise<LockedRefreshToken | undefined> {
+    const browser = channel === 'console' && session.clientType !== ClientType.Mobile;
+    if (!browser || now.getTime() - usedAt.getTime() > REPEAT_MS) return undefined;
+    const replacement = await this.sessions.lockRefreshToken(tx, nextHmac);
+    return replacement && !replacement.usedAt ? replacement : undefined;
   }
 
   /** AUTH-07: ends this device's session. */

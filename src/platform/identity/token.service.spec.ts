@@ -138,4 +138,19 @@ describe('TokenService refresh tokens', () => {
     const { token, hmac } = service.newRefreshToken();
     expect(other.refreshTokenHmac(token).equals(hmac)).toBe(false);
   });
+
+  it('makes the replacement of a browser token from it and the server’s secret', () => {
+    const { token } = service.newRefreshToken();
+    const next = service.successorToken(token);
+    expect(service.successorToken(token).token).toBe(next.token);
+    expect(next.token).toMatch(/^rt_[\w-]{43}$/);
+    expect(service.refreshTokenHmac(next.token).equals(next.hmac)).toBe(true);
+    const other = new TokenService(undefined, 'k1', 'y'.repeat(32));
+    expect(other.successorToken(token).token).not.toBe(next.token);
+  });
+
+  it('cannot be had from the stored hash of the token before', () => {
+    const { token, hmac } = service.newRefreshToken();
+    expect(service.successorToken(token).token).not.toBe(`rt_${hmac.toString('base64url')}`);
+  });
 });
