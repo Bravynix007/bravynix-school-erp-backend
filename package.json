@@ -38,7 +38,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1176.0",
-    "@aws-sdk/s3-request-presigner": "^3.1176.0",
+    "@aws-sdk/s3-request-presigner": "^3.1199.0",
     "@fontsource/noto-sans": "^5.3.1",
     "@fontsource/noto-sans-bengali": "^5.3.1",
     "@fontsource/noto-sans-devanagari": "^5.3.2",
